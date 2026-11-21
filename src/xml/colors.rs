@@ -16,11 +16,11 @@ use quick_xml::{Reader, Writer};
 /// The colors read from a file, by the priority the file gives them. A
 /// file's priorities may have gaps, so a priority is not always a position.
 #[derive(Debug, Default)]
-pub(crate) struct FileColors(Vec<(usize, ColorId)>);
+pub(in crate::xml) struct FileColors(Vec<(usize, ColorId)>);
 
 impl FileColors {
     /// The color the file gives `priority`.
-    pub(crate) fn get(&self, priority: i32) -> Option<ColorId> {
+    pub(in crate::xml) fn get(&self, priority: i32) -> Option<ColorId> {
         let priority = usize::try_from(priority).ok()?;
         let index = self.0.binary_search_by_key(&priority, |&(p, _)| p).ok()?;
         Some(self.0[index].1)
@@ -31,7 +31,7 @@ impl FileColors {
 type UnresolvedComponent = (i32, f64);
 
 /// Reads the colors, and how the file numbers them.
-pub(crate) fn read_color_set<R: std::io::BufRead>(
+pub(in crate::xml) fn read_color_set<R: std::io::BufRead>(
     reader: &mut Reader<R>,
     element: &BytesStart<'_>,
 ) -> Result<(ColorSet, FileColors)> {
@@ -90,7 +90,7 @@ pub(crate) fn read_color_set<R: std::io::BufRead>(
     Ok((ColorSet { colors }, file_colors))
 }
 
-pub(crate) fn write_color_set<W: std::io::Write>(
+pub(in crate::xml) fn write_color_set<W: std::io::Write>(
     color_set: &ColorSet,
     writer: &mut Writer<W>,
 ) -> Result<()> {
@@ -456,7 +456,7 @@ fn write_sides<W: std::io::Write>(
 impl SymbolColor {
     /// Create a `SymbolColor` from a file color index.
     /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
-    pub(crate) fn from_index(index: i32, colors: &FileColors) -> Self {
+    pub(in crate::xml) fn from_index(index: i32, colors: &FileColors) -> Self {
         match index {
             -900 => Self::RegistrationBlack,
             _ => colors.get(index).map_or(Self::NoColor, Self::Color),
@@ -465,7 +465,7 @@ impl SymbolColor {
 
     /// Get the priority index of this color in the color set.
     /// Returns -1 for `NoColor`, -900 for `RegistrationBlack`.
-    pub(crate) fn priority(&self, color_set: &ColorSet) -> i32 {
+    pub(in crate::xml) fn priority(&self, color_set: &ColorSet) -> i32 {
         match self {
             Self::Color(id) => color_set.position(*id).map_or(-1, |p| p as i32),
             Self::RegistrationBlack => -900,

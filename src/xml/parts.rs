@@ -13,7 +13,7 @@ use crate::xml::{Error, Result, Section};
 impl MapPart {
     /// Reads a `part` element and its objects. Objects without geometry are
     /// skipped.
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         symbol_set: &SymbolSet,
@@ -50,7 +50,7 @@ impl MapPart {
     }
 
     /// Writes this part with `objects`, except those without geometry.
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         objects: &[&MapObject],
@@ -82,7 +82,7 @@ impl MapPart {
 impl MapParts {
     /// Writes the parts and their objects. Objects in missing parts are left
     /// out.
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         objects: &MapObjects,
@@ -113,7 +113,7 @@ impl MapParts {
 
     /// Read the parts and their objects. A missing or unreadable current
     /// part reads as the first.
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         start: &BytesStart<'_>,
         symbol_set: &SymbolSet,

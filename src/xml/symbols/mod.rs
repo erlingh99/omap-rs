@@ -24,7 +24,7 @@ type Symbols = Collection<SymbolId>;
 /// Where a `<symbol>` element sits in the file, which decides whether its
 /// opening tag carries an index and a code.
 #[derive(Clone, Copy)]
-pub(crate) enum SymbolPosition {
+pub(in crate::xml) enum SymbolPosition {
     /// A symbol in the set: index and code.
     Indexed(usize),
     /// A private sub-symbol of a combined symbol: code only.
@@ -36,16 +36,16 @@ pub(crate) enum SymbolPosition {
 /// A public component read from the file, to resolve once every symbol is
 /// parsed.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct UnresolvedComponent {
+pub(in crate::xml) struct UnresolvedComponent {
     /// The component's place among the combined symbol's components.
-    pub(crate) position: usize,
+    pub(in crate::xml) position: usize,
     /// The file index of the symbol it names.
-    pub(crate) file_index: usize,
+    pub(in crate::xml) file_index: usize,
 }
 
 impl SymbolCommon {
     /// Write the `<symbol>` opening tag and the `<description>` that follows it.
-    pub(crate) fn write_open<W: std::io::Write>(
+    pub(in crate::xml) fn write_open<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_type: &str,
@@ -83,7 +83,10 @@ impl SymbolCommon {
     }
 
     /// Write the `<icon>` and close the `<symbol>`.
-    pub(crate) fn write_close<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
+    pub(in crate::xml) fn write_close<W: std::io::Write>(
+        &self,
+        writer: &mut Writer<W>,
+    ) -> Result<()> {
         if let Some(icon) = &self.custom_icon {
             writer.write_event(Event::Empty(
                 BytesStart::new("icon").with_attributes([("src", icon.as_str())]),
@@ -95,7 +98,7 @@ impl SymbolCommon {
 }
 
 impl Symbol {
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         color_set: &FileColors,
@@ -148,7 +151,7 @@ impl Symbol {
         Ok((id, symbol, unresolved))
     }
 
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
@@ -175,12 +178,12 @@ impl Symbol {
 
 impl SymbolSet {
     /// The index written for a symbol reference. `-1` for none or a removed one.
-    pub(crate) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
+    pub(in crate::xml) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
         id.and_then(|id| self.position(id.into()))
             .map_or(-1, |index| index as i32)
     }
 
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         colors: &FileColors,
@@ -247,7 +250,7 @@ impl SymbolSet {
         Ok(Self { name, symbols })
     }
 
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         colors: &ColorSet,
@@ -269,7 +272,7 @@ impl SymbolSet {
 impl SymbolKind {
     /// The `type` attribute the `.omap` format stores for this kind. The format
     /// has no combined line symbol, so both combined kinds write `16`.
-    pub(crate) fn type_id(self) -> &'static str {
+    pub(in crate::xml) fn type_id(self) -> &'static str {
         match self {
             Self::Point => "1",
             Self::Line => "2",

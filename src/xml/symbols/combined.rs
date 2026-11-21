@@ -12,7 +12,7 @@ use crate::xml::{Error, Result, Section};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
-pub(crate) trait PrivatePart {
+pub(in crate::xml) trait PrivatePart {
     fn write_part<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -44,7 +44,7 @@ impl PrivatePart for LineSymbol {
 }
 
 impl<S: Shape> CombinedSymbol<S> {
-    pub(crate) fn write_body<W: std::io::Write>(
+    pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
@@ -82,7 +82,7 @@ impl<S: Shape> CombinedSymbol<S> {
 }
 
 impl CombinedAreaSymbol {
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &FileColors,
         attributes: SymbolCommon,
