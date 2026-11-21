@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-#[cfg(feature = "geo_ref")]
+#[cfg(all(feature = "geo_ref", feature = "xml"))]
 use crate::geo_referencing::CrsType;
 use crate::references::{Live, Reference, References as _};
 
@@ -19,6 +19,7 @@ use crate::{
 
 /// A standard map bundled with the crate: its colors and symbols at its scale,
 /// with one empty part.
+#[cfg(feature = "xml")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Standard {
     /// ISOM 2017-2 at `1:15_000`.
@@ -29,6 +30,7 @@ pub enum Standard {
     Issprom4000,
 }
 
+#[cfg(feature = "xml")]
 impl Standard {
     /// Every bundled standard.
     #[cfg(test)]
@@ -105,6 +107,7 @@ impl Omap {
 
     /// A map with the colors and symbols of `standard`, with local
     /// georeferencing.
+    #[cfg(feature = "xml")]
     #[expect(
         clippy::expect_used,
         reason = "every bundled map is parsed by a test, so a failure is a crate bug"
@@ -119,7 +122,7 @@ impl Omap {
     /// # Errors
     ///
     /// Returns an error if the georeferencing cannot be initialized.
-    #[cfg(feature = "geo_ref")]
+    #[cfg(all(feature = "geo_ref", feature = "xml"))]
     pub fn from_standard_georeferenced(
         standard: Standard,
         projected_ref_point: Coord,
@@ -139,6 +142,7 @@ impl Omap {
     }
 
     /// Whether anything refers to a removed color or symbol.
+    #[cfg(feature = "xml")]
     pub(crate) fn dangles(&self) -> bool {
         let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.values().any(|color| color.dangles(&live))
@@ -150,8 +154,9 @@ impl Omap {
     ///
     /// ```
     /// # use geo_types::Point;
-    /// # use omap::{Omap, Standard, objects::PointObject};
-    /// let mut map = Omap::from_standard(Standard::Isom15000);
+    /// # use std::num::NonZeroU32;
+    /// # use omap::{Omap, objects::PointObject};
+    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
     /// let id = map.add_object(PointObject::new(None, Point::new(1., 2.)));
     /// assert_eq!(map.objects.part_of(id), Some(map.parts.current()));
     /// ```
@@ -163,8 +168,9 @@ impl Omap {
     ///
     /// ```
     /// # use geo_types::Point;
-    /// # use omap::{Omap, Standard, objects::PointObject, parts::MapPart};
-    /// let mut map = Omap::from_standard(Standard::Isom15000);
+    /// # use std::num::NonZeroU32;
+    /// # use omap::{Omap, objects::PointObject, parts::MapPart};
+    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
     /// let part = map.parts.add(MapPart::new("Second"));
     /// let id = map
     ///     .add_object_to(part, PointObject::new(None, Point::new(1., 2.)))
@@ -459,6 +465,7 @@ fn format_for(
 }
 
 #[cfg(test)]
+#[cfg(feature = "xml")]
 mod tests {
     use std::num::NonZeroU32;
 
@@ -729,7 +736,11 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
+#[cfg(all(
+    test,
+    feature = "xml",
+    not(all(target_family = "wasm", target_os = "unknown"))
+))]
 mod file_tests {
     use std::{fs, path::Path};
 

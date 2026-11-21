@@ -1,8 +1,9 @@
-use super::{CombinedAreaSymbol, CombinedLineSymbol, Component, combined_symbol::smallest_nonzero};
-use crate::{
-    Result,
-    symbols::{AreaOrLineSymbol, Symbol, SymbolSet},
-};
+use super::{CombinedAreaSymbol, combined_symbol::smallest_nonzero};
+#[cfg(feature = "xml")]
+use super::{CombinedLineSymbol, Component};
+#[cfg(feature = "xml")]
+use crate::Result;
+use crate::symbols::{AreaOrLineSymbol, Symbol, SymbolSet};
 
 impl CombinedAreaSymbol {
     /// The smallest nonzero minimum area (in paper mm²) of the area symbols
@@ -33,6 +34,7 @@ impl CombinedAreaSymbol {
     }
 
     /// Whether a private component is an area, which a line symbol cannot hold.
+    #[cfg(feature = "xml")]
     pub(crate) fn has_private_area(&self) -> bool {
         self.private_components()
             .any(|component| matches!(component, AreaOrLineSymbol::Area(_)))
@@ -45,6 +47,7 @@ impl CombinedAreaSymbol {
     ///
     /// Returns the symbol unchanged if it has a private area, which a line
     /// symbol cannot hold.
+    #[cfg(feature = "xml")]
     pub(crate) fn into_line(self) -> Result<CombinedLineSymbol, Self> {
         if self.has_private_area() {
             return Err(self);

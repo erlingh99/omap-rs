@@ -1,5 +1,7 @@
 //! Narrowing symbol and color handles to a kind.
 
+#![cfg(feature = "xml")]
+
 use omap::{
     Code, Omap,
     colors::{ColorId, ColorKind, MixedColorId, SpotColorId},

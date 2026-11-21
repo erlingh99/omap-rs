@@ -1,5 +1,7 @@
 //! Object handles stay valid when objects move between parts.
 
+#![cfg(feature = "xml")]
+
 use geo_types::{LineString, Point};
 use omap::objects::{LineObject, MapObject, ObjectId, ObjectKind, PointObject};
 use omap::parts::{MapPart, MapPartId};

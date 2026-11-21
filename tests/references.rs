@@ -2,6 +2,8 @@
 //! valid, pruning then changes the map only if something used it, and pruning
 //! again changes nothing.
 
+#![cfg(feature = "xml")]
+
 use omap::{
     Omap,
     colors::{Color, ColorId},

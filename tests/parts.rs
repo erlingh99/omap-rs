@@ -1,6 +1,8 @@
 //! Parts: a map always has one, one of them is current, and removing or
 //! merging parts takes their objects along.
 
+#![cfg(feature = "xml")]
+
 use std::num::NonZeroU32;
 
 use geo_types::Point;

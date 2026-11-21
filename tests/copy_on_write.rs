@@ -1,5 +1,7 @@
 //! Clones of a map share their contents until one side changes them.
 
+#![cfg(feature = "xml")]
+
 use omap::Omap;
 use omap::objects::{MapObject, ObjectId};
 use omap::symbols::{Symbol, SymbolId};

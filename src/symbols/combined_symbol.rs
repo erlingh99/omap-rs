@@ -104,10 +104,12 @@ impl<S: Shape> CombinedSymbol<S> {
         }
     }
 
+    #[cfg(feature = "xml")]
     pub(crate) fn from_components(common: SymbolCommon, components: Vec<Component<S>>) -> Self {
         Self { common, components }
     }
 
+    #[cfg(feature = "xml")]
     pub(super) fn into_components(self) -> (SymbolCommon, Vec<Component<S>>) {
         (self.common, self.components)
     }
@@ -144,6 +146,7 @@ impl<S: Shape> CombinedSymbol<S> {
 
     /// Point the public component at `position` at `id`. Does nothing if
     /// there is no public component there.
+    #[cfg(feature = "xml")]
     pub(crate) fn set_public(&mut self, position: usize, id: S::Public) {
         if let Some(Component::Public(slot)) = self.components.get_mut(position) {
             *slot = Some(id);

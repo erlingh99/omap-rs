@@ -1,5 +1,7 @@
 //! Combined symbols, and the checks that stop one containing itself.
 
+#![cfg(feature = "xml")]
+
 use omap::symbols::{
     CombinedAreaSymbol, CombinedLineSymbol, CombinedLineSymbolId, Component, LinePathSymbolId,
     LineShape, LineSymbol, LineSymbolId, SymbolKind, SymbolSet,
