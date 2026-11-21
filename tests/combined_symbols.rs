@@ -241,9 +241,9 @@ fn a_combined_symbol_reads_back_with_its_kind() {
         .add(CombinedAreaSymbol::new(Code::new(104, 0, 0), "empty"))
         .expect("adds");
     let mut bytes = Vec::new();
-    map.write(&mut bytes).expect("writes");
+    omap::xml::write(&map, &mut bytes).expect("writes");
 
-    let read = Omap::read(bytes.as_slice()).expect("reads");
+    let read = omap::xml::read(bytes.as_slice()).expect("reads");
 
     let kind = |name| {
         read.symbol_set

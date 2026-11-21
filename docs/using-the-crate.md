@@ -127,7 +127,7 @@ copy's handles.
 
 ## Writing, and checking before you write
 
-[`Omap::write`] and [`Omap::save`] write `.omap`. They first run
+[`xml::write`] and [`Omap::save`] write `.omap`. They first run
 [`Omap::validate`], which reports references to another map's items, such
 as a handle copied from a second map without remapping, and refuse the map
 if it fails. References to removed items are dropped as they are written.

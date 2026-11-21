@@ -1,18 +1,16 @@
 //! The `<colors>` section: the color set in priority order.
 
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, BytesStart, BytesText, Event},
-};
-
 use super::read_text;
 use crate::collection::Collection;
 use crate::colors::{
     Cmyk, Color, ColorComponent, ColorId, ColorSet, ColorValues, MixedColor, Rgb, Source,
     SpotColor, SpotColorId, SymbolColor,
 };
-use crate::utils::{UnitF64, parse_attr, parse_attr_raw, try_get_attr_raw};
+use crate::utils::UnitF64;
+use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::{Error, NonNegativeF64, OmapSection, Result};
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer};
 
 /// The colors read from a file, by the priority the file gives them. A
 /// file's priorities may have gaps, so a priority is not always a position.

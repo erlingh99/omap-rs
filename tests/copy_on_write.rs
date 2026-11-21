@@ -8,7 +8,7 @@ const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.omap");
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
 
 fn from_path() -> Omap {
-    Omap::read(FROM_PATH).expect("from_path.omap parses")
+    omap::xml::read(FROM_PATH).expect("from_path.omap parses")
 }
 
 fn object_ids(map: &Omap) -> Vec<ObjectId> {
@@ -77,8 +77,8 @@ fn editing_a_clone_leaves_the_original_unchanged() {
 /// How many objects use the symbol with `code` after a write and read.
 fn written_objects_with(map: &Omap, code: omap::Code) -> Result<usize> {
     let mut bytes = Vec::new();
-    map.write(&mut bytes)?;
-    let read = Omap::read(bytes.as_slice())?;
+    omap::xml::write(map, &mut bytes)?;
+    let read = omap::xml::read(bytes.as_slice())?;
     Ok(read
         .objects
         .values()
@@ -206,7 +206,7 @@ fn combined_of_public_components(
 
 #[test]
 fn pruning_a_color_gone_from_a_public_part_leaves_the_combined_symbol_shared() {
-    let mut map = Omap::read(ISOM_15000).expect("bundled map parses");
+    let mut map = omap::xml::read(ISOM_15000).expect("bundled map parses");
     let (combined, component, color) =
         combined_of_public_components(&map).expect("a combined symbol of public components");
     let _removed = map.color_set.remove(color).expect("resolves");
@@ -244,7 +244,7 @@ fn pruning_a_color_gone_from_a_public_part_leaves_the_combined_symbol_shared() {
 fn pruning_empties_a_removed_public_part_in_place() {
     use omap::symbols::{Component, Symbol};
 
-    let mut map = Omap::read(ISOM_15000).expect("bundled map parses");
+    let mut map = omap::xml::read(ISOM_15000).expect("bundled map parses");
     let (combined, component, _) =
         combined_of_public_components(&map).expect("a combined symbol of public components");
     // Whether each component names a symbol, in order.
@@ -279,8 +279,8 @@ fn pruning_empties_a_removed_public_part_in_place() {
     ));
 
     let mut bytes = Vec::new();
-    map.write(&mut bytes).expect("writes");
-    let reread = Omap::read(bytes.as_slice()).expect("reads back");
+    omap::xml::write(&map, &mut bytes).expect("writes");
+    let reread = omap::xml::read(bytes.as_slice()).expect("reads back");
     let reread_combined = reread
         .symbol_set
         .iter()

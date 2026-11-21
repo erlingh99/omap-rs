@@ -9,6 +9,7 @@
 mod collection;
 /// Color definitions: color set, spot colors, mixed colors, CMYK, RGB.
 pub mod colors;
+pub mod format;
 /// Coordinate-reference-system and projection helpers.
 pub mod geo_referencing;
 /// Map objects: points, lines, areas, and text.
@@ -25,13 +26,13 @@ pub mod templates;
 mod utils;
 /// View settings: zoom, grid, template visibility.
 pub mod view;
-/// The OpenOrienteering Mapper XML format.
 pub mod xml;
 
 use std::io::BufWriter;
 
 pub(crate) use collection::Collection;
 pub use collection::{Changes, Entry, Handle, Iter, Kind};
+pub use format::Format;
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
@@ -387,7 +388,7 @@ pub enum Error {
     ValidationError(#[from] ValidationError),
 }
 
-/// Why [`Omap::write`] refuses a map: writing it would silently lose
+/// Why [`xml::write`] refuses a map: writing it would silently lose
 /// something.
 ///
 /// A reference to a removed color or symbol is not an error. It is written as

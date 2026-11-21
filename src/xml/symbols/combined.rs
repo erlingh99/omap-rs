@@ -5,7 +5,7 @@ use crate::symbols::{
     AreaOrLineSymbol, AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component,
     LineSymbol, Shape, SymbolCommon, SymbolSet,
 };
-use crate::utils::{parse_attr, parse_attr_raw, try_get_attr_raw};
+use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::colors::FileColors;
 use crate::xml::symbols::{SymbolPosition, UnresolvedComponent};
 use crate::{Error, OmapSection, Result};

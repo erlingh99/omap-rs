@@ -118,10 +118,10 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
 #[test]
 fn the_reference_graph_survives_a_json_round_trip() -> Result<()> {
     for (name, bytes) in corpus() {
-        let map = Omap::read(bytes)?;
+        let map = omap::xml::read(bytes)?;
         // Write first, so both sides are compared after the same changes.
         let mut sink = Vec::new();
-        map.write(&mut sink)?;
+        omap::xml::write(&map, &mut sink)?;
         let before = reference_graph(&map);
 
         let json = serde_json::to_string(&map).expect("serialize");

@@ -29,7 +29,7 @@ const MAPS: [(&str, &[u8]); 4] = [
 
 fn maps() -> impl Iterator<Item = (&'static str, Omap)> {
     MAPS.into_iter().map(|(name, bytes)| {
-        let map = Omap::read(bytes).expect("map parses");
+        let map = omap::xml::read(bytes).expect("map parses");
         map.validate()
             .expect("a map as read has no dangling reference");
         (name, map)

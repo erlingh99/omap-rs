@@ -12,7 +12,7 @@ use crate::symbols::{
     AreaSymbol, CombinedAreaSymbol, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
     Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet, TextSymbol,
 };
-use crate::utils::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
+use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::colors::FileColors;
 use crate::{Error, OmapSection, Result};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
