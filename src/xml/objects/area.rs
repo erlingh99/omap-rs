@@ -7,7 +7,7 @@ use crate::xml::objects::{
     COORD_FLAGS_RING_END, FileCoord, bezier_from_file_coords, file_coords_from_bezier,
 };
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
@@ -115,7 +115,7 @@ impl AreaObject {
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
                 Event::Text(text) => super::parse_file_coords(text.as_ref(), &mut file_coords)?,
-                Event::Eof => return Err(Error::UnexpectedEof(OmapSection::AreaObject)),
+                Event::Eof => return Err(Error::UnexpectedEof(Section::AreaObject)),
                 _ => (),
             }
         }
@@ -154,7 +154,8 @@ fn bezier_polygon_from_file_coords(coords: &[FileCoord]) -> Option<BezierPolygon
 mod tests {
 
     use super::AreaObject;
-    use crate::{NonNegativeF64, Result, objects::BezierSegment};
+    use crate::xml::Result;
+    use crate::{NonNegativeF64, objects::BezierSegment};
     use quick_xml::{Reader, Writer, events::Event};
 
     #[test]

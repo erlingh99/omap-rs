@@ -4,7 +4,7 @@ use crate::objects::{BezierPath, LineObject};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::objects::{COORD_FLAGS_RING_END, bezier_from_file_coords, file_coords_from_bezier};
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 use std::collections::HashMap;
@@ -79,7 +79,7 @@ impl LineObject {
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
                 Event::Text(text) => super::parse_file_coords(text.as_ref(), &mut file_coords)?,
-                Event::Eof => return Err(Error::UnexpectedEof(OmapSection::LineObject)),
+                Event::Eof => return Err(Error::UnexpectedEof(Section::LineObject)),
                 _ => (),
             }
         }
@@ -93,7 +93,8 @@ impl LineObject {
 mod tests {
 
     use super::LineObject;
-    use crate::{NonNegativeF64, Result, objects::BezierSegment};
+    use crate::xml::Result;
+    use crate::{NonNegativeF64, objects::BezierSegment};
     use quick_xml::{Reader, Writer, events::Event};
 
     #[test]

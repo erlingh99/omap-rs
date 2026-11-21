@@ -8,7 +8,7 @@ use crate::symbols::{
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::colors::FileColors;
 use crate::xml::symbols::{SymbolPosition, UnresolvedComponent};
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
@@ -126,7 +126,7 @@ impl CombinedAreaSymbol {
                     break;
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::CombinedAreaSymbol));
+                    return Err(Error::UnexpectedEof(Section::CombinedAreaSymbol));
                 }
                 _ => {}
             }
@@ -176,7 +176,7 @@ impl CombinedAreaSymbol {
                     return Err(Error::EmptyPrivateComponent);
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::PrivateComponent));
+                    return Err(Error::UnexpectedEof(Section::PrivateComponent));
                 }
                 _ => {}
             }
@@ -191,7 +191,7 @@ impl CombinedAreaSymbol {
                     return Ok(());
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::SkippedComponent));
+                    return Err(Error::UnexpectedEof(Section::SkippedComponent));
                 }
                 _ => {}
             }

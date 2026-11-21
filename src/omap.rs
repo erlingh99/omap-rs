@@ -462,11 +462,14 @@ fn format_for(
 mod tests {
     use std::num::NonZeroU32;
 
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     use geo_types::{Coord, Point};
 
     use super::{Omap, Standard};
     use crate::{
-        Code, Error, Result, UnitF64, ValidationError,
+        Code, Error, UnitF64, ValidationError,
         colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor},
         objects::PointObject,
         symbols::{LineSymbol, PointSymbol},
@@ -474,7 +477,7 @@ mod tests {
 
     /// [`Omap::from_standard`] is infallible because this holds.
     #[test]
-    fn every_standard_parses_at_its_scale() -> Result<()> {
+    fn every_standard_parses_at_its_scale() -> TestResult {
         for standard in Standard::ALL {
             let map = crate::xml::read(standard.bytes())?;
             assert_eq!(
@@ -593,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn writing_refuses_a_foreign_reference_until_it_is_pruned() -> Result<()> {
+    fn writing_refuses_a_foreign_reference_until_it_is_pruned() -> TestResult {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
         let foreign = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"))
             .symbol_set
@@ -606,9 +609,9 @@ mod tests {
 
         assert!(matches!(
             crate::xml::write(&map, &mut Vec::new()),
-            Err(Error::ValidationError(
+            Err(crate::xml::Error::Domain(Error::ValidationError(
                 ValidationError::ForeignObjectSymbol { object_index: 0 }
-            ))
+            )))
         ));
 
         map.prune_dangling_references();
@@ -694,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn writing_a_dangling_map_writes_it_as_pruned() -> Result<()> {
+    fn writing_a_dangling_map_writes_it_as_pruned() -> TestResult {
         let map = dangling_map();
         let mut pruned = map.clone();
         pruned.prune_dangling_references();
@@ -709,7 +712,7 @@ mod tests {
     }
 
     #[test]
-    fn writing_leaves_the_map_as_it_was() -> Result<()> {
+    fn writing_leaves_the_map_as_it_was() -> TestResult {
         let map = dangling_map();
 
         crate::xml::write(&map, &mut Vec::new())?;
@@ -733,12 +736,13 @@ mod file_tests {
     use geo_types::Point;
 
     use super::{Omap, Standard};
-    use crate::{Error, objects::PointObject};
+    use crate::objects::PointObject;
 
-    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
-    fn save_preserves_existing_file_when_serialization_fails() -> Result<()> {
+    fn save_preserves_existing_file_when_serialization_fails() -> TestResult {
         let path = std::env::temp_dir().join(format!(
             "omap-rs-atomic-write-test-{}.omap",
             std::process::id(),
@@ -755,7 +759,9 @@ mod file_tests {
         assert!(
             matches!(
                 result,
-                Err(crate::format::Error::Xml(Error::MapCoordOutOfBounds))
+                Err(crate::format::Error::Xml(
+                    crate::xml::Error::MapCoordOutOfBounds
+                ))
             ),
             "the write error, not a cleanup error: {result:?}"
         );
@@ -767,7 +773,7 @@ mod file_tests {
 
     /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
     /// which is in the temporary directory.
-    fn temporary_beside(path: &Path) -> Result<bool> {
+    fn temporary_beside(path: &Path) -> TestResult<bool> {
         let prefix = format!("{}.omap-rs-", path.to_string_lossy());
         for entry in fs::read_dir(std::env::temp_dir())? {
             if entry?.path().to_string_lossy().starts_with(&prefix) {
@@ -778,7 +784,7 @@ mod file_tests {
     }
 
     #[test]
-    fn save_replaces_the_file_and_leaves_no_temporary() -> Result<()> {
+    fn save_replaces_the_file_and_leaves_no_temporary() -> TestResult {
         let path =
             std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
         fs::write(&path, b"previous map")?;

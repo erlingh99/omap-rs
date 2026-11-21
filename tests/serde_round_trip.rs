@@ -6,7 +6,10 @@
 
 #![cfg(feature = "serde")]
 
-use omap::{Omap, Result};
+use omap::Omap;
+
+/// What a test returns: any error fails it.
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
 const ISSPROM_4000: &[u8] = include_bytes!("../src/default_maps/issprom_4000.omap");
@@ -116,7 +119,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
 }
 
 #[test]
-fn the_reference_graph_survives_a_json_round_trip() -> Result<()> {
+fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
     for (name, bytes) in corpus() {
         let map = omap::xml::read(bytes)?;
         // Write first, so both sides are compared after the same changes.

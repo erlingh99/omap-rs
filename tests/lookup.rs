@@ -1,7 +1,7 @@
 //! Narrowing symbol and color handles to a kind.
 
 use omap::{
-    Code, Omap, Result,
+    Code, Omap,
     colors::{ColorId, ColorKind, MixedColorId, SpotColorId},
     symbols::{
         AreaSymbolId, CombinedLineSymbolId, LinePathSymbolId, LineSymbolId, PathSymbolId,
@@ -9,12 +9,17 @@ use omap::{
     },
 };
 
-fn isom() -> Result<Omap> {
-    omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())
+/// What a test returns: any error fails it.
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn isom() -> TestResult<Omap> {
+    Ok(omap::xml::read(
+        include_bytes!("../src/default_maps/isom_15000.omap").as_slice(),
+    )?)
 }
 
 #[test]
-fn a_line_narrows_to_every_handle_that_may_name_a_line_and_no_other() -> Result<()> {
+fn a_line_narrows_to_every_handle_that_may_name_a_line_and_no_other() -> TestResult {
     let map = isom()?;
     let gully = map
         .symbol_set
@@ -37,7 +42,7 @@ fn a_line_narrows_to_every_handle_that_may_name_a_line_and_no_other() -> Result<
 }
 
 #[test]
-fn a_narrowed_color_handle_names_the_same_color() -> Result<()> {
+fn a_narrowed_color_handle_names_the_same_color() -> TestResult {
     let map = isom()?;
     let spot = map
         .color_set

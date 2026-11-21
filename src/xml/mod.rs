@@ -7,6 +7,7 @@
 
 pub(crate) mod attrs;
 pub(crate) mod colors;
+mod error;
 pub(crate) mod format_info;
 pub(crate) mod georef;
 pub(crate) mod objects;
@@ -17,20 +18,19 @@ mod text;
 pub(crate) mod units;
 pub(crate) mod view;
 
+pub use error::{CoordinateComponent, Error, Result, Section};
 pub(crate) use text::{read_text, write_notes};
 
-use std::io::{BufReader, Read, Write};
-
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, Event},
-};
-
-use crate::{
-    Error, Omap, Result, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
-    templates::Templates, view::View,
-};
+use crate::geo_referencing::GeoRef;
+use crate::parts::MapParts;
+use crate::symbols::SymbolSet;
+use crate::templates::Templates;
+use crate::view::View;
+use crate::{Omap, format};
 use format_info::{OmapVersion, XmlDeclaration};
+use quick_xml::events::{BytesEnd, Event};
+use quick_xml::{Reader, Writer};
+use std::io::{BufReader, Read, Write};
 
 /// The `OpenOrienteering` Mapper XML format: `.omap` and `.xmap` files.
 #[derive(Debug, Clone, Copy, Default)]
@@ -95,8 +95,8 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                         symbol_set = Some(SymbolSet::parse(&mut reader, &bytes_start, &colors.1)?);
                     } else {
                         return Err(Error::SectionOutOfOrder {
-                            section: crate::OmapSection::Symbols,
-                            required_before: crate::OmapSection::Colors,
+                            section: Section::Symbols,
+                            required_before: Section::Colors,
                         });
                     }
                 }
@@ -106,8 +106,8 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                             Some(MapParts::parse(&mut reader, &bytes_start, symbol_set)?);
                     } else {
                         return Err(Error::SectionOutOfOrder {
-                            section: crate::OmapSection::Parts,
-                            required_before: crate::OmapSection::Symbols,
+                            section: Section::Parts,
+                            required_before: Section::Symbols,
                         });
                     }
                 }
@@ -130,18 +130,15 @@ pub fn read(reader: impl Read) -> Result<Omap> {
         }
     }
 
-    let symbol_set =
-        symbol_set.ok_or(Error::MissingRequiredSection(crate::OmapSection::Symbols))?;
+    let symbol_set = symbol_set.ok_or(Error::MissingRequiredSection(Section::Symbols))?;
     let (parts, objects) =
-        parts_and_objects.ok_or(Error::MissingRequiredSection(crate::OmapSection::Parts))?;
+        parts_and_objects.ok_or(Error::MissingRequiredSection(Section::Parts))?;
     Ok(Omap {
         notes,
-        geo_referencing: georef.ok_or(Error::MissingRequiredSection(
-            crate::OmapSection::Georeferencing,
-        ))?,
+        geo_referencing: georef.ok_or(Error::MissingRequiredSection(Section::Georeferencing))?,
         color_set: colors
             .map(|(color_set, _)| color_set)
-            .ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
+            .ok_or(Error::MissingRequiredSection(Section::Colors))?,
         symbol_set,
         parts,
         objects,
@@ -163,11 +160,11 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::ValidationError`] if [`Omap::validate`] fails, as
-/// writing would lose what it reports, and an error if the map cannot be
-/// serialized or written.
+/// Returns [`crate::Error::ValidationError`], as [`Error::Domain`], if
+/// [`Omap::validate`] fails, as writing would lose what it reports, and an
+/// error if the map cannot be serialized or written.
 pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
-    map.validate()?;
+    map.validate().map_err(crate::Error::from)?;
     if !map.dangles() {
         return write_pruned(map, writer);
     }

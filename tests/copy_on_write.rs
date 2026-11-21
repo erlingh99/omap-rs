@@ -1,8 +1,11 @@
 //! Clones of a map share their contents until one side changes them.
 
+use omap::Omap;
 use omap::objects::{MapObject, ObjectId};
 use omap::symbols::{Symbol, SymbolId};
-use omap::{Omap, Result};
+
+/// What a test returns: any error fails it.
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.omap");
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
@@ -75,7 +78,7 @@ fn editing_a_clone_leaves_the_original_unchanged() {
 }
 
 /// How many objects use the symbol with `code` after a write and read.
-fn written_objects_with(map: &Omap, code: omap::Code) -> Result<usize> {
+fn written_objects_with(map: &Omap, code: omap::Code) -> TestResult<usize> {
     let mut bytes = Vec::new();
     omap::xml::write(map, &mut bytes)?;
     let read = omap::xml::read(bytes.as_slice())?;
@@ -89,7 +92,7 @@ fn written_objects_with(map: &Omap, code: omap::Code) -> Result<usize> {
 }
 
 #[test]
-fn going_back_to_a_clone_undoes_a_symbol_removal() -> Result<()> {
+fn going_back_to_a_clone_undoes_a_symbol_removal() -> TestResult {
     let mut map = from_path();
     let symbol = map
         .objects
@@ -295,7 +298,7 @@ fn pruning_empties_a_removed_public_part_in_place() {
 }
 
 #[test]
-fn an_object_moved_to_another_part_is_changed_since_the_clone() -> Result<()> {
+fn an_object_moved_to_another_part_is_changed_since_the_clone() -> TestResult {
     let mut map = from_path();
     let ids = object_ids(&map);
     let base = map.clone();

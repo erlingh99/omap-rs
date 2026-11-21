@@ -3,11 +3,12 @@
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
+use crate::Collection;
 use crate::objects::{MapObject, MapObjects};
 use crate::parts::{MapPart, MapPartId, MapParts};
 use crate::symbols::SymbolSet;
 use crate::xml::attrs::{try_get_attr, try_get_attr_raw};
-use crate::{Collection, Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl MapPart {
     /// Reads a `part` element and its objects. Objects without geometry are
@@ -40,7 +41,7 @@ impl MapPart {
                     }
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::MapPart));
+                    return Err(Error::UnexpectedEof(Section::MapPart));
                 }
                 _ => (),
             }
@@ -139,7 +140,7 @@ impl MapParts {
                 }
                 Event::End(bytes_end) if bytes_end.local_name().as_ref() == "parts" => break,
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Parts));
+                    return Err(Error::UnexpectedEof(Section::Parts));
                 }
                 _ => (),
             }
@@ -158,7 +159,6 @@ impl MapParts {
 mod tests {
     use super::MapPart;
     use crate::{
-        Result,
         objects::{LineObject, MapObject, MapObjects},
         parts::MapParts,
         symbols::SymbolSet,
@@ -166,12 +166,15 @@ mod tests {
     use geo_types::{LineString, coord};
     use quick_xml::{Reader, Writer, events::Event};
 
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     fn empty_symbols() -> SymbolSet {
         SymbolSet::new("test")
     }
 
     #[test]
-    fn parsed_objects_without_geometry_are_ignored() -> Result<()> {
+    fn parsed_objects_without_geometry_are_ignored() -> TestResult {
         let mut reader = Reader::from_str(
             r#"<part name="Map"><objects count="1"><object type="1"><coords count="0"></coords></object></objects></part>"#,
         );
@@ -186,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_objects_are_retained_in_memory_and_skipped_on_write() -> Result<()> {
+    fn empty_objects_are_retained_in_memory_and_skipped_on_write() -> TestResult {
         let parts = MapParts::new();
         let part = parts.first().id();
         let mut objects = MapObjects::new();

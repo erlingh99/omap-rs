@@ -8,7 +8,7 @@ use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, Symbol, SymbolId, SymbolSet, TextSymbolId,
 };
 use crate::xml::attrs::parse_attr_raw;
-use crate::{Error, Result};
+use crate::xml::{Error, Result};
 use quick_xml::events::BytesStart;
 use quick_xml::{Reader, Writer};
 
@@ -140,7 +140,8 @@ mod tests {
     #[test]
     fn reading_a_point_object_with_a_line_symbol_names_both_kinds() {
         use crate::symbols::{LineSymbol, SymbolKind, SymbolSet};
-        use crate::{Code, Error, objects::ObjectKind};
+        use crate::xml::Error;
+        use crate::{Code, objects::ObjectKind};
 
         let mut symbol_set = SymbolSet::new("test");
         let _line = symbol_set

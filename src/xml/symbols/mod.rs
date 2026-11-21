@@ -14,7 +14,7 @@ use crate::symbols::{
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::colors::FileColors;
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
@@ -217,7 +217,7 @@ impl SymbolSet {
                     }
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Symbols));
+                    return Err(Error::UnexpectedEof(Section::Symbols));
                 }
                 _ => (),
             }
@@ -241,7 +241,7 @@ impl SymbolSet {
             .collect();
         resolve_components(&mut symbols, components)?;
         if symbols.has_cycle() {
-            return Err(Error::Cycle);
+            return Err(crate::Error::Cycle.into());
         }
 
         Ok(Self { name, symbols })
