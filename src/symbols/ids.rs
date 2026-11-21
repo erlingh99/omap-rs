@@ -24,20 +24,6 @@ pub enum SymbolKind {
     CombinedLine,
 }
 
-impl SymbolKind {
-    /// The `type` attribute the `.omap` format stores for this kind. The format
-    /// has no combined line symbol, so both combined kinds write `16`.
-    pub(crate) fn type_id(self) -> &'static str {
-        match self {
-            Self::Point => "1",
-            Self::Line => "2",
-            Self::Area => "4",
-            Self::Text => "8",
-            Self::CombinedArea | Self::CombinedLine => "16",
-        }
-    }
-}
-
 /// Defines the symbol handles. A handle converts into the wider handles listed
 /// with `From`. To go the other way, use [`crate::symbols::SymbolSet::narrow`]
 /// or [`crate::Entry::narrow`].
@@ -54,7 +40,6 @@ macro_rules! symbol_ids {
             #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
             pub struct $name(pub(crate) Key);
-
 
             $(
                 impl From<$name> for $wider {

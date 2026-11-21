@@ -1,13 +1,7 @@
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, BytesStart, Event},
-};
-
-use super::{Cmyk, Color, ColorComponent, ColorId, ColorMut, Rgb, SpotColorId};
+use super::{Cmyk, Color, ColorId, ColorMut, Rgb};
 
 use crate::references::{Live, References as _};
-use crate::utils::{UnitF64, try_get_attr_raw};
-use crate::{Changes, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result};
+use crate::{Changes, Collection, Entry, Handle, Iter, Kind, Refused, Result};
 
 /// The map's colors, in priority order.
 ///
@@ -17,7 +11,7 @@ use crate::{Changes, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ColorSet {
-    colors: Collection<ColorId>,
+    pub(crate) colors: Collection<ColorId>,
 }
 
 impl ColorSet {
@@ -115,8 +109,8 @@ impl ColorSet {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::PositionOutOfRange`] if either position is past the
-    /// end.
+    /// Returns [`crate::Error::PositionOutOfRange`] if either position is
+    /// past the end.
     pub fn swap(&mut self, first: usize, second: usize) -> Result<()> {
         self.colors.swap(first, second)
     }
@@ -200,99 +194,6 @@ impl<'a> IntoIterator for &'a ColorSet {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
-    }
-}
-
-/// The colors read from a file, by the priority the file gives them. A
-/// file's priorities may have gaps, so a priority is not always a position.
-#[derive(Debug, Default)]
-pub(crate) struct FileColors(Vec<(usize, ColorId)>);
-
-impl FileColors {
-    /// The color the file gives `priority`.
-    pub(crate) fn get(&self, priority: i32) -> Option<ColorId> {
-        let priority = usize::try_from(priority).ok()?;
-        let index = self.0.binary_search_by_key(&priority, |&(p, _)| p).ok()?;
-        Some(self.0[index].1)
-    }
-}
-
-impl ColorSet {
-    /// Reads the colors, and how the file numbers them.
-    pub(crate) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        element: &BytesStart<'_>,
-    ) -> Result<(Self, FileColors)> {
-        let num_colors = try_get_attr_raw(element, "count")?.ok_or(Error::ColorError)?;
-        let mut colors_and_components = Vec::with_capacity(num_colors);
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "color") {
-                        colors_and_components.push(Color::parse(reader, &bytes_start)?);
-                    }
-                }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "colors") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::ColorSet));
-                }
-                _ => (),
-            }
-        }
-
-        colors_and_components.sort_by_key(|(priority, _, _)| *priority);
-        let mut colors: Collection<ColorId> =
-            Collection::with_capacity(colors_and_components.len());
-        let mut file_colors = Vec::with_capacity(colors_and_components.len());
-        let mut all_components = Vec::with_capacity(colors_and_components.len());
-        for (priority, color, components) in colors_and_components {
-            file_colors.push((priority, colors.push_item(color)));
-            all_components.push(components);
-        }
-        let file_colors = FileColors(file_colors);
-
-        for (position, components) in all_components.into_iter().enumerate() {
-            if components.is_empty() {
-                continue;
-            }
-            let resolved: Vec<ColorComponent> = components
-                .into_iter()
-                .filter_map(|(priority, factor)| {
-                    let color = colors.narrow::<SpotColorId>(file_colors.get(priority)?)?;
-                    Some(ColorComponent {
-                        factor: UnitF64::clamped_from(factor),
-                        color,
-                    })
-                })
-                .collect();
-            if let Some(Color::Mixed(color)) = colors.at_mut(position) {
-                color.components = resolved;
-            }
-        }
-
-        Ok((Self { colors }, file_colors))
-    }
-
-    pub(crate) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Start(
-            BytesStart::new("colors").with_attributes([("count", self.len().to_string().as_str())]),
-        ))?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        for (priority, color) in self.colors.values().enumerate() {
-            match color {
-                Color::Spot(color) => color.write(writer, priority)?,
-                Color::Mixed(color) => color.write(writer, priority, self)?,
-            }
-            writer.get_mut().write_all(b"\n".as_slice())?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("colors")))?;
-        Ok(())
     }
 }
 
