@@ -24,7 +24,7 @@ use crate::{NonNegativeF64, UnitF64};
 const REGISTRATION_BLACK: &str = "Registration black";
 
 /// How far CMYK may differ from the one its spot colors make and still be
-/// taken as made by them: the file stores half percents.
+/// taken as made by them: half a percent.
 const CMYK_TOLERANCE: f64 = 0.005;
 
 /// The file's color numbers, and the colors they name.
@@ -85,6 +85,9 @@ pub(in crate::ocd) fn read_colors(
         .collect();
 
     for (id, overprint, shares) in pending_components {
+        if let Some(color) = colors.get_mut(id) {
+            color.knockout = !overprint;
+        }
         if shares.is_empty() {
             continue;
         }
@@ -97,7 +100,6 @@ pub(in crate::ocd) fn read_colors(
             .collect();
         if let Some(color) = colors.get_mut(id) {
             color.components = components;
-            color.knockout = !overprint;
         }
         let made_by_spot_colors = colors.get(id).is_some_and(|color| {
             cmyk_close(color.cmyk(&colors), color.cmyk_from_spotcolors(&colors))
