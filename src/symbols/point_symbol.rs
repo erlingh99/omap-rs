@@ -5,6 +5,7 @@ use quick_xml::{
 };
 
 use super::{AreaSymbol, LineSymbol, SymbolKind, symbol::SymbolPosition};
+use crate::colors::FileColors;
 use crate::{
     Code, Error, NonNegativeF64, OmapSection, Result,
     colors::{ColorId, ColorSet, SymbolColor},
@@ -95,7 +96,7 @@ impl Element {
     /// Parse a single element inside `point_symbol`
     fn parse_element<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Self> {
         let mut symbol_data = None;
         let mut object_data = None;
@@ -288,7 +289,7 @@ impl PointSymbol {
 
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         mut common: SymbolCommon,
     ) -> Result<Self> {
         let mut is_rotatable = false;

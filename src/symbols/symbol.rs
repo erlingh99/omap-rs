@@ -10,6 +10,7 @@ use super::{
     TextSymbol,
 };
 
+use crate::colors::FileColors;
 use crate::{
     Code, Error, Result,
     colors::{ColorId, ColorSet},
@@ -358,7 +359,7 @@ impl Symbol {
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
         let mut id = usize::MAX;
         let mut symbol_type = u8::MAX;
