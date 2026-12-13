@@ -29,7 +29,7 @@ pub mod view;
 use std::io::BufWriter;
 
 pub(crate) use collection::Collection;
-pub use collection::{Entry, Handle, Iter, Kind};
+pub use collection::{Changes, Entry, Handle, Iter, Kind};
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
