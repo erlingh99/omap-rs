@@ -1,5 +1,6 @@
 use super::{
-    Cmyk, ColorId, ColorKind, ColorSet, MixedColorValues, Rgb, Source, SpotColorId, SpotColorValues,
+    Cmyk, ColorId, ColorKind, ColorSet, FileColors, MixedColorValues, Rgb, Source, SpotColorId,
+    SpotColorValues,
 };
 use crate::{Error, NonNegativeF64, OmapSection, Result};
 use crate::{
@@ -604,14 +605,10 @@ pub enum SymbolColor {
 impl SymbolColor {
     /// Create a `SymbolColor` from a file color index.
     /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
-    pub(crate) fn from_index(index: i32, color_set: &ColorSet) -> Self {
+    pub(crate) fn from_index(index: i32, colors: &FileColors) -> Self {
         match index {
             -900 => Self::RegistrationBlack,
-            i if i >= 0 => match color_set.at(i as usize) {
-                Some(color) => Self::Color(color.id()),
-                None => Self::NoColor,
-            },
-            _ => Self::NoColor,
+            _ => colors.get(index).map_or(Self::NoColor, Self::Color),
         }
     }
 
@@ -639,8 +636,8 @@ impl SymbolColor {
 mod tests {
     use quick_xml::{Reader, Writer, events::Event};
 
-    use super::{Color, ColorComponent, MixedColor, SpotColor};
-    use crate::colors::SpotColorId;
+    use super::{Color, ColorComponent, MixedColor, SpotColor, SymbolColor};
+    use crate::colors::{ColorId, SpotColorId};
     use crate::{
         Result,
         colors::{Cmyk, ColorSet, MixedColorValues, Rgb, Source, SpotColorValues},
@@ -666,7 +663,7 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        ColorSet::parse(&mut reader, &start)
+        Ok(ColorSet::parse(&mut reader, &start)?.0)
     }
 
     fn spot_xml(cmyk_method: &str, rgb_method: &str) -> String {
@@ -684,6 +681,49 @@ mod tests {
         format!(
             r#"<color priority="1" name="Mixed" c="0.1" m="0.2" y="0.3" k="0.4"><spotcolors knockout="false">{component}</spotcolors><cmyk method="{cmyk_method}"/><rgb method="{rgb_method}" r="0.5" g="0.25" b="0.75"/></color>"#
         )
+    }
+
+    #[test]
+    fn colors_resolve_by_the_priority_the_file_gives_them() -> Result<()> {
+        let color = |priority: usize, name: &str, spotcolors: &str| {
+            format!(
+                r#"<color priority="{priority}" name="{name}" c="0" m="0" y="0" k="1" opacity="1"><spotcolors knockout="false">{spotcolors}</spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor"/></color>"#
+            )
+        };
+        let named = r#"<namedcolor screen_angle="0" screen_frequency="0">S</namedcolor>"#;
+        let xml = format!(
+            r#"<colors count="3">{}{}{}</colors>"#,
+            color(0, "A", named),
+            color(5, "B", named),
+            color(7, "Mixed", r#"<component factor="1" spotcolor="5"/>"#),
+        );
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().expand_empty_elements = true;
+        let Event::Start(start) = reader.read_event()? else {
+            panic!("expected colors start");
+        };
+        let (set, file_colors) = ColorSet::parse(&mut reader, &start)?;
+        let b = set
+            .iter()
+            .find(|color| color.name() == "B")
+            .expect("read")
+            .id();
+
+        assert_eq!(
+            SymbolColor::from_index(5, &file_colors),
+            SymbolColor::Color(b)
+        );
+        assert_eq!(
+            SymbolColor::from_index(1, &file_colors),
+            SymbolColor::NoColor,
+            "B is second, but no color has priority 1"
+        );
+        let Some(Color::Mixed(mixed)) = set.values().nth(2) else {
+            panic!("expected a mixed color");
+        };
+        let components: Vec<ColorId> = mixed.components.iter().map(|c| c.color.into()).collect();
+        assert_eq!(components, [b]);
+        Ok(())
     }
 
     fn spot_values(cmyk_method: &str, rgb_method: &str) -> Result<SpotColorValues> {
@@ -863,7 +903,7 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        let parsed = ColorSet::parse(&mut reader, &start)?;
+        let (parsed, _) = ColorSet::parse(&mut reader, &start)?;
 
         assert_eq!(parsed.len(), colors.len());
         for (written, read) in colors.values().zip(parsed.values()) {

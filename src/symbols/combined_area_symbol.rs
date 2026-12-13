@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Error, OmapSection, Result,
-    colors::ColorSet,
+    colors::FileColors,
     notes,
     symbols::{AreaOrLineSymbol, AreaShape, Symbol, SymbolSet},
     utils::{parse_attr, parse_attr_raw, try_get_attr_raw},
@@ -82,7 +82,7 @@ impl CombinedAreaSymbol {
 
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         attributes: SymbolCommon,
     ) -> Result<(Self, Vec<UnresolvedComponent>)> {
         let mut common = attributes;
@@ -135,7 +135,7 @@ impl CombinedAreaSymbol {
 
     fn parse_private_component<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<AreaOrLineSymbol> {
         let mut buf = Vec::new();
         loop {

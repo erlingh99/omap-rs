@@ -197,11 +197,26 @@ impl<'a> IntoIterator for &'a ColorSet {
     }
 }
 
+/// The colors read from a file, by the priority the file gives them. A
+/// file's priorities may have gaps, so a priority is not always a position.
+#[derive(Debug, Default)]
+pub(crate) struct FileColors(Vec<(usize, ColorId)>);
+
+impl FileColors {
+    /// The color the file gives `priority`.
+    pub(crate) fn get(&self, priority: i32) -> Option<ColorId> {
+        let priority = usize::try_from(priority).ok()?;
+        let index = self.0.binary_search_by_key(&priority, |&(p, _)| p).ok()?;
+        Some(self.0[index].1)
+    }
+}
+
 impl ColorSet {
+    /// Reads the colors, and how the file numbers them.
     pub(crate) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, FileColors)> {
         let num_colors = try_get_attr_raw(element, "count")?.ok_or(Error::ColorError)?;
         let mut colors_and_components = Vec::with_capacity(num_colors);
 
@@ -225,16 +240,16 @@ impl ColorSet {
             }
         }
 
-        // Colors are pushed in priority order first so that a mixed color's
-        // components can be resolved by priority afterwards.
         colors_and_components.sort_by_key(|(priority, _, _)| *priority);
         let mut colors: Collection<ColorId> =
             Collection::with_capacity(colors_and_components.len());
+        let mut file_colors = Vec::with_capacity(colors_and_components.len());
         let mut all_components = Vec::with_capacity(colors_and_components.len());
-        for (_, color, components) in colors_and_components {
-            let _id = colors.push_item(color);
+        for (priority, color, components) in colors_and_components {
+            file_colors.push((priority, colors.push_item(color)));
             all_components.push(components);
         }
+        let file_colors = FileColors(file_colors);
 
         for (position, components) in all_components.into_iter().enumerate() {
             if components.is_empty() {
@@ -243,8 +258,7 @@ impl ColorSet {
             let resolved: Vec<ColorComponent> = components
                 .into_iter()
                 .filter_map(|(priority, factor)| {
-                    let priority = usize::try_from(priority).ok()?;
-                    let color = colors.at(priority)?.narrow::<SpotColorId>()?;
+                    let color = colors.narrow::<SpotColorId>(file_colors.get(priority)?)?;
                     Some(ColorComponent {
                         factor: UnitF64::clamped_from(factor),
                         color,
@@ -256,7 +270,7 @@ impl ColorSet {
             }
         }
 
-        Ok(Self { colors })
+        Ok((Self { colors }, file_colors))
     }
 
     pub(crate) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
