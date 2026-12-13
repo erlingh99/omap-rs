@@ -13,8 +13,8 @@ use quick_xml::{Reader, Writer};
 
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, PointSymbol, Symbol, SymbolCommon,
-    SymbolId, SymbolKind, SymbolSet, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, PointSymbol, Symbol,
+    SymbolCommon, SymbolId, SymbolKind, SymbolSet, TextSymbol,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::{Error, Result, Section};
@@ -340,48 +340,58 @@ impl<S: Shape> CombinedSymbol<S> {
 /// Which of the combined symbols read from a file are combined line symbols.
 ///
 /// The format has one combined symbol type, so every combined symbol is read
-/// as an area symbol. One is a line symbol if it has no private area
-/// component and every public component names a line symbol or a combined
-/// line symbol. `components` holds each symbol's public components, by file
-/// index.
+/// as an area symbol. One is a line symbol if it reaches a line and no area. If
+/// it reaches neither there is nothing to tell by: it stays an area, unless a
+/// line symbol names it, which can only name lines. `components` holds each
+/// symbol's public components that name a symbol, by file index.
 fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -> Vec<bool> {
+    // Whether each symbol itself, or a combined symbol through its components
+    // at any depth, is as `is` says.
+    let reaches = |is: &dyn Fn(&Symbol) -> bool| {
+        let mut found: Vec<bool> = symbols.iter().map(is).collect();
+        while let Some(index) = (0..found.len()).find(|&index| {
+            !found[index]
+                && components[index]
+                    .iter()
+                    .any(|component| found.get(component.file_index) == Some(&true))
+        }) {
+            found[index] = true;
+        }
+        found
+    };
+    let reaches_line = reaches(&|symbol| match symbol {
+        Symbol::Line(_) => true,
+        Symbol::CombinedArea(combined) => combined
+            .private_components()
+            .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
+        _ => false,
+    });
+    let reaches_other = reaches(&|symbol| match symbol {
+        Symbol::Line(_) => false,
+        Symbol::CombinedArea(combined) => combined.has_private_area(),
+        _ => true,
+    });
+
     let mut lines: Vec<bool> = symbols
         .iter()
-        .zip(components)
-        .map(|(symbol, components)| match symbol {
-            Symbol::CombinedArea(combined) => {
-                !combined.has_private_area()
-                    && components.iter().all(|component| {
-                        matches!(
-                            symbols.get(component.file_index),
-                            Some(Symbol::Line(_) | Symbol::CombinedArea(_))
-                        )
-                    })
-            }
-            _ => false,
+        .enumerate()
+        .map(|(index, symbol)| {
+            matches!(symbol, Symbol::CombinedArea(_))
+                && reaches_line[index]
+                && !reaches_other[index]
         })
         .collect();
-    // A combined component disqualifies a candidate once it is disqualified
-    // itself.
-    loop {
-        let mut changed = false;
-        for index in 0..lines.len() {
-            if lines[index]
-                && components[index].iter().any(|component| {
-                    matches!(
-                        symbols.get(component.file_index),
-                        Some(Symbol::CombinedArea(_))
-                    ) && !lines[component.file_index]
-                })
-            {
-                lines[index] = false;
-                changed = true;
+    let mut pending: Vec<usize> = (0..lines.len()).filter(|&index| lines[index]).collect();
+    while let Some(index) = pending.pop() {
+        for component in &components[index] {
+            let named = component.file_index;
+            if matches!(symbols.get(named), Some(Symbol::CombinedArea(_))) && !lines[named] {
+                lines[named] = true;
+                pending.push(named);
             }
         }
-        if !changed {
-            return lines;
-        }
     }
+    lines
 }
 
 #[cfg(test)]
@@ -389,11 +399,20 @@ mod tests {
     use crate::Code;
     use crate::symbols::AreaSymbol;
     use crate::symbols::CombinedAreaSymbol;
+    use crate::symbols::Component;
     use crate::symbols::LineSymbol;
     use crate::symbols::Symbol;
     #[test]
     fn a_read_combined_symbol_is_a_line_symbol_only_if_it_reaches_only_lines() {
-        let combined = || Symbol::from(CombinedAreaSymbol::new(Code::default(), "combined"));
+        // As read: a public component is a placeholder until it is resolved, and
+        // stays one if it names nothing.
+        let combined = |components| {
+            let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
+            for _ in 0..components {
+                symbol.push_component(Component::Public(None));
+            }
+            Symbol::from(symbol)
+        };
         let component = |file_index| super::UnresolvedComponent {
             position: 0,
             file_index,
@@ -401,11 +420,14 @@ mod tests {
         let symbols = [
             Symbol::from(LineSymbol::new(Code::default(), "line")),
             Symbol::from(AreaSymbol::new(Code::default(), "area")),
-            combined(), // the line
-            combined(), // combined line 2
-            combined(), // the area
-            combined(), // combined 4, so an area
-            combined(), // nothing
+            combined(1), // the line
+            combined(1), // combined line 2
+            combined(1), // the area
+            combined(2), // combined 4, so an area
+            combined(0), // nothing, so an area
+            combined(1), // a removed symbol, so an area
+            combined(2), // the line and 9, so a line
+            combined(0), // nothing, but a line names it
         ];
         let components = [
             vec![],
@@ -415,11 +437,16 @@ mod tests {
             vec![component(1)],
             vec![component(0), component(4)],
             vec![],
+            vec![],
+            vec![component(0), component(9)],
+            vec![],
         ];
 
         assert_eq!(
             super::combined_lines(&symbols, &components),
-            [false, false, true, true, false, false, true]
+            [
+                false, false, true, true, false, false, false, false, true, true
+            ]
         );
     }
 }

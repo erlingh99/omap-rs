@@ -88,6 +88,10 @@ pub struct CombinedSymbol<S: Shape> {
 pub type CombinedAreaSymbol = CombinedSymbol<AreaShape>;
 
 /// A combined line symbol: a line or combined line public, a line private.
+///
+/// The format has one type for both kinds of combined symbol. One with no
+/// components, or only removed ones, reads back as a [`CombinedAreaSymbol`],
+/// and its line objects as areas, unless another combined line symbol names it.
 pub type CombinedLineSymbol = CombinedSymbol<LineShape>;
 
 impl<S: Shape> CombinedSymbol<S> {
