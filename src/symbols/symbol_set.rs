@@ -11,7 +11,7 @@ use crate::collection::sealed::RawHandle as _;
 use crate::colors::FileColors;
 use crate::references::{Live, Reference, References};
 use crate::{
-    Code, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result,
+    Changes, Code, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result,
     colors::ColorSet,
     symbols::{LinePathSymbolId, PathSymbolId, SymbolId},
     utils::{try_get_attr, try_get_attr_raw},
@@ -239,6 +239,12 @@ impl SymbolSet {
     /// Every symbol with its handle.
     pub fn iter(&self) -> Iter<'_, SymbolId> {
         self.symbols.iter()
+    }
+
+    /// What changed here since `base`, an earlier clone of these symbols. See
+    /// [`Changes`].
+    pub fn changes_since(&self, base: &Self) -> Changes<SymbolId> {
+        self.symbols.changes_since(&base.symbols)
     }
 
     /// Every symbol.

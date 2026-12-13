@@ -6,7 +6,7 @@ use quick_xml::{
 use super::{MapPart, MapPartId};
 
 use crate::{
-    Collection, Entry, Error, Iter, OmapSection, Refused, Result,
+    Changes, Collection, Entry, Error, Iter, OmapSection, Refused, Result,
     objects::{MapObject, MapObjects},
     symbols::SymbolSet,
     utils::try_get_attr_raw,
@@ -142,6 +142,12 @@ impl MapParts {
     /// Every part with its handle.
     pub fn iter(&self) -> Iter<'_, MapPartId> {
         self.parts.iter()
+    }
+
+    /// What changed here since `base`, an earlier clone of these parts. See
+    /// [`Changes`].
+    pub fn changes_since(&self, base: &Self) -> Changes<MapPartId> {
+        self.parts.changes_since(&base.parts)
     }
 
     /// Every part.
