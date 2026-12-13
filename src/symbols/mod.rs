@@ -1,4 +1,6 @@
 //! Symbol definitions: point, line, area, text, and combined symbols.
+//!
+#![cfg_attr(doc, doc = include_str!("../../docs/symbols.md"))]
 
 mod area_symbol;
 mod combined_area_symbol;

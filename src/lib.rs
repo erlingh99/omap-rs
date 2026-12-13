@@ -2,6 +2,8 @@
 //!
 //! All map coordinates are given in millimetres on paper, relative to the
 //! reference point, with the positive y-axis pointing towards magnetic north.
+//!
+#![cfg_attr(doc, doc = include_str!("../docs/using-the-crate.md"))]
 
 /// The collection behind every set in a map.
 mod collection;
