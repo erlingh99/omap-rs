@@ -7,7 +7,7 @@ use super::{Cmyk, Color, ColorComponent, ColorId, ColorMut, Rgb, SpotColorId};
 
 use crate::references::{Live, References as _};
 use crate::utils::{UnitF64, try_get_attr_raw};
-use crate::{Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result};
+use crate::{Changes, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result};
 
 /// The map's colors, in priority order.
 ///
@@ -130,6 +130,12 @@ impl ColorSet {
     /// Every color with its handle.
     pub fn iter(&self) -> Iter<'_, ColorId> {
         self.colors.iter()
+    }
+
+    /// What changed here since `base`, an earlier clone of these colors. See
+    /// [`Changes`].
+    pub fn changes_since(&self, base: &Self) -> Changes<ColorId> {
+        self.colors.changes_since(&base.colors)
     }
 
     /// Every color.

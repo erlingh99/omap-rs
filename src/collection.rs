@@ -251,6 +251,45 @@ impl<T> Inner<T> {
     }
 }
 
+/// What changed in a set since an earlier clone of it.
+///
+/// An item counts as changed once it was taken to change, even if it ends
+/// up equal.
+/// The clone is the base: if it was itself changed after cloning, an item
+/// both copies added may count as changed rather than added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes<Id> {
+    /// Items added since, in their order here.
+    pub added: Vec<Id>,
+    /// Items in both whose value was changed here.
+    pub changed: Vec<Id>,
+    /// Items removed since, in their order in the clone.
+    pub removed: Vec<Id>,
+    /// Whether the items in both are in another order here.
+    pub reordered: bool,
+}
+
+impl<Id> Default for Changes<Id> {
+    fn default() -> Self {
+        Self {
+            added: Vec::new(),
+            changed: Vec::new(),
+            removed: Vec::new(),
+            reordered: false,
+        }
+    }
+}
+
+impl<Id> Changes<Id> {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && !self.reordered
+    }
+}
+
 impl<Id: Handle> Clone for Collection<Id> {
     fn clone(&self) -> Self {
         Self {
@@ -320,6 +359,37 @@ impl<Id: Handle> Collection<Id> {
         let position = *self.inner.slots.get(self.slot(id.key())?)?;
         I::narrow(&self.inner.items[position].1)?;
         Some(position)
+    }
+
+    /// What changed here since `base`, an earlier clone of this collection.
+    pub fn changes_since(&self, base: &Self) -> Changes<Id> {
+        let mut changes = Changes::default();
+        if Arc::ptr_eq(&self.inner, &base.inner) {
+            return changes;
+        }
+        let related = self.origin == base.origin;
+        let mut kept = Vec::new();
+        for (slot, item) in &self.inner.items {
+            match base.inner.slots.get(*slot).filter(|_| related) {
+                None => changes.added.push(self.id(*slot)),
+                Some(&position) => {
+                    kept.push(*slot);
+                    if !Arc::ptr_eq(item, &base.inner.items[position].1) {
+                        changes.changed.push(self.id(*slot));
+                    }
+                }
+            }
+        }
+        let mut kept_in_base = Vec::with_capacity(kept.len());
+        for (slot, _) in &base.inner.items {
+            if related && self.inner.slots.contains_key(*slot) {
+                kept_in_base.push(*slot);
+            } else {
+                changes.removed.push(base.id(*slot));
+            }
+        }
+        changes.reordered = kept != kept_in_base;
+        changes
     }
 
     /// Whether this collection, or one it was cloned from, issued `id`. The
@@ -843,6 +913,55 @@ mod tests {
         assert_eq!(collection.position(ids[0]), Some(2));
         assert_eq!(collection.position(ids[1]), Some(0));
         assert_consistent(&collection);
+    }
+
+    #[test]
+    fn changes_since_a_clone_name_each_kind_of_edit() {
+        let base = collection_of(&["a", "b", "c", "d"]);
+        let ids = ids(&base);
+        let mut edited = base.clone();
+        assert!(edited.changes_since(&base).is_empty());
+
+        edited.get_mut(ids[0]).unwrap().push('!');
+        let _removed = edited.remove(ids[1]);
+        let added = edited.push_item("e".to_owned());
+        let changes = edited.changes_since(&base);
+
+        assert_eq!(changes.added, [added]);
+        assert_eq!(changes.changed, [ids[0]]);
+        assert_eq!(changes.removed, [ids[1]]);
+        assert!(!changes.reordered, "removing and adding keep the order");
+
+        edited.swap(1, 2).unwrap();
+        assert!(edited.changes_since(&base).reordered);
+    }
+
+    #[test]
+    fn nothing_is_shared_with_another_collection() {
+        let base = collection_of(&["a", "b"]);
+        let other = collection_of(&["a", "b"]);
+
+        let changes = other.changes_since(&base);
+
+        assert_eq!(changes.added, ids(&other));
+        assert_eq!(changes.removed, ids(&base));
+        assert!(changes.changed.is_empty());
+    }
+
+    #[test]
+    fn an_item_in_a_reused_slot_is_added_not_changed() {
+        let base = collection_of(&["a", "b"]);
+        let ids = ids(&base);
+        let mut edited = base.clone();
+        let _removed = edited.remove(ids[0]);
+        let added = edited.push_item("c".to_owned());
+        assert_eq!(slot(added), slot(ids[0]), "the test needs the slot reused");
+
+        let changes = edited.changes_since(&base);
+
+        assert_eq!(changes.added, [added]);
+        assert_eq!(changes.removed, [ids[0]]);
+        assert!(changes.changed.is_empty());
     }
 
     #[test]

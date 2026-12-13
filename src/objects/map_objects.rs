@@ -3,7 +3,7 @@ use crate::collection::Entry;
 use crate::parts::{MapPartId, MapParts};
 use crate::references::{Live, References as _};
 use crate::symbols::SymbolId;
-use crate::{Collection, Error, Refused, Result};
+use crate::{Changes, Collection, Error, Refused, Result};
 
 /// An object and its part. Public because [`crate::Handle`] needs it, but
 /// other crates cannot name it.
@@ -139,6 +139,12 @@ impl MapObjects {
         self.objects
             .iter()
             .map(|entry| Entry::new(entry.id(), &entry.value().object))
+    }
+
+    /// What changed here since `base`, an earlier clone of these objects. See
+    /// [`Changes`]. An object moved to another part counts as changed.
+    pub fn changes_since(&self, base: &Self) -> Changes<ObjectId> {
+        self.objects.changes_since(&base.objects)
     }
 
     /// Every object in `part` with its handle.
