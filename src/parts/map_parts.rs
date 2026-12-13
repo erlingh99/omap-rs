@@ -279,11 +279,11 @@ impl MapParts {
                             MapPart::parse(reader, &bytes_start, symbol_set)?;
                         let id = parts.push(part);
                         for object in part_objects {
-                            let _id = objects.add(id, object);
+                            objects.add(id, object);
                         }
                     }
                 }
-                Event::End(_) => break,
+                Event::End(bytes_end) if bytes_end.local_name().as_ref() == "parts" => break,
                 Event::Eof => {
                     return Err(Error::UnexpectedEof(OmapSection::Parts));
                 }
