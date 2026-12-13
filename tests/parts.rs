@@ -338,3 +338,22 @@ fn deserializing_parts_whose_current_part_is_missing_fails() {
         "refused for its current part: {error}"
     );
 }
+
+#[test]
+fn parts_after_an_unknown_element_are_read() {
+    let mut map = empty_map();
+    let _second = map.parts.add(MapPart::new("Second"));
+    let mut bytes = Vec::new();
+    map.write(&mut bytes).expect("writes");
+    let text = String::from_utf8(bytes).expect("utf-8");
+    let first_part = text.find("<part ").expect("a part is written");
+    let text = format!(
+        "{}<unknown><child/></unknown>{}",
+        &text[..first_part],
+        &text[first_part..]
+    );
+
+    let read = Omap::read(text.as_bytes()).expect("reads");
+
+    assert_eq!(read.parts.len(), 2);
+}
