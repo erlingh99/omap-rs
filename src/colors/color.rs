@@ -264,19 +264,6 @@ pub enum SymbolColor {
 }
 
 impl SymbolColor {
-    /// Create a `SymbolColor` from a file color index.
-    /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
-    pub fn from_index(index: i32, color_set: &ColorSet) -> Self {
-        match index {
-            -900 => Self::RegistrationBlack,
-            i if i >= 0 => match color_set.find_by_priority(i as usize) {
-                Some(color) => Self::Color(color.id()),
-                None => Self::NoColor,
-            },
-            _ => Self::NoColor,
-        }
-    }
-
     /// Get the priority index of this color in the color set.
     /// Returns -1 for `NoColor`, -900 for `RegistrationBlack`.
     pub fn priority(&self, color_set: &ColorSet) -> i32 {

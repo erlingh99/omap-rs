@@ -1,5 +1,7 @@
 //! The `<colors>` section: the color set in priority order.
 
+use crate::colors::ColorId;
+use crate::colors::SymbolColor;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
@@ -14,11 +16,25 @@ use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
+/// The colors read from a file, in the order of the file. Symbols refer to a
+/// color by its place there, whatever its priority.
+#[derive(Debug, Default)]
+pub(in crate::xml) struct FileColors(Vec<ColorId>);
+
+impl FileColors {
+    /// The color at `index` in the file.
+    pub(in crate::xml) fn get(&self, index: i32) -> Option<ColorId> {
+        self.0.get(usize::try_from(index).ok()?).copied()
+    }
+}
+
 impl ColorSet {
+    /// Reads the colors, which the set orders by priority, and their order in
+    /// the file. The two are the same unless the file's priorities are unusual.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, FileColors)> {
         let num_colors = try_get_attr_raw(element, "count")?.ok_or(Error::ColorError)?;
         let mut colors_and_components = Vec::with_capacity(num_colors);
 
@@ -42,17 +58,27 @@ impl ColorSet {
             }
         }
 
-        // Colors are pushed in priority order first so that a mixed color's
-        // components can be resolved by priority afterwards.
-        let mut pending = colors_and_components;
-        pending.sort_by_key(|(priority, _, _)| *priority);
-
-        let mut color_set = Self(Arena::with_capacity(pending.len()));
-        let mut all_components = Vec::with_capacity(pending.len());
-        for (_, color, components) in pending {
-            let _id = color_set.push(color);
+        let mut colors_and_components: Vec<_> =
+            colors_and_components.into_iter().enumerate().collect();
+        colors_and_components.sort_by_key(|(_, (priority, _, _))| *priority);
+        let mut color_set = Self(Arena::with_capacity(colors_and_components.len()));
+        let mut by_index = Vec::with_capacity(colors_and_components.len());
+        let mut by_priority = Vec::with_capacity(colors_and_components.len());
+        let mut all_components = Vec::with_capacity(colors_and_components.len());
+        for (index, (priority, color, components)) in colors_and_components {
+            let id = color_set.push(color);
+            by_index.push((index, id));
+            by_priority.push((priority, id));
             all_components.push(components);
         }
+        by_index.sort_by_key(|&(index, _)| index);
+        let file_colors = FileColors(by_index.into_iter().map(|(_, id)| id).collect());
+        // Unlike a symbol, a mixed color refers to its components by priority.
+        let color_of = |priority: i32| {
+            let priority = usize::try_from(priority).ok()?;
+            let found = by_priority.binary_search_by_key(&priority, |&(p, _)| p);
+            Some(by_priority[found.ok()?].1)
+        };
 
         for (position, components) in all_components.into_iter().enumerate() {
             if components.is_empty() {
@@ -61,8 +87,7 @@ impl ColorSet {
             let resolved: Vec<ColorComponent> = components
                 .into_iter()
                 .filter_map(|(priority, factor)| {
-                    let priority = usize::try_from(priority).ok()?;
-                    let color = color_set.find_by_priority(priority)?.as_spot()?;
+                    let color = color_set.get(color_of(priority)?)?.as_spot()?;
                     Some(ColorComponent {
                         factor: UnitF64::clamped_from(factor),
                         color,
@@ -74,7 +99,7 @@ impl ColorSet {
             }
         }
 
-        Ok(color_set)
+        Ok((color_set, file_colors))
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -402,6 +427,17 @@ impl MixedColor {
     }
 }
 
+impl SymbolColor {
+    /// Create a `SymbolColor` from a file color index.
+    /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
+    pub(in crate::xml) fn from_index(index: i32, colors: &FileColors) -> Self {
+        match index {
+            -900 => Self::RegistrationBlack,
+            _ => colors.get(index).map_or(Self::NoColor, Self::Color),
+        }
+    }
+}
+
 impl<C, R> ColorValues<C, R> {
     /// The two values as the file stores them. `None` when converted from the
     /// other.
@@ -459,6 +495,9 @@ fn write_sides<W: std::io::Write>(
 
 #[cfg(test)]
 mod tests {
+    use crate::colors::ColorId;
+
+    use crate::colors::SymbolColor;
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::{Color, ColorComponent, MixedColor, SpotColor};
@@ -488,7 +527,7 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        Ok(ColorSet::parse(&mut reader, &start)?)
+        Ok(ColorSet::parse(&mut reader, &start)?.0)
     }
 
     fn spot_xml(cmyk_method: &str, rgb_method: &str) -> String {
@@ -527,6 +566,56 @@ mod tests {
             [0.35, 0.5]
         );
         assert_eq!(opacities(&parse_set(&spot_xml("custom", "cmyk"))?), [1.]);
+        Ok(())
+    }
+
+    #[test]
+    fn symbols_refer_to_a_color_by_its_place_in_the_file_and_mixed_colors_by_priority() -> TestResult
+    {
+        let color = |priority: usize, name: &str, spotcolors: &str| {
+            format!(
+                r#"<color priority="{priority}" name="{name}" c="0" m="0" y="0" k="1" opacity="1"><spotcolors knockout="false">{spotcolors}</spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor"/></color>"#
+            )
+        };
+        let named = r#"<namedcolor screen_angle="0" screen_frequency="0">S</namedcolor>"#;
+        let xml = format!(
+            r#"<colors count="3">{}{}{}</colors>"#,
+            color(5, "B", named),
+            color(0, "A", named),
+            color(7, "Mixed", r#"<component factor="1" spotcolor="5"/>"#),
+        );
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().expand_empty_elements = true;
+        let Event::Start(start) = reader.read_event()? else {
+            panic!("expected colors start");
+        };
+        let (set, file_colors) = ColorSet::parse(&mut reader, &start)?;
+        let names: Vec<_> = set.values().map(Color::name).collect();
+        assert_eq!(names, ["A", "B", "Mixed"], "ordered by priority");
+        let id = |name| {
+            set.iter()
+                .find(|color| color.name() == name)
+                .expect("read")
+                .id()
+        };
+        let (a, b) = (id("A"), id("B"));
+
+        for (index, color) in [(0, b), (1, a)] {
+            assert_eq!(
+                SymbolColor::from_index(index, &file_colors),
+                SymbolColor::Color(color),
+                "B is first in the file"
+            );
+        }
+        assert_eq!(
+            SymbolColor::from_index(5, &file_colors),
+            SymbolColor::NoColor
+        );
+        let Some(Color::Mixed(mixed)) = set.values().nth(2) else {
+            panic!("expected a mixed color");
+        };
+        let components: Vec<ColorId> = mixed.components.iter().map(|c| c.color.into()).collect();
+        assert_eq!(components, [b]);
         Ok(())
     }
 
@@ -689,7 +778,7 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        let parsed = ColorSet::parse(&mut reader, &start)?;
+        let (parsed, _) = ColorSet::parse(&mut reader, &start)?;
 
         assert_eq!(parsed.len(), colors.len());
         for (written, read) in colors.values().zip(parsed.values()) {

@@ -1,5 +1,6 @@
 //! Point symbols and their elements.
 
+use crate::xml::colors::FileColors;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
@@ -54,7 +55,7 @@ impl Element {
     /// Parse a single element inside `point_symbol`
     fn parse_element<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Self> {
         let mut symbol_data = None;
         let mut object_data = None;
@@ -154,7 +155,7 @@ impl Element {
 impl PointSymbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         mut common: SymbolCommon,
     ) -> Result<Self> {
         let mut is_rotatable = false;

@@ -99,7 +99,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                 "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
                 "symbols" => {
                     if let Some(colors) = &colors {
-                        symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
+                        symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, &colors.1)?);
                     } else {
                         return Err(Error::SectionOutOfOrder {
                             section: Section::Symbols,
@@ -139,7 +139,9 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     Ok(Omap {
         notes,
         geo_referencing: georef.ok_or(Error::MissingRequiredSection(Section::Georeferencing))?,
-        color_set: colors.ok_or(Error::MissingRequiredSection(Section::Colors))?,
+        color_set: colors
+            .map(|(color_set, _)| color_set)
+            .ok_or(Error::MissingRequiredSection(Section::Colors))?,
         symbol_set: symbols.ok_or(Error::MissingRequiredSection(Section::Symbols))?,
         parts: parts.ok_or(Error::MissingRequiredSection(Section::Parts))?,
         templates,

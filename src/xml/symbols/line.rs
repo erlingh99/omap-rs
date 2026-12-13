@@ -1,5 +1,6 @@
 //! Line symbols and their borders.
 
+use crate::xml::colors::FileColors;
 use std::str::FromStr;
 
 use quick_xml::events::{BytesEnd, BytesStart, Event};
@@ -57,7 +58,7 @@ impl FromStr for MidSymbolPlacement {
 }
 
 impl LineSymbolBorder {
-    fn parse(element: &BytesStart<'_>, color_set: &ColorSet) -> Result<Self> {
+    fn parse(element: &BytesStart<'_>, color_set: &FileColors) -> Result<Self> {
         let color_index = try_get_attr_raw(element, "color")?.unwrap_or(-1);
         let color = SymbolColor::from_index(color_index, color_set);
         let width =
@@ -122,7 +123,7 @@ impl LineSymbol {
     )]
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         attributes: SymbolCommon,
     ) -> Result<Self> {
         let mut common = attributes;
@@ -296,7 +297,7 @@ impl LineSymbol {
     /// Parse a sub point symbol (start/mid/end/dash) wrapped in its container element
     fn parse_sub_point_symbol<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Option<PointSymbol>> {
         let mut buf = Vec::new();
         let mut result = None;
@@ -341,7 +342,7 @@ impl LineSymbol {
     fn parse_borders<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Option<BorderStyle>> {
         let borders_different = try_get_attr_raw(element, "borders_different")?.unwrap_or(false);
         let mut left = None;

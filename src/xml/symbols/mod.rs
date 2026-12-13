@@ -2,6 +2,7 @@
 
 use crate::symbols::CombinedSymbol;
 use crate::symbols::Shape;
+use crate::xml::colors::FileColors;
 mod area;
 mod combined;
 mod line;
@@ -99,7 +100,7 @@ impl Symbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
         let mut id = usize::MAX;
         let mut symbol_type = u8::MAX;
@@ -185,7 +186,7 @@ impl SymbolSet {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        colors: &ColorSet,
+        colors: &FileColors,
     ) -> Result<Self> {
         let symbol_set_name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
         let count = try_get_attr_raw(element, "count")

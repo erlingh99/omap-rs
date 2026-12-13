@@ -1,5 +1,6 @@
 //! Text symbols.
 
+use crate::xml::colors::FileColors;
 use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
@@ -21,7 +22,7 @@ impl TextSymbol {
     )]
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         attributes: SymbolCommon,
     ) -> Result<Self> {
         let mut common = attributes;
