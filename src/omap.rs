@@ -186,7 +186,8 @@ impl Omap {
                     "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
                     "symbols" => {
                         if let Some(colors) = &colors {
-                            symbol_set = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
+                            symbol_set =
+                                Some(SymbolSet::parse(&mut reader, &bytes_start, &colors.1)?);
                         } else {
                             return Err(Error::SectionOutOfOrder {
                                 section: crate::OmapSection::Symbols,
@@ -233,7 +234,9 @@ impl Omap {
             geo_referencing: georef.ok_or(Error::MissingRequiredSection(
                 crate::OmapSection::Georeferencing,
             ))?,
-            color_set: colors.ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
+            color_set: colors
+                .map(|(color_set, _)| color_set)
+                .ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
             symbol_set,
             parts,
             objects,

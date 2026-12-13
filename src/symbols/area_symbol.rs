@@ -7,6 +7,7 @@ use quick_xml::{
 };
 
 use super::{PointSymbol, SymbolCommon, SymbolKind, symbol::SymbolPosition};
+use crate::colors::FileColors;
 use crate::{
     Code, Error, NonNegativeF64, OmapSection, Result,
     colors::{ColorId, ColorSet, SymbolColor},
@@ -87,7 +88,7 @@ impl FillPattern {
     fn parse<R: std::io::BufRead>(
         element: &BytesStart<'_>,
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Self> {
         let pattern_type = try_get_attr_raw(element, "type")?.unwrap_or(0);
         let angle = try_get_attr_raw(element, "angle")?.unwrap_or(0.0);
@@ -332,7 +333,7 @@ impl AreaSymbol {
 
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         attributes: SymbolCommon,
     ) -> Result<Self> {
         let mut common = attributes;

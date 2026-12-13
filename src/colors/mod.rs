@@ -6,6 +6,7 @@ use std::str::FromStr;
 
 pub use color::{Color, ColorComponent, ColorMut, MixedColor, SpotColor, SymbolColor};
 pub use color_set::ColorSet;
+pub(crate) use color_set::FileColors;
 pub use ids::{ColorId, ColorKind, MixedColorId, SpotColorId};
 use quick_xml::{
     Writer,

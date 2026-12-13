@@ -8,6 +8,7 @@ use quick_xml::{
 
 use super::{Symbol, SymbolMut};
 use crate::collection::sealed::RawHandle as _;
+use crate::colors::FileColors;
 use crate::references::{Live, Reference, References};
 use crate::{
     Code, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result,
@@ -486,7 +487,7 @@ impl SymbolSet {
     pub(crate) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        colors: &ColorSet,
+        colors: &FileColors,
     ) -> Result<Self> {
         let name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
         let count = try_get_attr_raw(element, "count")
