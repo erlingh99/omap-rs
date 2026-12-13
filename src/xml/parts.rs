@@ -116,7 +116,7 @@ impl MapParts {
                         parts.push(MapPart::parse(reader, &bytes_start, symbols)?);
                     }
                 }
-                Event::End(_) => break,
+                Event::End(bytes_end) if bytes_end.local_name().as_ref() == "parts" => break,
                 Event::Eof => {
                     return Err(Error::UnexpectedEof(Section::Parts));
                 }
