@@ -1,10 +1,10 @@
 //! Combined symbols, and the checks that stop one containing itself.
 
 use omap::symbols::{
-    CombinedLineSymbol, CombinedLineSymbolId, Component, LinePathSymbolId, LineShape, LineSymbol,
-    LineSymbolId, SymbolSet,
+    CombinedAreaSymbol, CombinedLineSymbol, CombinedLineSymbolId, Component, LinePathSymbolId,
+    LineShape, LineSymbol, LineSymbolId, SymbolKind, SymbolSet,
 };
-use omap::{Code, Error};
+use omap::{Code, Error, Omap};
 
 fn public(id: impl Into<LinePathSymbolId>) -> Component<LineShape> {
     Component::Public(Some(id.into()))
@@ -200,4 +200,27 @@ fn a_copy_that_still_names_a_removed_symbol_goes_back() {
         .expect("the removed component does not block the new one");
 
     assert_eq!(set.get(combined).expect("replaced").num_components(), 2);
+}
+
+#[test]
+fn a_combined_symbol_reads_back_with_its_kind() {
+    let mut map = Omap::new(omap::Standard::Isom15000.scale_denominator());
+    let (line_set, _, _) = set();
+    map.symbol_set = line_set;
+    map.symbol_set
+        .add(CombinedAreaSymbol::new(Code::new(104, 0, 0), "empty"))
+        .expect("adds");
+    let mut bytes = Vec::new();
+    map.write(&mut bytes).expect("writes");
+
+    let read = Omap::read(bytes.as_slice()).expect("reads");
+
+    let kind = |name| {
+        read.symbol_set
+            .find_by_name(name)
+            .expect("read back")
+            .kind()
+    };
+    assert_eq!(kind("combined"), SymbolKind::CombinedLine, "made of a line");
+    assert_eq!(kind("empty"), SymbolKind::CombinedArea, "as it was written");
 }

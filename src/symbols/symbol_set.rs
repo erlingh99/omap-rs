@@ -303,9 +303,9 @@ where
 /// Which of the combined symbols read from a file are combined line symbols.
 ///
 /// The format has one combined symbol type, so every combined symbol is read
-/// as an area symbol. One is a line symbol if it has no private area
-/// component and every public component names a line symbol or a combined
-/// line symbol. `components` holds each symbol's public components, by file
+/// as an area symbol. One is a line symbol if it has a component, no private
+/// area component, and every public component names a line symbol or a
+/// combined line symbol. `components` holds each symbol's public components, by file
 /// index.
 fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -> Vec<bool> {
     let mut lines: Vec<bool> = symbols
@@ -313,7 +313,8 @@ fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -
         .zip(components)
         .map(|(symbol, components)| match symbol {
             Symbol::CombinedArea(combined) => {
-                !combined.has_private_area()
+                combined.num_components() > 0
+                    && !combined.has_private_area()
                     && components.iter().all(|component| {
                         matches!(
                             symbols.get(component.file_index),
@@ -717,7 +718,14 @@ mod tests {
 
     #[test]
     fn a_read_combined_symbol_is_a_line_symbol_only_if_it_reaches_only_lines() {
-        let combined = || Symbol::from(CombinedAreaSymbol::new(Code::default(), "combined"));
+        // As read: a public component is a placeholder until it is resolved.
+        let combined = |components| {
+            let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
+            for _ in 0..components {
+                symbol.add_component(Component::Public(None));
+            }
+            Symbol::from(symbol)
+        };
         let component = |file_index| super::UnresolvedComponent {
             position: 0,
             file_index,
@@ -725,11 +733,11 @@ mod tests {
         let symbols = [
             Symbol::from(LineSymbol::new(Code::default(), "line")),
             Symbol::from(AreaSymbol::new(Code::default(), "area")),
-            combined(), // the line
-            combined(), // combined line 2
-            combined(), // the area
-            combined(), // combined 4, so an area
-            combined(), // nothing
+            combined(1), // the line
+            combined(1), // combined line 2
+            combined(1), // the area
+            combined(2), // combined 4, so an area
+            combined(0), // nothing, so an area as written
         ];
         let components = [
             vec![],
@@ -743,7 +751,7 @@ mod tests {
 
         assert_eq!(
             super::combined_lines(&symbols, &components),
-            [false, false, true, true, false, false, true]
+            [false, false, true, true, false, false, false]
         );
     }
 
