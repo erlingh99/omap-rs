@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use std::str::FromStr;
 
 use quick_xml::{
@@ -18,7 +19,7 @@ use crate::{
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Optional border styling.
     pub border: Option<BorderStyle>,
@@ -77,12 +78,11 @@ impl LineSymbol {
         }
     }
 
-    /// Get the display name of this line symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
-    /// Set the line colour (builder-style).
+    /// Set the line color (builder-style).
     pub fn with_color(mut self, color: SymbolColor) -> Self {
         self.color = color;
         self
@@ -148,45 +148,10 @@ impl LineSymbol {
         self
     }
 
-    pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        if let Some(border) = &self.border {
-            match border {
-                BorderStyle::SymmetricBorder { both } => {
-                    if let SymbolColor::Color(id) = &both.color {
-                        colors.push(*id);
-                    }
-                }
-                BorderStyle::AsymmetricBorder { left, right } => {
-                    if let SymbolColor::Color(id) = &left.color {
-                        colors.push(*id);
-                    }
-                    if let SymbolColor::Color(id) = &right.color {
-                        colors.push(*id);
-                    }
-                }
-            }
-        }
-
-        if let Some(start) = &self.start_symbol {
-            colors.extend(start.colors());
-        }
-        if let Some(dash) = &self.dash_symbol {
-            colors.extend(dash.dash_symbol.colors());
-        }
-        if let Some(mid) = &self.mid_symbol {
-            colors.extend(mid.mid_symbol.colors());
-        }
-        if let Some(end) = &self.end_symbol {
-            colors.extend(end.colors());
-        }
-
-        colors
+    /// Every color used in this symbol definition, its borders' and point
+    /// symbols' included.
+    pub fn colors(&self) -> impl Iterator<Item = ColorId> {
+        crate::references::own_colors(self)
     }
 }
 
@@ -722,7 +687,7 @@ impl LineSymbol {
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
-    /// [`Symbol::write`] does not reach: private parts of a combined symbol,
+    /// [`Symbol::write`] does not reach: private components of a combined symbol,
     /// and point-symbol elements.
     pub(super) fn write<W: std::io::Write>(
         &self,

@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use std::str::FromStr;
 
 use quick_xml::{
@@ -260,7 +261,7 @@ impl FillPattern {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Whether the fill pattern is rotatable.
     pub is_rotatable: bool,
@@ -274,10 +275,9 @@ pub struct AreaSymbol {
 }
 
 impl AreaSymbol {
-    /// Get the display name of this area symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Create a new empty area symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
@@ -325,40 +325,9 @@ impl AreaSymbol {
         self
     }
 
-    pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        for pattern in &self.patterns {
-            match pattern {
-                FillPattern::LinePattern {
-                    angle: _,
-                    line_spacing: _,
-                    line_offset: _,
-                    line_color,
-                    line_width: _,
-                    rotatable: _,
-                } => {
-                    if let SymbolColor::Color(id) = line_color {
-                        colors.push(*id);
-                    }
-                }
-                FillPattern::PointPattern {
-                    clip_options: _,
-                    angle: _,
-                    line_spacing: _,
-                    line_offset: _,
-                    offset_along_line: _,
-                    point_distance: _,
-                    point,
-                    rotatable: _,
-                } => colors.extend(point.colors()),
-            }
-        }
-
-        colors
+    /// Every color used in this symbol definition, its patterns' included.
+    pub fn colors(&self) -> impl Iterator<Item = ColorId> {
+        crate::references::own_colors(self)
     }
 
     pub(super) fn parse<R: std::io::BufRead>(
@@ -413,7 +382,7 @@ impl AreaSymbol {
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
-    /// [`Symbol::write`] does not reach: private parts of a combined symbol,
+    /// [`Symbol::write`] does not reach: private components of a combined symbol,
     /// and point-symbol elements.
     pub(super) fn write<W: std::io::Write>(
         &self,
