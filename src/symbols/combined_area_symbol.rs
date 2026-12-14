@@ -1,8 +1,4 @@
 use super::{CombinedAreaSymbol, combined_symbol::smallest_nonzero};
-#[cfg(feature = "xml")]
-use super::{CombinedLineSymbol, Component};
-#[cfg(feature = "xml")]
-use crate::Result;
 use crate::symbols::{AreaOrLineSymbol, Symbol, SymbolSet};
 
 impl CombinedAreaSymbol {
@@ -31,37 +27,5 @@ impl CombinedAreaSymbol {
                     AreaOrLineSymbol::Line(_) => None,
                 }),
         )
-    }
-
-    /// Whether a private component is an area, which a line symbol cannot hold.
-    #[cfg(feature = "xml")]
-    pub(crate) fn has_private_area(&self) -> bool {
-        self.private_components()
-            .any(|component| matches!(component, AreaOrLineSymbol::Area(_)))
-    }
-
-    /// This symbol, read from a file, as a combined line symbol. Public
-    /// components are not resolved yet, so only their places carry over.
-    ///
-    /// # Errors
-    ///
-    /// Returns the symbol unchanged if it has a private area, which a line
-    /// symbol cannot hold.
-    #[cfg(feature = "xml")]
-    pub(crate) fn into_line(self) -> Result<CombinedLineSymbol, Self> {
-        if self.has_private_area() {
-            return Err(self);
-        }
-        let (common, components) = self.into_components();
-        // Without a private area, every component carries over.
-        let components = components
-            .into_iter()
-            .filter_map(|component| match component {
-                Component::Private(AreaOrLineSymbol::Line(line)) => Some(Component::Private(line)),
-                Component::Private(AreaOrLineSymbol::Area(_)) => None,
-                Component::Public(_) => Some(Component::Public(None)),
-            })
-            .collect();
-        Ok(CombinedLineSymbol::from_components(common, components))
     }
 }

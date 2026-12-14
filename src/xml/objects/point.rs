@@ -118,7 +118,8 @@ impl PointObject {
             }
         }
         let geometry = point.ok_or(Error::MissingObjectGeometry(ObjectKind::Point))?;
-        let mut object = Self::new(symbol, geometry).with_tags(tags);
+        let mut object = Self::new(symbol, geometry);
+        object.tags = super::boxed_tags(tags);
         object.rotation = rotation;
         Ok(object)
     }

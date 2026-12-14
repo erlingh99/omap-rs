@@ -82,7 +82,7 @@ pub struct CombinedSymbol<S: Shape> {
     pub(crate) common: SymbolCommon,
     /// The components. The [`SymbolSet`] refuses a symbol whose public
     /// components would make it contain itself.
-    components: Vec<Component<S>>,
+    pub(crate) components: Vec<Component<S>>,
 }
 
 /// A combined area symbol: any path symbol public, an area or line private.
@@ -102,16 +102,6 @@ impl<S: Shape> CombinedSymbol<S> {
             },
             components: Vec::new(),
         }
-    }
-
-    #[cfg(feature = "xml")]
-    pub(crate) fn from_components(common: SymbolCommon, components: Vec<Component<S>>) -> Self {
-        Self { common, components }
-    }
-
-    #[cfg(feature = "xml")]
-    pub(super) fn into_components(self) -> (SymbolCommon, Vec<Component<S>>) {
-        (self.common, self.components)
     }
 
     /// The components, in order.
@@ -142,15 +132,6 @@ impl<S: Shape> CombinedSymbol<S> {
                 Component::Private(private) => Some(private),
                 Component::Public(_) => None,
             })
-    }
-
-    /// Point the public component at `position` at `id`. Does nothing if
-    /// there is no public component there.
-    #[cfg(feature = "xml")]
-    pub(crate) fn set_public(&mut self, position: usize, id: S::Public) {
-        if let Some(Component::Public(slot)) = self.components.get_mut(position) {
-            *slot = Some(id);
-        }
     }
 
     /// Removes and returns the component at `index`, keeping the order.

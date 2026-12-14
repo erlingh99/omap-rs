@@ -6,7 +6,7 @@ mod map_object;
 mod point;
 mod text;
 
-use crate::objects::{BezierPath, BezierSegment, BezierString};
+use crate::objects::{BezierPath, BezierSegment, BezierString, MapObject};
 use crate::xml::attrs::try_get_attr;
 use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::xml::{CoordinateComponent, Error, Result, Section};
@@ -147,6 +147,26 @@ pub(in crate::xml) fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>)
         coords.push((Coord { x, y }, flags));
     }
     Ok(())
+}
+
+/// Whether `object` has no geometry, so is not written.
+pub(in crate::xml) fn geometry_is_empty(object: &MapObject) -> bool {
+    match object {
+        MapObject::Line(object) => object.geometry_is_empty(),
+        MapObject::Area(object) => object.geometry_is_empty(),
+        MapObject::Point(_) | MapObject::Text(_) => false,
+    }
+}
+
+/// The tags a file gave an object, as the object holds them.
+#[expect(
+    clippy::box_collection,
+    reason = "objects box their tags, as most carry none"
+)]
+pub(in crate::xml) fn boxed_tags(
+    tags: HashMap<String, String>,
+) -> Option<Box<HashMap<String, String>>> {
+    (!tags.is_empty()).then(|| Box::new(tags))
 }
 
 pub(in crate::xml) fn parse_tags<R: std::io::BufRead>(

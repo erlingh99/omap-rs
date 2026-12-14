@@ -8,6 +8,7 @@ use crate::objects::{MapObject, MapObjects};
 use crate::parts::{MapPart, MapPartId, MapParts};
 use crate::symbols::SymbolSet;
 use crate::xml::attrs::{try_get_attr, try_get_attr_raw};
+use crate::xml::objects::geometry_is_empty;
 use crate::xml::{Error, Result, Section};
 
 impl MapPart {
@@ -30,7 +31,7 @@ impl MapPart {
                 Event::Start(bytes_start) => {
                     if matches!(bytes_start.local_name().as_ref(), "object") {
                         let object = MapObject::parse(reader, &bytes_start, symbol_set, false)?;
-                        if !object.geometry_is_empty() {
+                        if !geometry_is_empty(&object) {
                             objects.push(object);
                         }
                     }
@@ -58,7 +59,7 @@ impl MapPart {
     ) -> Result<()> {
         let objects: Vec<_> = objects
             .iter()
-            .filter(|object| !object.geometry_is_empty())
+            .filter(|object| !geometry_is_empty(object))
             .collect();
 
         writer.write_event(Event::Start(

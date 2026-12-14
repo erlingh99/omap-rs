@@ -7,6 +7,7 @@
 
 mod attrs;
 mod colors;
+mod defaults;
 mod error;
 mod format_info;
 mod georef;
@@ -18,11 +19,13 @@ mod text;
 mod units;
 mod view;
 
+pub use defaults::Standard;
 pub use error::{CoordinateComponent, Error, Result, Section};
 pub(in crate::xml) use text::{read_text, write_notes};
 
 use crate::geo_referencing::GeoRef;
 use crate::parts::MapParts;
+use crate::references::{Live, References as _};
 use crate::symbols::SymbolSet;
 use crate::templates::Templates;
 use crate::view::View;
@@ -165,12 +168,20 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 /// error if the map cannot be serialized or written.
 pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
     map.validate().map_err(crate::Error::from)?;
-    if !map.dangles() {
+    if !dangles(map) {
         return write_pruned(map, writer);
     }
     let mut pruned = map.clone();
     pruned.prune_dangling_references();
     write_pruned(&pruned, writer)
+}
+
+/// Whether anything refers to a removed color or symbol.
+fn dangles(map: &Omap) -> bool {
+    let live = Live::of(&map.color_set, &map.symbol_set);
+    map.color_set.values().any(|color| color.dangles(&live))
+        || map.symbol_set.values().any(|symbol| symbol.dangles(&live))
+        || map.objects.values().any(|object| object.dangles(&live))
 }
 
 /// Writes a map that has no dangling references.
@@ -202,4 +213,182 @@ fn write_pruned(map: &Omap, writer: impl Write) -> Result<()> {
     writer.write_event(Event::End(BytesEnd::new("map")))?;
     writer.get_mut().flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use geo_types::Point;
+
+    use super::dangles;
+    use crate::{
+        Code, Error, Omap, Standard, ValidationError, objects::PointObject, symbols::PointSymbol,
+    };
+
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn dot() -> PointSymbol {
+        PointSymbol::new(Code::new(1, 0, 0), "dot")
+    }
+
+    #[test]
+    fn writing_refuses_a_foreign_reference_until_it_is_pruned() -> TestResult {
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let foreign = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"))
+            .symbol_set
+            .add(dot())
+            .expect("adds");
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
+
+        assert!(matches!(
+            super::write(&map, &mut Vec::new()),
+            Err(super::Error::Domain(Error::ValidationError(
+                ValidationError::ForeignObjectSymbol { object_index: 0 }
+            )))
+        ));
+
+        map.prune_dangling_references();
+        super::write(&map, &mut Vec::new())?;
+        assert_eq!(
+            map.objects
+                .values()
+                .next()
+                .and_then(|object| object.symbol()),
+            None
+        );
+        Ok(())
+    }
+
+    /// A map with a point object whose symbol was removed, and a removed color
+    /// that a symbol used.
+    fn dangling_map() -> Omap {
+        let mut map = Omap::from_standard(Standard::Isom15000);
+        let point = map
+            .symbol_set
+            .iter_of::<PointSymbol>()
+            .next()
+            .map(|symbol| symbol.id())
+            .expect("the default map contains a point symbol");
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(point), Point::new(1.0, 2.0)));
+        let _removed = map.symbol_set.remove(point);
+        let color = map
+            .color_set
+            .at(0)
+            .expect("the default map has a first color")
+            .id();
+        let _removed = map.color_set.remove(color);
+        assert!(dangles(&map));
+        map
+    }
+
+    #[test]
+    fn writing_a_dangling_map_writes_it_as_pruned() -> TestResult {
+        let map = dangling_map();
+        let mut pruned = map.clone();
+        pruned.prune_dangling_references();
+
+        let mut written = Vec::new();
+        super::write(&map, &mut written)?;
+        let mut expected = Vec::new();
+        super::write(&pruned, &mut expected)?;
+
+        assert_eq!(written, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn writing_leaves_the_map_as_it_was() -> TestResult {
+        let map = dangling_map();
+
+        super::write(&map, &mut Vec::new())?;
+
+        assert!(dangles(&map), "the map still dangles");
+        assert!(
+            map.objects
+                .values()
+                .last()
+                .is_some_and(|object| object.symbol().is_some()),
+            "the object keeps its handle"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
+mod file_tests {
+    use std::{fs, path::Path};
+
+    use geo_types::Point;
+
+    use crate::objects::PointObject;
+    use crate::{Omap, Standard};
+
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn save_preserves_existing_file_when_serialization_fails() -> TestResult {
+        let path = std::env::temp_dir().join(format!(
+            "omap-rs-atomic-write-test-{}.omap",
+            std::process::id(),
+        ));
+        fs::write(&path, b"previous map")?;
+
+        let mut map = Omap::new(Standard::Isom10000.scale_denominator());
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(None, Point::new(3_000_000.0, 0.0)));
+
+        let result = map.save(&path);
+        assert!(
+            matches!(
+                result,
+                Err(crate::format::Error::Xml(
+                    crate::xml::Error::MapCoordOutOfBounds
+                ))
+            ),
+            "the write error, not a cleanup error: {result:?}"
+        );
+        assert_eq!(fs::read(&path)?, b"previous map");
+        assert!(!temporary_beside(&path)?, "the temporary is removed");
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
+    /// which is in the temporary directory.
+    fn temporary_beside(path: &Path) -> TestResult<bool> {
+        let prefix = format!("{}.omap-rs-", path.to_string_lossy());
+        for entry in fs::read_dir(std::env::temp_dir())? {
+            if entry?.path().to_string_lossy().starts_with(&prefix) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    #[test]
+    fn save_replaces_the_file_and_leaves_no_temporary() -> TestResult {
+        let path =
+            std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
+        fs::write(&path, b"previous map")?;
+        let map = Omap::from_standard(Standard::Isom15000);
+
+        map.save(&path)?;
+
+        let read = Omap::open(&path)?;
+        assert_eq!(read.symbol_set.len(), map.symbol_set.len());
+        assert!(!temporary_beside(&path)?);
+        fs::remove_file(path)?;
+        Ok(())
+    }
 }

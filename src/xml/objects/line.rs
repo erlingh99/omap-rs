@@ -88,7 +88,9 @@ impl LineObject {
         }
 
         let geometry = bezier_from_file_coords(&file_coords).unwrap_or_else(BezierPath::empty);
-        Ok(Self::new(symbol, geometry).with_tags(tags))
+        let mut object = Self::new(symbol, geometry);
+        object.tags = super::boxed_tags(tags);
+        Ok(object)
     }
 }
 

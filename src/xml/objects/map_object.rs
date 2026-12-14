@@ -34,7 +34,7 @@ impl MapObject {
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
     ) -> Result<()> {
-        if self.geometry_is_empty() {
+        if super::geometry_is_empty(self) {
             return Ok(());
         }
 

@@ -125,7 +125,8 @@ impl AreaObject {
 
         let geometry =
             bezier_polygon_from_file_coords(&file_coords).unwrap_or_else(BezierPolygon::empty);
-        let mut object = Self::new(symbol, geometry).with_tags(tags);
+        let mut object = Self::new(symbol, geometry);
+        object.tags = super::boxed_tags(tags);
         object.pattern_rotation = pattern_rotation;
         Ok(object)
     }

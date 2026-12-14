@@ -9,8 +9,9 @@ mod text;
 use crate::Collection;
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaSymbol, CombinedAreaSymbol, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
-    Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet, TextSymbol,
+    AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LinePathSymbolId, LineSymbol,
+    PathSymbolId, PointSymbol, Shape, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
+    TextSymbol,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::colors::FileColors;
@@ -354,11 +355,13 @@ fn resolve_components(
             let path = component.narrow::<PathSymbolId>();
             let line = component.narrow::<LinePathSymbolId>();
             match symbols.at_mut(index) {
-                Some(Symbol::CombinedArea(combined)) => combined.set_public(
+                Some(Symbol::CombinedArea(combined)) => set_public(
+                    combined,
                     position,
                     path.ok_or(Error::CombinedSymbolContainsPointOrText(kind))?,
                 ),
-                Some(Symbol::CombinedLine(combined)) => combined.set_public(
+                Some(Symbol::CombinedLine(combined)) => set_public(
+                    combined,
                     position,
                     line.ok_or(Error::CombinedLineSymbolContainsNonLine(kind))?,
                 ),
@@ -367,6 +370,14 @@ fn resolve_components(
         }
     }
     Ok(())
+}
+
+/// Point the public component at `position` at `id`. Does nothing if
+/// there is no public component there.
+fn set_public<S: Shape>(combined: &mut CombinedSymbol<S>, position: usize, id: S::Public) {
+    if let Some(Component::Public(slot)) = combined.components.get_mut(position) {
+        *slot = Some(id);
+    }
 }
 
 #[cfg(test)]

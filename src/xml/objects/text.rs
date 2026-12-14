@@ -199,7 +199,8 @@ impl TextObject {
                 _ => (),
             }
         }
-        let mut object = Self::new(symbol, text_geo, text).with_tags(tags);
+        let mut object = Self::new(symbol, text_geo, text);
+        object.tags = super::boxed_tags(tags);
         object.h_align = h_align;
         object.v_align = v_align;
         object.rotation = rotation;

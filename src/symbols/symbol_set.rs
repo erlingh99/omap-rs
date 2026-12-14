@@ -343,7 +343,7 @@ impl Symbols {
     }
 
     /// Whether some combined symbol contains itself.
-    #[cfg(feature = "xml")]
+    #[cfg(any(feature = "serde", feature = "xml"))]
     pub(crate) fn has_cycle(&self) -> bool {
         self.iter().any(|symbol| {
             self.reached_by(symbol.value())
