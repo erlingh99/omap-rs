@@ -1,3 +1,4 @@
+use super::combined_area_symbol::UnresolvedComponent;
 use std::collections::HashSet;
 
 use quick_xml::{
@@ -5,367 +6,488 @@ use quick_xml::{
     events::{BytesEnd, BytesStart, Event},
 };
 
-use super::{Symbol, SymbolKey};
-use crate::arena::Arena;
+use super::{Symbol, SymbolMut};
+use crate::collection::sealed::RawHandle as _;
+use crate::references::{Live, Reference, References};
 use crate::{
-    Code, Error, OmapSection, Result,
+    Code, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result,
     colors::ColorSet,
-    symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
-        PublicOrPrivateSymbol, SymbolId, SymbolRef, TextSymbol,
-    },
+    symbols::{LinePathSymbolId, PathSymbolId, SymbolId},
     utils::{try_get_attr, try_get_attr_raw},
 };
 
-/// A collection of symbols.
+/// The map's symbols, in file order.
 ///
-/// Position in the set is the symbol's file index, which is what the `.omap`
-/// format stores in every object and every combined-symbol component. A
-/// [`SymbolId`] is independent of that: it keeps naming the same symbol across
-/// [`SymbolSet::sort`], and stops resolving once that symbol is removed.
+/// A symbol's position is its index in the file and in Mapper's symbol pane.
+/// A handle to a removed symbol is written as `-1`. A [`SymbolId`] keeps
+/// naming the same symbol across [`SymbolSet::sort`], and stops resolving
+/// once that symbol is removed.
 ///
-/// A [`SymbolId`] left over from a removed symbol is written as the format's
-/// `-1` unknown-symbol sentinel, exactly as a dangling weak reference was.
+/// A typed handle returns its symbol's own type:
 ///
-/// # A handle belongs to one set
-///
-/// Handles are slot keys, not pointers, so they carry no record of which set
-/// minted them. Using one against a *different* [`SymbolSet`] is not caught:
-/// it resolves to whatever occupies that slot, which is an unrelated symbol
-/// rather than a `None`. Keep a handle with the [`crate::Omap`] it came from.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+/// ```
+/// # use omap::{Code, symbols::{LineSymbol, SymbolSet}};
+/// let mut symbol_set = SymbolSet::new("Custom");
+/// let line = symbol_set.add(LineSymbol::new(Code::new(101, 0, 0), "Contour")).expect("adds");
+/// let contour: &LineSymbol = symbol_set.get(line).expect("was just added");
+/// # let _ = contour;
+/// ```
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SymbolSet {
-    symbols: Arena<Symbol, SymbolKey>,
-    /// The name of the symbol set.
+    /// The name, such as `ISOM 2017-2`.
     pub name: String,
+    symbols: Symbols,
 }
 
-macro_rules! impl_typed_accessors {
-    ($add:ident, $get:ident, $get_mut:ident, $iter:ident, $id:ident, $symbol:ident, $variant:ident) => {
-        /// Add a symbol of this kind, returning the handle for that kind.
-        ///
-        /// The handle needs no narrowing conversion before it is given to an
-        /// object, because the symbol's type already fixed its kind.
-        pub fn $add(&mut self, symbol: $symbol) -> crate::symbols::$id {
-            crate::symbols::$id(self.symbols.push(Symbol::$variant(Box::new(symbol))))
-        }
+/// The symbols of a [`SymbolSet`].
+type Symbols = Collection<SymbolId>;
 
-        /// Get a symbol of this kind by its handle. Cannot return another kind.
-        pub fn $get(&self, id: crate::symbols::$id) -> Option<&$symbol> {
-            match self.symbols.get(id.0) {
-                Some(Symbol::$variant(symbol)) => Some(symbol),
-                _ => None,
-            }
+/// Refuses a symbol set where a combined symbol contains itself.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for SymbolSet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Repr {
+            name: String,
+            symbols: Symbols,
         }
-
-        /// Mutably get a symbol of this kind by its handle.
-        pub fn $get_mut(&mut self, id: crate::symbols::$id) -> Option<&mut $symbol> {
-            match self.symbols.get_mut(id.0) {
-                Some(Symbol::$variant(symbol)) => Some(symbol),
-                _ => None,
-            }
+        let Repr { name, symbols } = Repr::deserialize(deserializer)?;
+        if symbols.has_cycle() {
+            return Err(serde::de::Error::custom(
+                "a combined symbol contains itself",
+            ));
         }
-
-        /// Iterate over only the symbols of this kind, with their handles.
-        pub fn $iter(&self) -> impl Iterator<Item = (crate::symbols::$id, &$symbol)> {
-            self.symbols
-                .iter()
-                .filter_map(|(raw, symbol)| match symbol {
-                    Symbol::$variant(symbol) => Some((crate::symbols::$id(raw), &**symbol)),
-                    _ => None,
-                })
-        }
-    };
+        Ok(Self { name, symbols })
+    }
 }
 
 impl SymbolSet {
+    /// An empty symbol set.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            symbols: Arena::new(),
             name: name.into(),
+            symbols: Symbols::new(),
         }
     }
 
-    /// Get the number of symbols in the [`SymbolSet`].
+    /// The number of symbols.
     pub fn len(&self) -> usize {
         self.symbols.len()
     }
 
-    /// Returns `true` if the symbol set contains no symbols.
+    /// Whether there are no symbols.
     pub fn is_empty(&self) -> bool {
         self.symbols.is_empty()
     }
 
-    /// Returns `true` if `id` names a symbol still in this set.
-    pub fn contains(&self, id: SymbolId) -> bool {
-        self.symbols.contains(id.0)
+    /// Whether this set issued `id`, even if the symbol was since removed.
+    pub(crate) fn issued<I: Handle<Item = Symbol>>(&self, id: I) -> bool {
+        self.symbols.issued(id)
     }
 
-    /// Add a new symbol of a kind known only at run time.
-    ///
-    /// Prefer the per-kind adders, such as [`SymbolSet::add_point_symbol`],
-    /// which return the handle for that kind and so need no narrowing.
-    pub fn add_symbol(&mut self, symbol: impl Into<Symbol>) -> SymbolId {
-        SymbolId(self.symbols.push(symbol.into()))
+    /// Whether `id` names a symbol here of its kind.
+    pub fn contains<I: Handle<Item = Symbol>>(&self, id: I) -> bool {
+        self.symbols.contains(id)
     }
 
-    /// Resolve a handle, or `None` if it names a symbol no longer in this set.
-    ///
-    /// The result dereferences to the [`Symbol`] and narrows to a typed handle
-    /// through [`SymbolRef`]'s `as_*` methods.
-    pub fn get(&self, id: SymbolId) -> Option<SymbolRef<'_>> {
-        Some(SymbolRef::new(id, self.symbols.get(id.0)?))
+    /// The file index of `id`'s symbol, or `None` if it was removed.
+    pub fn position(&self, id: impl Handle<Item = Symbol>) -> Option<usize> {
+        self.symbols.position(id)
     }
 
-    /// Mutably get a symbol by its handle.
-    pub fn get_mut(&mut self, id: SymbolId) -> Option<&mut Symbol> {
-        self.symbols.get_mut(id.0)
-    }
-
-    impl_typed_accessors!(
-        add_point_symbol,
-        point_symbol,
-        point_symbol_mut,
-        iter_point_symbols,
-        PointSymbolId,
-        PointSymbol,
-        Point
-    );
-    impl_typed_accessors!(
-        add_line_symbol,
-        line_symbol,
-        line_symbol_mut,
-        iter_line_symbols,
-        LineSymbolId,
-        LineSymbol,
-        Line
-    );
-    impl_typed_accessors!(
-        add_area_symbol,
-        area_symbol,
-        area_symbol_mut,
-        iter_area_symbols,
-        AreaSymbolId,
-        AreaSymbol,
-        Area
-    );
-    impl_typed_accessors!(
-        add_text_symbol,
-        text_symbol,
-        text_symbol_mut,
-        iter_text_symbols,
-        TextSymbolId,
-        TextSymbol,
-        Text
-    );
-    impl_typed_accessors!(
-        add_combined_area_symbol,
-        combined_area_symbol,
-        combined_area_symbol_mut,
-        iter_combined_area_symbols,
-        CombinedAreaSymbolId,
-        CombinedAreaSymbol,
-        CombinedArea
-    );
-    impl_typed_accessors!(
-        add_combined_line_symbol,
-        combined_line_symbol,
-        combined_line_symbol_mut,
-        iter_combined_line_symbols,
-        CombinedLineSymbolId,
-        CombinedLineSymbol,
-        CombinedLine
-    );
-
-    /// Remove and return the [`Symbol`] the handle names.
-    pub fn remove(&mut self, id: SymbolId) -> Option<Symbol> {
-        self.symbols.remove(id.0)
-    }
-
-    /// Remove and return the first [`Symbol`] with the given [`Code`].
-    pub fn remove_by_code(&mut self, code: Code) -> Option<Symbol> {
-        let index = self.values().position(|s| s.common().code == code)?;
-        self.symbols.remove_at(index)
-    }
-
-    /// Remove and return the first [`Symbol`] with the given name.
-    pub fn remove_by_name(&mut self, name: &str) -> Option<Symbol> {
-        let index = self.values().position(|s| s.common().name == name)?;
-        self.symbols.remove_at(index)
-    }
-
-    /// Find a symbol by its [`Code`]. The first match is returned.
-    pub fn find_by_code(&self, code: Code) -> Option<SymbolRef<'_>> {
-        self.iter().find(|symbol| symbol.common().code == code)
-    }
-
-    /// Find a symbol by its display name. The first match is returned.
-    pub fn find_by_name(&self, name: &str) -> Option<SymbolRef<'_>> {
-        self.iter().find(|symbol| symbol.common().name == name)
-    }
-
-    /// Find all symbols matching the given major component in the symbols' [`Code`]
-    pub fn find_all_by_code_major_component(
-        &self,
-        major: u16,
-    ) -> impl Iterator<Item = SymbolRef<'_>> {
-        self.iter().filter(move |s| s.common().code.major == major)
-    }
-
-    /// Find all symbols matching the given major and minor component in the symbols' [`Code`]
-    pub fn find_all_by_code_major_and_minor_component(
-        &self,
-        major: u16,
-        minor: u16,
-    ) -> impl Iterator<Item = SymbolRef<'_>> {
-        self.iter()
-            .filter(move |s| s.common().code.major == major && s.common().code.minor == minor)
-    }
-
-    /// Get the symbol at a file index.
-    pub fn find_at(&self, index: usize) -> Option<SymbolRef<'_>> {
-        Some(SymbolRef::new(
-            SymbolId(self.symbols.id_at(index)?),
-            self.symbols.get_at(index)?,
-        ))
-    }
-
-    /// Get the file index of a symbol, or `None` if it is not in this set.
-    ///
-    /// This is the integer the `.omap` format stores for every reference to the
-    /// symbol, and the lookup every write performs.
-    pub fn index_of(&self, id: SymbolId) -> Option<usize> {
-        self.symbols.position(id.0)
-    }
-
-    /// The integer the `.omap` format stores for a symbol reference. No symbol,
-    /// or a removed one, is the format's `-1` sentinel.
-    pub fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
-        id.and_then(|id| self.index_of(id.into()))
+    /// The index written for a symbol reference. `-1` for none or a removed one.
+    pub(crate) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
+        id.and_then(|id| self.position(id.into()))
             .map_or(-1, |index| index as i32)
     }
 
-    /// Iterate over the symbols and their handles, in file order.
-    pub fn iter(&self) -> impl Iterator<Item = SymbolRef<'_>> {
-        self.symbols
-            .iter()
-            .map(|(raw, symbol)| SymbolRef::new(SymbolId(raw), symbol))
+    /// The symbol at file index `position`.
+    pub fn at(&self, position: usize) -> Option<Entry<'_, SymbolId, Symbol>> {
+        self.symbols.at(position)
     }
 
-    /// Iterate over the symbols in file order.
-    pub fn values(&self) -> impl Iterator<Item = &Symbol> {
+    /// The symbol at `position`, to change. Its kind cannot change.
+    pub fn at_mut(&mut self, position: usize) -> Option<SymbolMut<'_>> {
+        self.symbols.at_mut(position).map(Symbol::as_mut)
+    }
+
+    /// Adds a symbol at the end and returns its typed handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns `symbol` with [`Error::UnknownComponent`] if it is a
+    /// combined symbol with a public component that is not in this set.
+    pub fn add<S: Kind>(&mut self, symbol: S) -> Result<S::Id, Refused<S>>
+    where
+        S::Id: Handle<Item = Symbol>,
+    {
+        let symbol = self.admit(None, symbol)?;
+        Ok(self.symbols.push(symbol))
+    }
+
+    /// Inserts a symbol at file index `position`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `symbol` in a [`Refused`] if `position > self.len()`, or for
+    /// the reasons in [`Self::add`].
+    pub fn insert<S: Kind>(&mut self, position: usize, symbol: S) -> Result<S::Id, Refused<S>>
+    where
+        S::Id: Handle<Item = Symbol>,
+    {
+        let symbol = self.admit(None, symbol)?;
+        self.symbols.insert(position, symbol)
+    }
+
+    /// Swaps the symbols at two file indices.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::PositionOutOfRange`] if either position is past the
+    /// end.
+    pub fn swap(&mut self, first: usize, second: usize) -> Result<()> {
+        self.symbols.swap(first, second)
+    }
+
+    /// The symbol `id` names, or `None` if it was removed.
+    pub fn get<I: Handle<Item = Symbol>>(&self, id: I) -> Option<&I::Target> {
+        self.symbols.get(id)
+    }
+
+    /// `id` as a handle of type `I`, or `None` if its symbol was removed or is
+    /// of a kind `I` cannot name.
+    ///
+    /// ```
+    /// # use omap::{Code, symbols::{LinePathSymbolId, LineSymbol, SymbolId, SymbolSet}};
+    /// let mut symbol_set = SymbolSet::new("Custom");
+    /// let any = SymbolId::from(symbol_set.add(LineSymbol::new(Code::new(101, 0, 0), "Contour")).expect("adds"));
+    /// let line: Option<LinePathSymbolId> = symbol_set.narrow(any);
+    /// assert!(line.is_some());
+    /// ```
+    pub fn narrow<I: Handle<Item = Symbol>>(&self, id: impl Handle<Item = Symbol>) -> Option<I> {
+        self.symbols.narrow(id)
+    }
+
+    /// The symbol `id` names, to change. A handle to several kinds returns a
+    /// [`SymbolMut`], which cannot change the kind.
+    pub fn get_mut<I: Handle<Item = Symbol>>(&mut self, id: I) -> Option<I::Mut<'_>> {
+        self.symbols.get_mut(id)
+    }
+
+    /// Replaces `id`'s symbol with one of the same kind and returns the old one.
+    /// Objects using the symbol use the new one.
+    ///
+    /// This is how a symbol in the set gets a new public component: change a
+    /// copy, then put it back here.
+    ///
+    /// ```
+    /// # use omap::{Code, symbols::{CombinedLineSymbol, LineSymbol, Component, SymbolSet}};
+    /// let mut set = SymbolSet::new("Custom");
+    /// let line = set.add(LineSymbol::new(Code::default(), "line")).expect("adds");
+    /// let combined = set
+    ///     .add(CombinedLineSymbol::new(Code::default(), "combined"))
+    ///     .expect("adds");
+    ///
+    /// let mut changed = set.get(combined).expect("was added").clone();
+    /// changed.add_component(Component::Public(Some(line.into())));
+    /// set.replace(combined, changed).expect("no cycle");
+    /// # assert_eq!(set.get(combined).expect("was added").num_components(), 1);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `symbol` in a [`Refused`]:
+    /// - [`Error::NotFound`] if `id` names no symbol here.
+    /// - [`Error::Cycle`] if `symbol` would contain itself.
+    /// - [`Error::UnknownComponent`] if it has a public component that is
+    ///   neither in this set nor already a component of the symbol it
+    ///   replaces.
+    pub fn replace<S: Kind>(&mut self, id: S::Id, symbol: S) -> Result<S, Refused<S>>
+    where
+        S::Id: Handle<Item = Symbol>,
+    {
+        if !self.symbols.contains(id) {
+            return Err(Refused::new(symbol, Error::NotFound));
+        }
+        let symbol = self.admit(Some(SymbolId(id.key())), symbol)?;
+        self.symbols.replace(id, symbol)
+    }
+
+    /// Checks `symbol` with [`Symbols::admit`], and returns it in a
+    /// [`Refused`] if the set refuses it.
+    fn admit<S: Kind>(&self, target: Option<SymbolId>, symbol: S) -> Result<S, Refused<S>>
+    where
+        S::Id: Handle<Item = Symbol>,
+    {
+        let symbol = symbol.into_item();
+        let verdict = self.symbols.admit(target, &symbol);
+        let symbol = of_kind::<S>(symbol);
+        match verdict {
+            Ok(()) => Ok(symbol),
+            Err(reason) => Err(Refused::new(symbol, reason)),
+        }
+    }
+
+    /// Removes and returns `id`'s symbol. Objects that use it keep a handle
+    /// that no longer resolves.
+    pub fn remove(&mut self, id: impl Handle<Item = Symbol>) -> Option<Symbol> {
+        self.symbols.remove(id)
+    }
+
+    /// Every symbol with its handle.
+    pub fn iter(&self) -> Iter<'_, SymbolId> {
+        self.symbols.iter()
+    }
+
+    /// Every symbol.
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &Symbol> + ExactSizeIterator + Clone {
         self.symbols.values()
     }
 
-    /// Mutably iterate over the symbols in file order.
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Symbol> {
-        self.symbols.values_mut()
+    /// Every symbol, to change. Kinds cannot change.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = SymbolMut<'_>> {
+        self.symbols.values_mut().map(Symbol::as_mut)
     }
 
-    /// Iterate over handles to every symbol, in file order.
-    pub fn ids(&self) -> impl Iterator<Item = SymbolId> {
-        self.iter().map(SymbolRef::id)
+    /// Every symbol that `matches`, to change.
+    pub fn filter_mut(
+        &mut self,
+        matches: impl Fn(&Symbol) -> bool,
+    ) -> impl Iterator<Item = SymbolMut<'_>> {
+        self.symbols.values_mut_where(matches).map(Symbol::as_mut)
     }
 
-    /// Sort the symbols by [`Code`]. Every handle stays valid.
+    /// Removes and returns every symbol that `matches`.
+    pub fn remove_where(&mut self, matches: impl Fn(&Symbol) -> bool) -> Vec<Symbol> {
+        self.symbols.remove_where(matches)
+    }
+
+    /// Every symbol of type `S` with its typed handle.
+    pub fn iter_of<S: Kind>(&self) -> impl Iterator<Item = Entry<'_, S::Id, S>>
+    where
+        S::Id: Handle<Item = Symbol>,
+    {
+        self.symbols.iter_of()
+    }
+
+    /// The first symbol with this [`Code`].
+    pub fn find_by_code(&self, code: Code) -> Option<Entry<'_, SymbolId, Symbol>> {
+        self.iter().find(|symbol| symbol.common().code == code)
+    }
+
+    /// The first symbol with this name.
+    pub fn find_by_name(&self, name: &str) -> Option<Entry<'_, SymbolId, Symbol>> {
+        self.iter().find(|symbol| symbol.common().name == name)
+    }
+
+    /// Sorts the symbols by [`Code`].
     pub fn sort(&mut self) {
         self.symbols.sort_by_key(|symbol| symbol.common().code);
     }
 }
 
+/// Converts `symbol` back to `S`, the type it was made from.
+fn of_kind<S: Kind>(symbol: Symbol) -> S
+where
+    S::Id: Handle<Item = Symbol>,
+{
+    match S::from_item(symbol) {
+        Some(symbol) => symbol,
+        None => unreachable!(
+            "`one_kind!` builds `into_item` and `from_item` from one variant, so they round-trip"
+        ),
+    }
+}
+
+/// Which of the combined symbols read from a file are combined line symbols.
+///
+/// The format has one combined symbol type, so every combined symbol is read
+/// as an area symbol. One is a line symbol if it has no private area
+/// component and every public component names a line symbol or a combined
+/// line symbol. `components` holds each symbol's public components, by file
+/// index.
+fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -> Vec<bool> {
+    let mut lines: Vec<bool> = symbols
+        .iter()
+        .zip(components)
+        .map(|(symbol, components)| match symbol {
+            Symbol::CombinedArea(combined) => {
+                !combined.has_private_area()
+                    && components.iter().all(|component| {
+                        matches!(
+                            symbols.get(component.file_index),
+                            Some(Symbol::Line(_) | Symbol::CombinedArea(_))
+                        )
+                    })
+            }
+            _ => false,
+        })
+        .collect();
+    // A combined component disqualifies a candidate once it is disqualified
+    // itself.
+    loop {
+        let mut changed = false;
+        for index in 0..lines.len() {
+            if lines[index]
+                && components[index].iter().any(|component| {
+                    matches!(
+                        symbols.get(component.file_index),
+                        Some(Symbol::CombinedArea(_))
+                    ) && !lines[component.file_index]
+                })
+            {
+                lines[index] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            return lines;
+        }
+    }
+}
+
+/// Points each public component read from the file at the symbol it names.
+///
+/// # Errors
+///
+/// Returns an error if a component names no symbol or one its combined
+/// symbol may not contain.
+fn resolve_components(
+    symbols: &mut Symbols,
+    components: Vec<Vec<UnresolvedComponent>>,
+) -> Result<()> {
+    for (index, components) in components.into_iter().enumerate() {
+        for UnresolvedComponent {
+            position,
+            file_index,
+        } in components
+        {
+            let component = symbols
+                .at(file_index)
+                .ok_or(Error::SymbolSetIndexOutOfRange(file_index))?;
+            let kind = component.kind();
+            let path = component.narrow::<PathSymbolId>();
+            let line = component.narrow::<LinePathSymbolId>();
+            match symbols.at_mut(index) {
+                Some(Symbol::CombinedArea(combined)) => combined.set_public(
+                    position,
+                    path.ok_or(Error::CombinedSymbolContainsPointOrText(kind))?,
+                ),
+                Some(Symbol::CombinedLine(combined)) => combined.set_public(
+                    position,
+                    line.ok_or(Error::CombinedLineSymbolContainsNonLine(kind))?,
+                ),
+                _ => return Err(Error::ComponentsInNonCombinedSymbol),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The symbols a value reaches through public combined-symbol components, at
+/// any depth.
+///
+/// Each symbol comes once, however many paths lead to it, so the walk ends
+/// even if the components form a cycle. A component no longer in the set is
+/// skipped.
+pub(crate) struct Reached<'a> {
+    symbols: &'a Symbols,
+    pending: Vec<SymbolId>,
+    visited: HashSet<SymbolId>,
+}
+
+impl<'a> Iterator for Reached<'a> {
+    type Item = (SymbolId, &'a Symbol);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(id) = self.pending.pop() {
+            if !self.visited.insert(id) {
+                continue;
+            }
+            let Some(symbol) = self.symbols.get(id) else {
+                continue;
+            };
+            push_public_components(symbol, &mut self.pending);
+            return Some((id, symbol));
+        }
+        None
+    }
+}
+
+/// Pushes every symbol `value` names through a public component.
+fn push_public_components(value: &impl References, pending: &mut Vec<SymbolId>) {
+    value.references(&mut |reference| {
+        if let Reference::Symbol(id) = reference {
+            pending.push(id);
+        }
+    });
+}
+
+impl Symbols {
+    /// The symbols `value` reaches. See [`Reached`].
+    fn reached_by(&self, value: &impl References) -> Reached<'_> {
+        let mut pending = Vec::new();
+        push_public_components(value, &mut pending);
+        Reached {
+            symbols: self,
+            pending,
+            visited: HashSet::new(),
+        }
+    }
+
+    /// Whether some combined symbol contains itself.
+    fn has_cycle(&self) -> bool {
+        self.iter().any(|symbol| {
+            self.reached_by(symbol.value())
+                .any(|(id, _)| id == symbol.id())
+        })
+    }
+
+    /// Checks that `symbol` may be in this set: as a new symbol, or in place
+    /// of `target`. Each public component must name a symbol in the set, or
+    /// already be a component of `target`'s symbol.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownComponent`] if a public component breaks
+    /// that rule, or [`Error::Cycle`] if `symbol` would reach `target`.
+    fn admit(&self, target: Option<SymbolId>, symbol: &Symbol) -> Result<()> {
+        let mut kept = Vec::new();
+        if let Some(old) = target.and_then(|target| self.get(target)) {
+            push_public_components(old, &mut kept);
+        }
+        let mut unknown = false;
+        symbol.references(&mut |reference| {
+            if let Reference::Symbol(id) = reference {
+                unknown |= !self.contains(id) && !kept.contains(&id);
+            }
+        });
+        if unknown {
+            return Err(Error::UnknownComponent);
+        }
+        if let Some(target) = target
+            && self.reached_by(symbol).any(|(id, _)| id == target)
+        {
+            return Err(Error::Cycle);
+        }
+        Ok(())
+    }
+}
+
 impl SymbolSet {
-    /// Add a component to a combined area symbol.
-    ///
-    /// Cycle detection has to walk the whole set, which a `&mut` borrow of a
-    /// single symbol cannot do, so the checked mutation lives here rather than
-    /// on [`CombinedAreaSymbol`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::CyclicSymbolDefinition`] if the component would make
-    /// the definition cyclic, or [`Error::SymbolConversionError`] if `target`
-    /// does not name a combined area symbol in this set.
-    pub fn add_area_component(
-        &mut self,
-        target: CombinedAreaSymbolId,
-        component: PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>,
-    ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
-            && self.would_cycle(target.into(), *public)
-        {
-            return Err(Error::CyclicSymbolDefinition);
-        }
-        self.combined_area_symbol_mut(target)
-            .ok_or(Error::SymbolConversionError)?
-            .push_component(component);
-        Ok(())
+    /// The symbols `value` reaches through public combined-symbol components,
+    /// at any depth. See [`Reached`].
+    pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
+        self.symbols.reached_by(value)
     }
 
-    /// Add a component to a combined line symbol.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::CyclicSymbolDefinition`] if the component would make
-    /// the definition cyclic, or [`Error::SymbolConversionError`] if `target`
-    /// does not name a combined line symbol in this set.
-    pub fn add_line_component(
-        &mut self,
-        target: CombinedLineSymbolId,
-        component: PublicOrPrivateSymbol<LinePathSymbolId, LineSymbol>,
-    ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
-            && self.would_cycle(target.into(), (*public).into())
-        {
-            return Err(Error::CyclicSymbolDefinition);
-        }
-        self.combined_line_symbol_mut(target)
-            .ok_or(Error::SymbolConversionError)?
-            .push_component(component);
-        Ok(())
-    }
-
-    /// Would adding `component` to `target` make the combined symbol
-    /// definitions cyclic?
-    ///
-    /// One visited set, no raw pointers, no borrows, and no way to fail.
-    pub fn would_cycle(&self, target: SymbolId, component: PathSymbolId) -> bool {
-        let mut visited = HashSet::new();
-        self.reaches(SymbolId::from(component), target, &mut visited)
-    }
-
-    fn reaches(&self, from: SymbolId, goal: SymbolId, visited: &mut HashSet<SymbolId>) -> bool {
-        if from == goal {
-            return true;
-        }
-        if !visited.insert(from) {
-            return false;
-        }
-        let components: Vec<SymbolId> = match self.get(from).map(|symbol| symbol.symbol()) {
-            Some(Symbol::CombinedArea(symbol)) => {
-                symbol.public_components().map(Into::into).collect()
-            }
-            Some(Symbol::CombinedLine(symbol)) => {
-                symbol.public_components().map(Into::into).collect()
-            }
-            _ => return false,
-        };
-        components
-            .into_iter()
-            .any(|next| self.reaches(next, goal, visited))
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "symbol-set parsing also resolves combined-symbol references"
-    )]
     pub(crate) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         colors: &ColorSet,
     ) -> Result<Self> {
-        let symbol_set_name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
+        let name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
         let count = try_get_attr_raw(element, "count")
             .ok()
             .flatten()
@@ -402,108 +524,29 @@ impl SymbolSet {
                 _ => (),
             }
         }
-        let mut symbols: Vec<Symbol> = symbols
+        let symbols: Vec<Symbol> = symbols
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::SymbolCountMismatch)?;
 
-        // The format has no combined line symbol, so one arrives as a combined area
-        // symbol that references only lines. Only private parts are populated yet.
-        let mut candidate_indices: Vec<usize> = Vec::new();
-        for (i, symbol) in symbols.iter().enumerate() {
-            if let Symbol::CombinedArea(combined) = symbol {
-                let has_private_area = combined.components().any(|p| {
-                    matches!(p, PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(_)))
-                });
-                if has_private_area {
-                    continue;
-                }
-                let has_area_public = components[i].iter().any(|&id| {
-                    matches!(
-                        symbols.get(id),
-                        // Point and text is not allowed in combined symbol, that is treated later on
-                        Some(Symbol::Area(_) | Symbol::Point(_) | Symbol::Text(_))
-                    )
-                });
-                if has_area_public {
-                    continue;
-                }
-                candidate_indices.push(i);
-            }
+        let lines = combined_lines(&symbols, &components);
+        let mut symbols: Symbols = symbols
+            .into_iter()
+            .zip(lines)
+            .map(|(symbol, is_line)| match symbol {
+                Symbol::CombinedArea(combined) if is_line => match combined.into_line() {
+                    Ok(line) => Symbol::CombinedLine(Box::new(line)),
+                    Err(area) => Symbol::CombinedArea(Box::new(area)),
+                },
+                symbol => symbol,
+            })
+            .collect();
+        resolve_components(&mut symbols, components)?;
+        if symbols.has_cycle() {
+            return Err(Error::Cycle);
         }
 
-        // Referencing a combined area symbol that is not itself a candidate
-        // disqualifies a candidate; referencing a fellow candidate does not.
-        loop {
-            let prev_len = candidate_indices.len();
-            let current_candidates = candidate_indices.clone();
-            candidate_indices.retain(|&idx| {
-                !components[idx].iter().any(|&id| {
-                    matches!(symbols.get(id), Some(Symbol::CombinedArea(_)))
-                        && !current_candidates.contains(&id)
-                })
-            });
-            if candidate_indices.len() == prev_len {
-                break;
-            }
-        }
-
-        for &idx in &candidate_indices {
-            let Symbol::CombinedArea(combined) = &mut symbols[idx] else {
-                continue;
-            };
-            let mut converted = CombinedLineSymbol::new(Code::default(), String::new());
-            converted.common = std::mem::take(&mut combined.common);
-            let part_count = combined.components().count();
-            for _ in 0..part_count {
-                if let Some(PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(line))) =
-                    combined.remove_component(0)
-                {
-                    converted.push_component(PublicOrPrivateSymbol::Private(line));
-                }
-            }
-            symbols[idx] = Symbol::CombinedLine(Box::new(converted));
-        }
-
-        let mut symbol_set = Self {
-            symbols: symbols.into_iter().collect(),
-            name: symbol_set_name,
-        };
-
-        // After conversion, so the handles name the correct types.
-        for (index, component_ids) in components.into_iter().enumerate() {
-            if component_ids.is_empty() {
-                continue;
-            }
-            let Some(target) = symbol_set.find_at(index) else {
-                continue;
-            };
-            let combined_area = target.as_combined_area();
-            let combined_line = target.as_combined_line();
-
-            for id in component_ids {
-                let component = symbol_set
-                    .find_at(id)
-                    .ok_or(Error::SymbolSetIndexOutOfRange(id))?;
-                let kind = component.kind();
-
-                if let Some(target) = combined_area {
-                    let Some(path) = component.as_path() else {
-                        return Err(Error::CombinedSymbolContainsPointOrText(kind));
-                    };
-                    symbol_set.add_area_component(target, PublicOrPrivateSymbol::Public(path))?;
-                } else if let Some(target) = combined_line {
-                    let Some(line) = component.as_line_path() else {
-                        return Err(Error::CombinedLineSymbolContainsNonLine(kind));
-                    };
-                    symbol_set.add_line_component(target, PublicOrPrivateSymbol::Public(line))?;
-                } else {
-                    return Err(Error::ComponentsInNonCombinedSymbol);
-                }
-            }
-        }
-
-        Ok(symbol_set)
+        Ok(Self { name, symbols })
     }
 
     pub(crate) fn write<W: std::io::Write>(
@@ -512,15 +555,285 @@ impl SymbolSet {
         colors: &ColorSet,
     ) -> Result<()> {
         writer.write_event(Event::Start(BytesStart::new("symbols").with_attributes([
-            ("count", self.len().to_string().as_str()),
+            ("count", self.symbols.len().to_string().as_str()),
             ("id", self.name.as_str()),
         ])))?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        for (index, symbol) in self.values().enumerate() {
+        for (index, symbol) in self.symbols.values().enumerate() {
             symbol.write(writer, self, colors, index)?;
             writer.get_mut().write_all(b"\n".as_slice())?;
         }
         writer.write_event(Event::End(BytesEnd::new("symbols")))?;
         Ok(())
+    }
+
+    /// Removes references to missing colors and symbols.
+    pub(crate) fn prune(&mut self, live: &Live) {
+        for symbol in self.symbols.values_mut_where(|symbol| symbol.dangles(live)) {
+            symbol.prune(live);
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a SymbolSet {
+    type Item = Entry<'a, SymbolId, Symbol>;
+    type IntoIter = Iter<'a, SymbolId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SymbolSet;
+    use crate::{
+        Code, NonNegativeF64,
+        symbols::{
+            AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, LinePathSymbolId, LineSymbol,
+            PointSymbol, PointSymbolId, SymbolId, SymbolMut,
+        },
+    };
+
+    use crate::symbols::{CombinedLineSymbol, CombinedLineSymbolId, Component, Symbol};
+
+    /// A combined line symbol named `name` made of `components`.
+    fn combined(name: &str, components: &[LinePathSymbolId]) -> CombinedLineSymbol {
+        components.iter().fold(
+            CombinedLineSymbol::new(Code::default(), name),
+            |symbol, &id| symbol.with_component(Component::Public(Some(id))),
+        )
+    }
+
+    /// Adds `component` to `target` without any checks.
+    fn force_component(
+        set: &mut SymbolSet,
+        target: CombinedLineSymbolId,
+        component: LinePathSymbolId,
+    ) {
+        let position = set.position(target).expect("resolves");
+        let Some(Symbol::CombinedLine(symbol)) = set.symbols.at_mut(position) else {
+            panic!("a combined line symbol");
+        };
+        symbol.add_component(Component::Public(Some(component)));
+    }
+
+    /// `a` contains `b`, and `b` was forced to contain `a`.
+    fn cycle() -> (SymbolSet, CombinedLineSymbolId) {
+        let mut set = SymbolSet::new("cycle");
+        let line = set.add(line_of_length(2.)).expect("adds");
+        let b = set.add(combined("b", &[line.into()])).expect("adds");
+        let a = set.add(combined("a", &[b.into()])).expect("adds");
+        force_component(&mut set, b, a.into());
+        (set, a)
+    }
+
+    /// A line symbol with this minimum length.
+    fn line_of_length(length: f64) -> LineSymbol {
+        let mut line = LineSymbol::new(Code::default(), "line");
+        line.minimum_length = NonNegativeF64::try_from(length).expect("non-negative");
+        line
+    }
+
+    #[test]
+    fn walking_a_forced_cycle_ends_with_the_right_answers() {
+        let (mut set, a) = cycle();
+        // A symbol outside the cycle, so the search walks all of it.
+        let elsewhere = SymbolId::from(
+            set.add(LineSymbol::new(Code::default(), "elsewhere"))
+                .expect("adds"),
+        );
+        let symbol = set.get(a).expect("resolves");
+
+        assert!(!symbol.contains_symbol(&set, elsewhere));
+        assert!(
+            symbol.contains_symbol(&set, SymbolId::from(a)),
+            "a reaches itself"
+        );
+        assert!((symbol.minimum_length(&set) - 2.).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_minimum_length_is_the_smallest_reached_at_any_depth() {
+        let mut set = SymbolSet::new("nested");
+        let short = set.add(line_of_length(2.)).expect("adds");
+        let long = set.add(line_of_length(5.)).expect("adds");
+        let inner = set.add(combined("inner", &[short.into()])).expect("adds");
+        let mut outer = combined("outer", &[long.into(), inner.into()]);
+        outer.add_component(Component::Private(line_of_length(3.)));
+        let outer = set.add(outer).expect("adds");
+
+        let length = set.get(outer).expect("resolves").minimum_length(&set);
+
+        assert!((length - 2.).abs() < f64::EPSILON, "{length}");
+    }
+
+    #[test]
+    fn the_minimum_area_is_the_smallest_reached_at_any_depth() {
+        let area_of = |area: f64| {
+            AreaSymbol::new(Code::default(), "area")
+                .with_minimum_area(NonNegativeF64::try_from(area).expect("non-negative"))
+        };
+        let mut set = SymbolSet::new("nested");
+        let large = set.add(area_of(9.)).expect("adds");
+        let small = set.add(area_of(4.)).expect("adds");
+        let line = set.add(line_of_length(1.)).expect("adds");
+        let inner = set
+            .add(
+                CombinedAreaSymbol::new(Code::default(), "inner")
+                    .with_component(Component::Public(Some(small.into())))
+                    .with_component(Component::Public(Some(line.into()))),
+            )
+            .expect("adds");
+        let outer = set
+            .add(
+                CombinedAreaSymbol::new(Code::default(), "outer")
+                    .with_component(Component::Public(Some(large.into())))
+                    .with_component(Component::Public(Some(inner.into())))
+                    .with_component(Component::Private(AreaOrLineSymbol::Area(area_of(6.)))),
+            )
+            .expect("adds");
+
+        let area = set.get(outer).expect("resolves").minimum_area(&set);
+
+        assert!((area - 4.).abs() < f64::EPSILON, "{area}");
+    }
+
+    #[test]
+    fn reaching_a_symbol_by_two_paths_is_no_cycle() {
+        let mut set = SymbolSet::new("diamond");
+        let line = set.add(line_of_length(4.)).expect("adds");
+        let shared = set.add(combined("shared", &[line.into()])).expect("adds");
+        let left = set.add(combined("left", &[shared.into()])).expect("adds");
+        let right = set.add(combined("right", &[shared.into()])).expect("adds");
+        let top = set
+            .add(combined("top", &[left.into(), right.into()]))
+            .expect("adds");
+        let symbol = set.get(top).expect("resolves");
+
+        assert!(symbol.contains_symbol(&set, SymbolId::from(line)));
+        assert!((symbol.minimum_length(&set) - 4.).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_read_combined_symbol_is_a_line_symbol_only_if_it_reaches_only_lines() {
+        let combined = || Symbol::from(CombinedAreaSymbol::new(Code::default(), "combined"));
+        let component = |file_index| super::UnresolvedComponent {
+            position: 0,
+            file_index,
+        };
+        let symbols = [
+            Symbol::from(LineSymbol::new(Code::default(), "line")),
+            Symbol::from(AreaSymbol::new(Code::default(), "area")),
+            combined(), // the line
+            combined(), // combined line 2
+            combined(), // the area
+            combined(), // combined 4, so an area
+            combined(), // nothing
+        ];
+        let parts = [
+            vec![],
+            vec![],
+            vec![component(0)],
+            vec![component(2)],
+            vec![component(1)],
+            vec![component(0), component(4)],
+            vec![],
+        ];
+
+        assert_eq!(
+            super::combined_lines(&symbols, &parts),
+            [false, false, true, true, false, false, true]
+        );
+    }
+
+    fn set() -> (SymbolSet, crate::symbols::LineSymbolId, PointSymbolId) {
+        let mut symbol_set = SymbolSet::new("test");
+        let line = symbol_set
+            .add(LineSymbol::new(Code::new(101, 0, 0), "contour"))
+            .expect("adds");
+        let point = symbol_set
+            .add(PointSymbol::new(Code::new(115, 0, 0), "knoll"))
+            .expect("adds");
+        (symbol_set, line, point)
+    }
+
+    #[test]
+    fn a_handle_resolves_to_the_type_of_its_kind() {
+        let (symbol_set, line, point) = set();
+        let contour: &LineSymbol = symbol_set.get(line).expect("was added");
+        assert_eq!(contour.name(), "contour");
+
+        let any = symbol_set.get(SymbolId::from(point)).expect("was added");
+        assert_eq!(any.common().name, "knoll");
+
+        let path = LinePathSymbolId::from(line);
+        assert!(symbol_set.get(path).is_some());
+        assert!(symbol_set.contains(path));
+    }
+
+    #[test]
+    fn a_handle_to_several_kinds_changes_the_symbol_but_not_its_kind() {
+        let (mut symbol_set, line, _) = set();
+        let mut symbol = symbol_set.get_mut(SymbolId::from(line)).expect("was added");
+        assert!(matches!(symbol, SymbolMut::Line(_)));
+        symbol.common_mut().name = "index contour".to_owned();
+
+        let contour = symbol_set.get(line).expect("was added");
+        assert_eq!(contour.name(), "index contour");
+    }
+
+    #[test]
+    fn replace_keeps_the_handle_and_the_position() {
+        let (mut symbol_set, line, point) = set();
+        let old = symbol_set
+            .replace(line, LineSymbol::new(Code::new(102, 0, 0), "index contour"))
+            .expect("a line symbol cannot cycle");
+        assert_eq!(old.name(), "contour");
+
+        let order: Vec<SymbolId> = symbol_set.iter().map(|symbol| symbol.id()).collect();
+        assert_eq!(order, [SymbolId::from(line), SymbolId::from(point)]);
+        let new = symbol_set.get(line).expect("still resolves");
+        assert_eq!(new.name(), "index contour");
+    }
+
+    #[test]
+    fn replace_of_a_removed_symbol_adds_nothing() {
+        let (mut symbol_set, line, _) = set();
+        let _removed = symbol_set.remove(line);
+        let refused = symbol_set
+            .replace(line, LineSymbol::new(Code::default(), "x"))
+            .expect_err("the symbol is gone");
+        assert!(matches!(refused.reason(), crate::Error::NotFound));
+        assert_eq!(symbol_set.len(), 1);
+    }
+
+    #[test]
+    fn iter_of_yields_only_that_type_with_typed_handles() {
+        let (symbol_set, _, point) = set();
+        let points: Vec<_> = symbol_set
+            .iter_of::<PointSymbol>()
+            .map(|symbol| symbol.id())
+            .collect();
+        assert_eq!(points, [point]);
+    }
+
+    #[test]
+    fn get_mut_through_a_wrong_or_foreign_handle_copies_nothing() {
+        let (mut symbol_set, line, _) = set();
+        let copy = symbol_set.clone();
+        // A point handle to `line`'s slot, which holds a line symbol.
+        let wrong_kind = PointSymbolId(SymbolId::from(line).0);
+        // A point handle from another set, in the same slot as `line`.
+        let foreign: PointSymbolId = SymbolSet::new("other")
+            .add(PointSymbol::new(Code::default(), "foreign"))
+            .expect("adds");
+
+        assert!(symbol_set.get_mut(wrong_kind).is_none());
+        assert!(symbol_set.get_mut(foreign).is_none());
+        assert!(std::ptr::eq(
+            symbol_set.get(line).expect("was added"),
+            copy.get(line).expect("was added"),
+        ));
     }
 }

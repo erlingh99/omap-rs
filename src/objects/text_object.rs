@@ -216,7 +216,7 @@ impl TextObject {
     ) -> Result<()> {
         let is_rotatable = self
             .symbol
-            .and_then(|id| symbol_set.text_symbol(id))
+            .and_then(|id| symbol_set.get(id))
             .is_some_and(|symbol| symbol.is_rotatable);
         let index = symbol_set.file_index(self.symbol);
 

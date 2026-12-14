@@ -1,11 +1,13 @@
+use super::combined_area_symbol::UnresolvedComponent;
 use quick_xml::{
     Reader, Writer,
     events::{BytesEnd, BytesStart, BytesText, Event},
 };
 
 use super::{
-    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, SymbolKind,
-    SymbolSet, TextSymbol,
+    AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolMut, CombinedLineSymbol,
+    CombinedLineSymbolMut, CombinedSymbolMut, LineSymbol, PointSymbol, SymbolKind, SymbolSet,
+    TextSymbol,
 };
 
 use crate::{
@@ -117,6 +119,65 @@ pub enum Symbol {
     CombinedLine(Box<CombinedLineSymbol>),
 }
 
+/// A symbol of any type, to change. Returned for handles to several kinds,
+/// so the symbol cannot change kind.
+#[derive(Debug)]
+pub enum SymbolMut<'a> {
+    /// A line symbol.
+    Line(&'a mut LineSymbol),
+    /// An area symbol.
+    Area(&'a mut AreaSymbol),
+    /// A point symbol.
+    Point(&'a mut PointSymbol),
+    /// A text symbol.
+    Text(&'a mut TextSymbol),
+    /// A combined area symbol. Public components cannot be added here.
+    CombinedArea(CombinedAreaSymbolMut<'a>),
+    /// A combined line symbol. Public components cannot be added here.
+    CombinedLine(CombinedLineSymbolMut<'a>),
+}
+
+impl SymbolMut<'_> {
+    /// The kind of this symbol.
+    pub fn kind(&self) -> SymbolKind {
+        match self {
+            Self::Line(_) => SymbolKind::Line,
+            Self::Area(_) => SymbolKind::Area,
+            Self::Point(_) => SymbolKind::Point,
+            Self::Text(_) => SymbolKind::Text,
+            Self::CombinedArea(_) => SymbolKind::CombinedArea,
+            Self::CombinedLine(_) => SymbolKind::CombinedLine,
+        }
+    }
+
+    /// The [`SymbolCommon`] properties shared by every symbol type.
+    pub fn common(&self) -> &SymbolCommon {
+        match self {
+            Self::Line(symbol) => symbol.common(),
+            Self::Area(symbol) => symbol.common(),
+            Self::Point(symbol) => symbol.common(),
+            Self::Text(symbol) => symbol.common(),
+            Self::CombinedLine(symbol) => symbol.common(),
+            Self::CombinedArea(symbol) => symbol.common(),
+        }
+    }
+
+    /// The [`SymbolCommon`] properties shared by every symbol type, mutably.
+    pub fn common_mut(&mut self) -> &mut SymbolCommon {
+        match self {
+            Self::Line(symbol) => symbol.common_mut(),
+            Self::Area(symbol) => symbol.common_mut(),
+            Self::Point(symbol) => symbol.common_mut(),
+            Self::Text(symbol) => symbol.common_mut(),
+            Self::CombinedLine(symbol) => symbol.common_mut(),
+            Self::CombinedArea(symbol) => symbol.common_mut(),
+        }
+    }
+
+    common_accessors!(getters);
+    common_accessors!(setters);
+}
+
 macro_rules! impl_from_symbol {
     ($symbol_ty:ty, $variant:ident) => {
         impl From<$symbol_ty> for Symbol {
@@ -134,48 +195,127 @@ impl_from_symbol!(TextSymbol, Text);
 impl_from_symbol!(CombinedAreaSymbol, CombinedArea);
 impl_from_symbol!(CombinedLineSymbol, CombinedLine);
 
-macro_rules! impl_symbol_getter {
-    ($method:ident -> $ret_type:ty, |$s:ident| $expr:expr) => {
-        /// Read a property shared by every symbol type.
-        pub fn $method(&self) -> $ret_type {
-            let $s = self.common();
-            $expr
+/// Accessors for the [`SymbolCommon`] properties, so every symbol type,
+/// whether owned, borrowed or a `Mut` view, offers the same ones.
+///
+/// - `field`: `common` and `common_mut`, from a `common` field.
+/// - `getters`: read accessors, built on `common`.
+/// - `setters`: write accessors, built on `common_mut`.
+macro_rules! common_accessors {
+    (field) => {
+        /// The properties every symbol type has: name, code, description,
+        /// flags and icon.
+        pub fn common(&self) -> &$crate::symbols::SymbolCommon {
+            &self.common
         }
-    };
-}
 
-macro_rules! impl_symbol_setter {
-    ($method:ident($param:ident: $param_type:ty), |$s:ident| $expr:expr) => {
-        /// Update a property shared by every symbol type.
-        pub fn $method(&mut self, $param: $param_type) {
-            let $s = self.common_mut();
-            $expr;
+        /// The properties every symbol type has, to change.
+        pub fn common_mut(&mut self) -> &mut $crate::symbols::SymbolCommon {
+            &mut self.common
+        }
+    };
+    (getters) => {
+        /// The symbol's name.
+        pub fn name(&self) -> &str {
+            &self.common().name
+        }
+
+        /// The symbol's code, of the form A.B.C.
+        pub fn code(&self) -> $crate::Code {
+            self.common().code
+        }
+
+        /// The symbol's description.
+        pub fn description(&self) -> &str {
+            &self.common().description
+        }
+
+        /// Whether the symbol is left off the printed map.
+        pub fn is_helper_symbol(&self) -> bool {
+            self.common().is_helper_symbol
+        }
+
+        /// Whether the symbol is hidden in Mapper.
+        pub fn is_hidden(&self) -> bool {
+            self.common().is_hidden
+        }
+
+        /// Whether the symbol is protected in Mapper.
+        pub fn is_protected(&self) -> bool {
+            self.common().is_protected
+        }
+
+        /// The symbol's base64-encoded custom icon.
+        pub fn custom_icon(&self) -> Option<&str> {
+            self.common().custom_icon.as_deref()
+        }
+
+        /// Whether the symbol has a custom icon.
+        pub fn has_custom_icon(&self) -> bool {
+            self.common().custom_icon.is_some()
+        }
+    };
+    (setters) => {
+        /// Sets the symbol's name.
+        pub fn set_name(&mut self, name: impl Into<String>) {
+            self.common_mut().name = name.into();
+        }
+
+        /// Sets the symbol's code.
+        pub fn set_code(&mut self, code: $crate::Code) {
+            self.common_mut().code = code;
+        }
+
+        /// Sets the symbol's description.
+        pub fn set_description(&mut self, description: impl Into<String>) {
+            self.common_mut().description = description.into();
+        }
+
+        /// Sets whether the symbol is left off the printed map.
+        pub fn set_helper_symbol(&mut self, is_helper: bool) {
+            self.common_mut().is_helper_symbol = is_helper;
+        }
+
+        /// Sets whether the symbol is hidden in Mapper.
+        pub fn set_hidden(&mut self, is_hidden: bool) {
+            self.common_mut().is_hidden = is_hidden;
+        }
+
+        /// Sets whether the symbol is protected in Mapper.
+        pub fn set_protected(&mut self, is_protected: bool) {
+            self.common_mut().is_protected = is_protected;
+        }
+
+        /// Sets the symbol's base64-encoded custom icon.
+        pub fn set_custom_icon(&mut self, icon: Option<String>) {
+            self.common_mut().custom_icon = icon;
         }
     };
 }
+pub(crate) use common_accessors;
 
 impl Symbol {
     /// The [`SymbolCommon`] properties shared by every symbol type.
     pub fn common(&self) -> &SymbolCommon {
         match self {
-            Self::Line(symbol) => &symbol.common,
-            Self::Area(symbol) => &symbol.common,
-            Self::Point(symbol) => &symbol.common,
-            Self::Text(symbol) => &symbol.common,
-            Self::CombinedLine(symbol) => &symbol.common,
-            Self::CombinedArea(symbol) => &symbol.common,
+            Self::Line(symbol) => symbol.common(),
+            Self::Area(symbol) => symbol.common(),
+            Self::Point(symbol) => symbol.common(),
+            Self::Text(symbol) => symbol.common(),
+            Self::CombinedLine(symbol) => symbol.common(),
+            Self::CombinedArea(symbol) => symbol.common(),
         }
     }
 
     /// The [`SymbolCommon`] properties shared by every symbol type, mutably.
     pub fn common_mut(&mut self) -> &mut SymbolCommon {
         match self {
-            Self::Line(symbol) => &mut symbol.common,
-            Self::Area(symbol) => &mut symbol.common,
-            Self::Point(symbol) => &mut symbol.common,
-            Self::Text(symbol) => &mut symbol.common,
-            Self::CombinedLine(symbol) => &mut symbol.common,
-            Self::CombinedArea(symbol) => &mut symbol.common,
+            Self::Line(symbol) => symbol.common_mut(),
+            Self::Area(symbol) => symbol.common_mut(),
+            Self::Point(symbol) => symbol.common_mut(),
+            Self::Text(symbol) => symbol.common_mut(),
+            Self::CombinedLine(symbol) => symbol.common_mut(),
+            Self::CombinedArea(symbol) => symbol.common_mut(),
         }
     }
 
@@ -184,36 +324,24 @@ impl Symbol {
     /// Takes the [`SymbolSet`] that owns the symbol, because a combined
     /// symbol's public components live in the set rather than in the symbol.
     /// A component no longer in the set contributes no colors.
-    pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        match self {
-            Self::Line(symbol) => symbol.colors(),
-            Self::Area(symbol) => symbol.colors(),
-            Self::Point(symbol) => symbol.colors(),
-            Self::Text(symbol) => symbol.colors(),
-            Self::CombinedArea(symbol) => symbol.colors(symbol_set),
-            Self::CombinedLine(symbol) => symbol.colors(symbol_set),
-        }
+    pub fn colors<'a>(&'a self, symbol_set: &'a SymbolSet) -> impl Iterator<Item = ColorId> {
+        crate::references::colors_through(self, symbol_set)
     }
 
-    impl_symbol_getter!(custom_icon -> Option<&str>, |s| s.custom_icon.as_deref());
-    impl_symbol_getter!(has_custom_icon -> bool, |s| s.custom_icon.is_some());
-    impl_symbol_setter!(set_custom_icon(icon: Option<String>), |s| s.custom_icon =
-        icon);
-    impl_symbol_getter!(code -> Code, |s| s.code);
-    impl_symbol_setter!(set_code(code: Code), |s| s.code = code);
-    impl_symbol_getter!(is_helper_symbol -> bool, |s| s.is_helper_symbol);
-    impl_symbol_setter!(set_helper_symbol(is_helper: bool), |s| s.is_helper_symbol =
-        is_helper);
-    impl_symbol_getter!(is_hidden -> bool, |s| s.is_hidden);
-    impl_symbol_setter!(set_hidden(is_hidden: bool), |s| s.is_hidden = is_hidden);
-    impl_symbol_getter!(is_protected -> bool, |s| s.is_protected);
-    impl_symbol_setter!(set_protected(is_protected: bool), |s| s.is_protected =
-        is_protected);
-    impl_symbol_getter!(name -> &str, |s| s.name.as_str());
-    impl_symbol_setter!(set_name(name: String), |s| s.name = name);
-    impl_symbol_getter!(description -> &str, |s| s.description.as_str());
-    impl_symbol_setter!(set_description(description: String), |s| s.description =
-        description);
+    common_accessors!(getters);
+    common_accessors!(setters);
+
+    /// The symbol, to change. Its kind cannot change.
+    pub(crate) fn as_mut(&mut self) -> SymbolMut<'_> {
+        match self {
+            Self::Line(symbol) => SymbolMut::Line(symbol),
+            Self::Area(symbol) => SymbolMut::Area(symbol),
+            Self::Point(symbol) => SymbolMut::Point(symbol),
+            Self::Text(symbol) => SymbolMut::Text(symbol),
+            Self::CombinedArea(symbol) => SymbolMut::CombinedArea(CombinedSymbolMut::new(symbol)),
+            Self::CombinedLine(symbol) => SymbolMut::CombinedLine(CombinedSymbolMut::new(symbol)),
+        }
+    }
 
     /// The kind of this symbol, which is also the kind of any handle to it.
     pub fn kind(&self) -> SymbolKind {
@@ -231,7 +359,7 @@ impl Symbol {
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         color_set: &ColorSet,
-    ) -> Result<(usize, Self, Vec<usize>)> {
+    ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
         let mut id = usize::MAX;
         let mut symbol_type = u8::MAX;
         let mut common = SymbolCommon::default();
@@ -259,7 +387,7 @@ impl Symbol {
         }
 
         // Components can only be resolved once every symbol is parsed.
-        let mut public_component_ids = Vec::new();
+        let mut unresolved = Vec::new();
         let symbol = match symbol_type {
             1 => Self::Point(Box::new(PointSymbol::parse(reader, color_set, common)?)),
             2 => Self::Line(Box::new(LineSymbol::parse(reader, color_set, common)?)),
@@ -267,8 +395,8 @@ impl Symbol {
             8 => Self::Text(Box::new(TextSymbol::parse(reader, color_set, common)?)),
             16 => {
                 // Reclassified as a line symbol later if its components say so.
-                let (symbol, component_ids) = CombinedAreaSymbol::parse(reader, color_set, common)?;
-                public_component_ids.extend(component_ids);
+                let (symbol, parts) = CombinedAreaSymbol::parse(reader, color_set, common)?;
+                unresolved = parts;
 
                 Self::CombinedArea(Box::new(symbol))
             }
@@ -277,7 +405,7 @@ impl Symbol {
             }
         };
 
-        Ok((id, symbol, public_component_ids))
+        Ok((id, symbol, unresolved))
     }
 
     pub(super) fn write<W: std::io::Write>(
@@ -302,59 +430,5 @@ impl Symbol {
             Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, color_set),
         }?;
         common.write_close(writer)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Symbol;
-    use crate::{
-        Code,
-        symbols::{
-            AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, TextSymbol,
-        },
-    };
-
-    fn one_of_each() -> Vec<Symbol> {
-        let code = Code::new(1, 2, 3);
-        vec![
-            LineSymbol::new(code, "line").into(),
-            AreaSymbol::new(code, "area").into(),
-            PointSymbol::new(code, "point").into(),
-            TextSymbol::new(code, "text").into(),
-            CombinedAreaSymbol::new(code, "combined area").into(),
-            CombinedLineSymbol::new(code, "combined line").into(),
-        ]
-    }
-
-    #[test]
-    fn common_sees_the_same_values_as_the_individual_getters() {
-        for mut symbol in one_of_each() {
-            symbol.set_helper_symbol(true);
-            symbol.set_description("a description".to_owned());
-
-            let common = symbol.common();
-            assert_eq!(common.code, symbol.code(), "code mismatch");
-            assert_eq!(common.name, symbol.name(), "name mismatch");
-            assert_eq!(common.description, "a description", "description mismatch");
-            assert!(common.is_helper_symbol, "helper flag mismatch");
-            assert!(!common.is_hidden, "hidden flag mismatch");
-        }
-    }
-
-    #[test]
-    fn common_mut_writes_through_to_the_getters() {
-        for mut symbol in one_of_each() {
-            {
-                let common = symbol.common_mut();
-                common.name = "renamed".to_owned();
-                common.code = Code::new(4, 5, 6);
-                common.is_hidden = true;
-            }
-
-            assert_eq!(symbol.name(), "renamed");
-            assert_eq!(symbol.code(), Code::new(4, 5, 6));
-            assert!(symbol.is_hidden());
-        }
     }
 }

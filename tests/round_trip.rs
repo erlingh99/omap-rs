@@ -105,7 +105,7 @@ fn only_differences<T: Clone + Ord>(left: &[T], right: &[T]) -> (Vec<T>, Vec<T>)
 
 /// Symbol file index -> symbol code, for the top-level symbols of one document.
 /// Only top-level symbols carry an `id` attribute; sub-symbols and private
-/// combined-symbol parts do not.
+/// combined-symbol components do not.
 fn symbol_codes(xml: &str) -> std::collections::HashMap<String, String> {
     start_tags(section(xml, "symbols"), "symbol")
         .into_iter()

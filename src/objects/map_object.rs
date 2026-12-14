@@ -2,32 +2,31 @@ use std::collections::HashMap;
 
 use quick_xml::{Reader, Writer, events::BytesStart};
 
-use super::{AreaObject, LineObject, PointObject, TextObject};
+use super::{AreaObject, LineObject, ObjectKind, PointObject, TextObject};
 use crate::{
     Error, Result,
     objects::{HorizontalAlign, VerticalAlign},
     symbols::{
-        AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolId, SymbolRef, SymbolSet,
+        AreaPathSymbolId, LinePathSymbolId, PointSymbolId, Symbol, SymbolId, SymbolSet,
         TextSymbolId,
     },
     utils::parse_attr_raw,
 };
 
-/// Narrow the handle an object names to the kind that object can render.
-fn narrow<'a, T>(symbol: Option<SymbolRef<'a>>) -> Result<Option<T>>
-where
-    T: TryFrom<SymbolRef<'a>, Error = Error>,
-{
-    symbol.map(T::try_from).transpose()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(super) enum ObjectType {
-    Point,
-    Line,
-    Area,
-    Text,
+/// Narrows the symbol of an object read from a file to the kind the object
+/// needs.
+fn narrow<I: crate::Handle<Item = Symbol>>(
+    symbol: Option<crate::Entry<'_, SymbolId, Symbol>>,
+    object: ObjectKind,
+) -> Result<Option<I>> {
+    symbol
+        .map(|symbol| {
+            symbol.narrow().ok_or(Error::SymbolKindMismatch {
+                object,
+                found: symbol.kind(),
+            })
+        })
+        .transpose()
 }
 
 /// A map object that can be a point, line, area, or text.
@@ -164,7 +163,7 @@ impl MapObject {
     pub(crate) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         bytes_start: &BytesStart<'_>,
-        symbols: &SymbolSet,
+        symbol_set: &SymbolSet,
         is_line_element: bool,
     ) -> Result<Self> {
         let mut object_type = None;
@@ -176,9 +175,9 @@ impl MapObject {
         for attr in bytes_start.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "type" => match attr.value.as_ref() {
-                    "0" => object_type = Some(ObjectType::Point),
-                    "1" => object_type = Some(ObjectType::Area),
-                    "4" => object_type = Some(ObjectType::Text),
+                    "0" => object_type = Some(ObjectKind::Point),
+                    "1" => object_type = Some(ObjectKind::Area),
+                    "4" => object_type = Some(ObjectKind::Text),
                     _ => (),
                 },
                 "symbol" => symbol_id = parse_attr_raw::<i32>(attr.value).ok(),
@@ -194,7 +193,7 @@ impl MapObject {
         };
 
         if is_line_element {
-            object_type = ObjectType::Line;
+            object_type = ObjectKind::Line;
         }
 
         // An inline element symbol, or the format's -1, both mean `None`.
@@ -202,8 +201,8 @@ impl MapObject {
             && sid >= 0
         {
             Some(
-                symbols
-                    .find_at(usize::try_from(sid)?)
+                symbol_set
+                    .at(usize::try_from(sid)?)
                     .ok_or(Error::UnknownObjectSymbolId(sid))?,
             )
         } else {
@@ -211,30 +210,30 @@ impl MapObject {
         };
 
         // Mapper does not distinguish area from line objects; the symbol does.
-        if object_type == ObjectType::Area
-            && symbol.is_some_and(|symbol| LinePathSymbolId::try_from(symbol).is_ok())
+        if object_type == ObjectKind::Area
+            && symbol.is_some_and(|symbol| symbol.narrow::<LinePathSymbolId>().is_some())
         {
-            object_type = ObjectType::Line;
+            object_type = ObjectKind::Line;
         }
 
         match object_type {
-            ObjectType::Point => Ok(Self::Point(PointObject::parse(
+            ObjectKind::Point => Ok(Self::Point(PointObject::parse(
                 reader,
-                narrow::<PointSymbolId>(symbol)?,
+                narrow::<PointSymbolId>(symbol, ObjectKind::Point)?,
                 rotation,
             )?)),
-            ObjectType::Line => Ok(Self::Line(LineObject::parse(
+            ObjectKind::Line => Ok(Self::Line(LineObject::parse(
                 reader,
-                narrow::<LinePathSymbolId>(symbol)?,
+                narrow::<LinePathSymbolId>(symbol, ObjectKind::Line)?,
             )?)),
-            // do not bother sending rotation to the AreaObject as it is also given in the pattern rotation
-            ObjectType::Area => Ok(Self::Area(AreaObject::parse(
+            // Areas get their rotation from the pattern rotation.
+            ObjectKind::Area => Ok(Self::Area(AreaObject::parse(
                 reader,
-                narrow::<AreaPathSymbolId>(symbol)?,
+                narrow::<AreaPathSymbolId>(symbol, ObjectKind::Area)?,
             )?)),
-            ObjectType::Text => Ok(Self::Text(TextObject::parse(
+            ObjectKind::Text => Ok(Self::Text(TextObject::parse(
                 reader,
-                narrow::<TextSymbolId>(symbol)?,
+                narrow::<TextSymbolId>(symbol, ObjectKind::Text)?,
                 h_align,
                 v_align,
                 rotation,
@@ -254,6 +253,30 @@ mod tests {
         Result,
         objects::{AreaObject, PointObject, TextGeometry, TextObject},
     };
+
+    #[test]
+    fn a_transform_that_fails_partway_leaves_the_object_unchanged() {
+        let ring = LineString::from(vec![
+            coord! { x: 0., y: 0. },
+            coord! { x: 1., y: 0. },
+            coord! { x: 0., y: 1. },
+            coord! { x: 0., y: 0. },
+        ]);
+        let mut area = MapObject::Area(AreaObject::new(None, Polygon::new(ring, Vec::new())));
+        let before = format!("{area:?}");
+
+        // Fails on the second vertex, after the first has been transformed.
+        let result = area.try_transform(|coord| {
+            if coord.x > 0.5 {
+                Err("out of range")
+            } else {
+                Ok(coord! { x: coord.x + 100., y: coord.y })
+            }
+        });
+
+        assert_eq!(result, Err("out of range"));
+        assert_eq!(format!("{area:?}"), before, "the object is unchanged");
+    }
 
     #[test]
     fn rotatable_objects_follow_transform_rotation() -> Result<()> {
@@ -298,5 +321,33 @@ mod tests {
         assert!((area.pattern_rotation.rotation - (0.3 + FRAC_PI_2)).abs() < 1e-12);
 
         Ok(())
+    }
+
+    /// An object with a symbol of the wrong kind is refused.
+    #[test]
+    fn reading_a_point_object_with_a_line_symbol_names_both_kinds() {
+        use crate::symbols::{LineSymbol, SymbolKind, SymbolSet};
+        use crate::{Code, Error, objects::ObjectKind};
+
+        let mut symbol_set = SymbolSet::new("test");
+        let _line = symbol_set
+            .add(LineSymbol::new(Code::new(101, 0, 0), "line"))
+            .expect("adds");
+        let mut reader = quick_xml::Reader::from_str(
+            r#"<object type="0" symbol="0"><coords count="1">0 0;</coords></object>"#,
+        );
+        let quick_xml::events::Event::Start(start) = reader.read_event().expect("reads") else {
+            panic!("expected an object start");
+        };
+
+        let result = MapObject::parse(&mut reader, &start, &symbol_set, false);
+
+        assert!(matches!(
+            result,
+            Err(Error::SymbolKindMismatch {
+                object: ObjectKind::Point,
+                found: SymbolKind::Line,
+            })
+        ));
     }
 }
