@@ -50,7 +50,7 @@ dash-point metadata aligned to every flattened coordinate. Flattened geometry
 is not cached by the crate. `replace_with_flattened` and `flatten_in_place`
 explicitly discard curves by replacing them with straight segments.
 
-Empty line and area geometries can remain in a map part while they are being
+Empty line and area geometries can remain in a map while they are being
 edited, but they are omitted when an `.omap` file is written. Consequently,
 writing and reading a map removes empty line and area objects.
 
@@ -105,25 +105,23 @@ fn main() -> Result<(), Error> {
 
     // O-mapper makes no difference between line objects and area objects, but we do.
     let mut ls = LineObject::new(
-        Some(LinePathSymbolId::try_from(erosion_gully)?),
+        erosion_gully.narrow::<LinePathSymbolId>(),
         // LineStrings become straight Bézier segments. Geometry
         // coordinates are always in mm of paper.
         LineString::new(vec![Coord { x: 0., y: 0. }, Coord { x: 200., y: 100. }]),
     );
     // Add some tags to the object
-    ls.tags.insert("Some Key".to_string(), "My value".to_string());
+    ls.tags_mut().insert("Some Key".to_string(), "My value".to_string());
 
-    // A map can have multiple parts let's add the object to the first one
-    map.parts
-        .get_mut(0)
-        .expect("a default map contains one map part")
-        .add_object(ls);
+    // Every object is in one of the map's parts. add_object adds to the current
+    // part; add_object_to takes a part. The handle stays valid if it moves part.
+    let _id = map.add_object(ls);
 
     // O-mapper makes no difference between combined line symbols and combined area symbols, but we do
     // This will debug-print a `CombinedLineSymbol`
     if let Some(s) = map
         .symbol_set
-        .symbol_by_name("Railway, Olive background")
+        .find_by_name("Railway, Olive background")
     {
         dbg!(s);
     }

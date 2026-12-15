@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use std::str::FromStr;
 
 use quick_xml::{
@@ -6,6 +7,7 @@ use quick_xml::{
 };
 
 use super::{PointSymbol, SymbolCommon, SymbolKind, symbol::SymbolPosition};
+use crate::colors::FileColors;
 use crate::{
     Code, Error, NonNegativeF64, OmapSection, Result,
     colors::{ColorId, ColorSet, SymbolColor},
@@ -18,7 +20,7 @@ use crate::{
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Optional border styling.
     pub border: Option<BorderStyle>,
@@ -77,12 +79,11 @@ impl LineSymbol {
         }
     }
 
-    /// Get the display name of this line symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
-    /// Set the line colour (builder-style).
+    /// Set the line color (builder-style).
     pub fn with_color(mut self, color: SymbolColor) -> Self {
         self.color = color;
         self
@@ -148,45 +149,10 @@ impl LineSymbol {
         self
     }
 
-    pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        if let Some(border) = &self.border {
-            match border {
-                BorderStyle::SymmetricBorder { both } => {
-                    if let SymbolColor::Color(id) = &both.color {
-                        colors.push(*id);
-                    }
-                }
-                BorderStyle::AsymmetricBorder { left, right } => {
-                    if let SymbolColor::Color(id) = &left.color {
-                        colors.push(*id);
-                    }
-                    if let SymbolColor::Color(id) = &right.color {
-                        colors.push(*id);
-                    }
-                }
-            }
-        }
-
-        if let Some(start) = &self.start_symbol {
-            colors.extend(start.colors());
-        }
-        if let Some(dash) = &self.dash_symbol {
-            colors.extend(dash.dash_symbol.colors());
-        }
-        if let Some(mid) = &self.mid_symbol {
-            colors.extend(mid.mid_symbol.colors());
-        }
-        if let Some(end) = &self.end_symbol {
-            colors.extend(end.colors());
-        }
-
-        colors
+    /// Every color used in this symbol definition, its borders' and point
+    /// symbols' included.
+    pub fn colors(&self) -> impl Iterator<Item = ColorId> {
+        crate::references::own_colors(self)
     }
 }
 
@@ -336,7 +302,7 @@ pub struct LineSymbolBorder {
 }
 
 impl LineSymbolBorder {
-    fn parse(element: &BytesStart<'_>, color_set: &ColorSet) -> Result<Self> {
+    fn parse(element: &BytesStart<'_>, color_set: &FileColors) -> Result<Self> {
         let color_index = try_get_attr_raw(element, "color")?.unwrap_or(-1);
         let color = SymbolColor::from_index(color_index, color_set);
         let width =
@@ -468,7 +434,7 @@ impl LineSymbol {
     )]
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         attributes: SymbolCommon,
     ) -> Result<Self> {
         let mut common = attributes;
@@ -642,7 +608,7 @@ impl LineSymbol {
     /// Parse a sub point symbol (start/mid/end/dash) wrapped in its container element
     fn parse_sub_point_symbol<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Option<PointSymbol>> {
         let mut buf = Vec::new();
         let mut result = None;
@@ -687,7 +653,7 @@ impl LineSymbol {
     fn parse_borders<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Option<BorderStyle>> {
         let borders_different = try_get_attr_raw(element, "borders_different")?.unwrap_or(false);
         let mut left = None;
@@ -722,7 +688,7 @@ impl LineSymbol {
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
-    /// [`Symbol::write`] does not reach: private parts of a combined symbol,
+    /// [`Symbol::write`] does not reach: private components of a combined symbol,
     /// and point-symbol elements.
     pub(super) fn write<W: std::io::Write>(
         &self,

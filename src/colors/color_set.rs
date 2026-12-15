@@ -3,199 +3,226 @@ use quick_xml::{
     events::{BytesEnd, BytesStart, Event},
 };
 
-use super::{
-    Cmyk, Color, ColorComponent, ColorId, ColorKey, ColorRef, MixedColor, MixedColorId, Rgb,
-    SpotColor, SpotColorId,
-};
-use crate::arena::Arena;
-use crate::utils::{UnitF64, try_get_attr_raw};
-use crate::{Error, OmapSection, Result};
+use super::{Cmyk, Color, ColorComponent, ColorId, ColorMut, Rgb, SpotColorId};
 
-/// An ordered set of map colors.
+use crate::references::{Live, References as _};
+use crate::utils::{UnitF64, try_get_attr_raw};
+use crate::{Changes, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result};
+
+/// The map's colors, in priority order.
 ///
-/// Position in the set is the color's priority, and the priority is what the
-/// `.omap` format stores. A [`ColorId`] is independent of that: it keeps naming
-/// the same color across [`ColorSet::swap`], [`ColorSet::insert`] and
-/// [`ColorSet::remove_at`], and stops resolving once that color is removed.
-///
-/// A [`ColorId`] left over from a removed color contributes no color when the
-/// map is written, exactly as a dangling weak reference did.
-///
-/// # A handle belongs to one set
-///
-/// Handles are slot keys, not pointers, so they carry no record of which set
-/// minted them. Using one against a *different* [`ColorSet`] is not caught: it
-/// resolves to whatever occupies that slot, which is an unrelated color rather
-/// than a `None`. Keep a handle with the [`crate::Omap`] it came from.
-#[derive(Debug, Default, Clone)]
+/// A color's position is its priority: a color is drawn on top of every
+/// color after it.
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ColorSet(Arena<Color, ColorKey>);
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct ColorSet {
+    colors: Collection<ColorId>,
+}
 
 impl ColorSet {
-    /// Create a new [`ColorSet`]
+    /// An empty color set.
     pub fn new() -> Self {
-        Self(Arena::new())
+        Self::default()
     }
 
-    /// Get the number of colors in the set.
+    /// The number of colors.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.colors.len()
     }
 
-    /// Returns `true` if the color set contains no colors.
+    /// Whether there are no colors.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.colors.is_empty()
     }
 
-    /// Swap the priority of two colors. Both handles stay valid.
+    /// Whether this set issued `id`, even if the color was since removed.
+    pub(crate) fn issued<I: Handle<Item = Color>>(&self, id: I) -> bool {
+        self.colors.issued(id)
+    }
+
+    /// Whether `id` names a color here of its kind.
+    pub fn contains<I: Handle<Item = Color>>(&self, id: I) -> bool {
+        self.colors.contains(id)
+    }
+
+    /// The priority of the color `id` names, or `None` if it was removed.
+    pub fn position(&self, id: impl Handle<Item = Color>) -> Option<usize> {
+        self.colors.position(id)
+    }
+
+    /// The color at priority `position`.
+    pub fn at(&self, position: usize) -> Option<Entry<'_, ColorId, Color>> {
+        self.colors.at(position)
+    }
+
+    /// The color at `position`, to change. Its kind cannot change.
+    pub fn at_mut(&mut self, position: usize) -> Option<ColorMut<'_>> {
+        self.colors.at_mut(position).map(Color::as_mut)
+    }
+
+    /// Adds a color with the lowest priority and returns its typed handle.
+    pub fn add<C: Kind>(&mut self, color: C) -> C::Id
+    where
+        C::Id: Handle<Item = Color>,
+    {
+        self.colors.push(color)
+    }
+
+    /// Inserts a color at priority `position`.
     ///
     /// # Errors
     ///
-    /// Returns an error if either of the arguments are out of bounds
+    /// Returns `color` in an [`Refused`] if `position > self.len()`.
+    pub fn insert<C: Kind>(&mut self, position: usize, color: C) -> Result<C::Id, Refused<C>>
+    where
+        C::Id: Handle<Item = Color>,
+    {
+        self.colors.insert(position, color)
+    }
+
+    /// The color `id` names, or `None` if it was removed.
+    pub fn get<I: Handle<Item = Color>>(&self, id: I) -> Option<&I::Target> {
+        self.colors.get(id)
+    }
+
+    /// `id` as a handle of type `I`, or `None` if its color was removed or is
+    /// of the other kind.
+    pub fn narrow<I: Handle<Item = Color>>(&self, id: impl Handle<Item = Color>) -> Option<I> {
+        self.colors.narrow(id)
+    }
+
+    /// The color `id` names, to change. A [`ColorId`] returns a
+    /// [`super::ColorMut`], which cannot change the kind.
+    pub fn get_mut<I: Handle<Item = Color>>(&mut self, id: I) -> Option<I::Mut<'_>> {
+        self.colors.get_mut(id)
+    }
+
+    /// Replaces `id`'s color with one of the same kind and returns the old one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `color` with [`crate::Error::NotFound`] if `id` names no
+    /// color.
+    pub fn replace<C: Kind>(&mut self, id: C::Id, color: C) -> Result<C, Refused<C>>
+    where
+        C::Id: Handle<Item = Color>,
+    {
+        self.colors.replace(id, color)
+    }
+
+    /// Swaps the priorities of two colors.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::PositionOutOfRange`] if either position is past the
+    /// end.
     pub fn swap(&mut self, first: usize, second: usize) -> Result<()> {
-        if first < self.len() && second < self.len() {
-            self.0.swap(first, second);
-            Ok(())
-        } else {
-            Err(Error::MissingColorId)
-        }
+        self.colors.swap(first, second)
     }
 
-    /// Append a new color with the lowest priority.
-    pub fn push(&mut self, color: impl Into<Color>) -> ColorId {
-        ColorId(self.0.push(color.into()))
+    /// Removes and returns `id`'s color. Symbols that use it keep a handle
+    /// that no longer resolves.
+    pub fn remove(&mut self, id: impl Handle<Item = Color>) -> Option<Color> {
+        self.colors.remove(id)
     }
 
-    /// Insert a new color into the `ColorSet` with priority `index`, fails if `index > self.len()`
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `index` is greater than the number of colors.
-    pub fn insert(&mut self, index: usize, color: impl Into<Color>) -> Result<ColorId> {
-        if index > self.len() {
-            return Err(Error::ColorError);
-        }
-        Ok(ColorId(self.0.insert(index, color.into())))
+    /// Every color with its handle.
+    pub fn iter(&self) -> Iter<'_, ColorId> {
+        self.colors.iter()
     }
 
-    /// Remove a color by its priority index.
-    pub fn remove_at(&mut self, priority: usize) -> Option<Color> {
-        self.0.remove_at(priority)
+    /// What changed here since `base`, an earlier clone of these colors. See
+    /// [`Changes`].
+    pub fn changes_since(&self, base: &Self) -> Changes<ColorId> {
+        self.colors.changes_since(&base.colors)
     }
 
-    /// Remove a color by its handle.
-    pub fn remove(&mut self, id: ColorId) -> Option<Color> {
-        self.0.remove(id.0)
+    /// Every color.
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &Color> + ExactSizeIterator + Clone {
+        self.colors.values()
     }
 
-    /// Returns `true` if `id` names a color still in this set.
-    pub fn contains(&self, id: ColorId) -> bool {
-        self.0.contains(id.0)
+    /// Every color, to change. Kinds cannot change.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = ColorMut<'_>> {
+        self.colors.values_mut().map(Color::as_mut)
     }
 
-    /// Get a color by its handle.
-    pub fn get(&self, id: ColorId) -> Option<ColorRef<'_>> {
-        Some(ColorRef::new(id, self.0.get(id.0)?))
+    /// Every color that `matches`, to change.
+    pub fn filter_mut(
+        &mut self,
+        matches: impl Fn(&Color) -> bool,
+    ) -> impl Iterator<Item = ColorMut<'_>> {
+        self.colors.values_mut_where(matches).map(Color::as_mut)
     }
 
-    /// Mutably get a color by its handle.
-    pub fn get_mut(&mut self, id: ColorId) -> Option<&mut Color> {
-        self.0.get_mut(id.0)
+    /// Removes and returns every color that `matches`.
+    pub fn remove_where(&mut self, matches: impl Fn(&Color) -> bool) -> Vec<Color> {
+        self.colors.remove_where(matches)
     }
 
-    /// Get a spot color by its handle. Cannot return a mixed color.
-    pub fn spot_color(&self, id: SpotColorId) -> Option<&SpotColor> {
-        match self.0.get(id.0) {
-            Some(Color::Spot(color)) => Some(color),
-            _ => None,
-        }
+    /// Every color of type `C` with its typed handle.
+    pub fn iter_of<C: Kind>(&self) -> impl Iterator<Item = Entry<'_, C::Id, C>>
+    where
+        C::Id: Handle<Item = Color>,
+    {
+        self.colors.iter_of()
     }
 
-    /// Mutably get a spot color by its handle.
-    pub fn spot_color_mut(&mut self, id: SpotColorId) -> Option<&mut SpotColor> {
-        match self.0.get_mut(id.0) {
-            Some(Color::Spot(color)) => Some(color),
-            _ => None,
-        }
-    }
-
-    /// Get a mixed color by its handle. Cannot return a spot color.
-    pub fn mixed_color(&self, id: MixedColorId) -> Option<&MixedColor> {
-        match self.0.get(id.0) {
-            Some(Color::Mixed(color)) => Some(color),
-            _ => None,
-        }
-    }
-
-    /// Mutably get a mixed color by its handle.
-    pub fn mixed_color_mut(&mut self, id: MixedColorId) -> Option<&mut MixedColor> {
-        match self.0.get_mut(id.0) {
-            Some(Color::Mixed(color)) => Some(color),
-            _ => None,
-        }
-    }
-
-    /// Mutably get a color by its priority index.
-    pub fn color_by_priority_mut(&mut self, priority: usize) -> Option<&mut Color> {
-        self.0.get_at_mut(priority)
-    }
-
-    /// Get the priority index of a color, or `None` if it is not in this set.
-    pub fn priority_of(&self, id: ColorId) -> Option<usize> {
-        self.0.position(id.0)
-    }
-
-    /// Find a color by exact name match. The first match is returned.
-    pub fn find_by_name(&self, name: &str) -> Option<ColorRef<'_>> {
+    /// The first color with this name.
+    pub fn find_by_name(&self, name: &str) -> Option<Entry<'_, ColorId, Color>> {
         self.iter().find(|color| color.name() == name)
     }
 
-    /// Get the color with the given priority index.
-    pub fn find_by_priority(&self, priority: usize) -> Option<ColorRef<'_>> {
-        Some(ColorRef::new(
-            ColorId(self.0.id_at(priority)?),
-            self.0.get_at(priority)?,
-        ))
-    }
-
     /// The CMYK value of the color `id` names, or `None` if it was removed.
-    pub fn cmyk(&self, id: ColorId) -> Option<Cmyk> {
-        Some(self.get(id)?.cmyk(self))
+    pub fn cmyk(&self, id: impl Into<ColorId>) -> Option<Cmyk> {
+        Some(self.colors.get(id.into())?.cmyk(self))
     }
 
     /// The RGB value of the color `id` names, or `None` if it was removed.
-    pub fn rgb(&self, id: ColorId) -> Option<Rgb> {
-        Some(self.get(id)?.rgb(self))
-    }
-
-    /// Iterate over the colors and their handles, in priority order.
-    pub fn iter(&self) -> impl Iterator<Item = ColorRef<'_>> {
-        self.0
-            .iter()
-            .map(|(raw, color)| ColorRef::new(ColorId(raw), color))
-    }
-
-    /// Iterate over the colors in priority order.
-    pub fn values(&self) -> impl Iterator<Item = &Color> {
-        self.0.values()
-    }
-
-    /// Mutably iterate over the colors, in no particular order.
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Color> {
-        self.0.values_mut()
-    }
-
-    /// Iterate over handles to every color, in priority order.
-    pub fn ids(&self) -> impl Iterator<Item = ColorId> {
-        self.iter().map(ColorRef::id)
+    pub fn rgb(&self, id: impl Into<ColorId>) -> Option<Rgb> {
+        Some(self.colors.get(id.into())?.rgb(self))
     }
 }
 
 impl ColorSet {
+    /// Removes references to missing colors.
+    pub(crate) fn prune(&mut self, live: &Live) {
+        for color in self.colors.values_mut_where(|color| color.dangles(live)) {
+            color.prune(live);
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a ColorSet {
+    type Item = Entry<'a, ColorId, Color>;
+    type IntoIter = Iter<'a, ColorId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// The colors read from a file, by the priority the file gives them. A
+/// file's priorities may have gaps, so a priority is not always a position.
+#[derive(Debug, Default)]
+pub(crate) struct FileColors(Vec<(usize, ColorId)>);
+
+impl FileColors {
+    /// The color the file gives `priority`.
+    pub(crate) fn get(&self, priority: i32) -> Option<ColorId> {
+        let priority = usize::try_from(priority).ok()?;
+        let index = self.0.binary_search_by_key(&priority, |&(p, _)| p).ok()?;
+        Some(self.0[index].1)
+    }
+}
+
+impl ColorSet {
+    /// Reads the colors, and how the file numbers them.
     pub(crate) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, FileColors)> {
         let num_colors = try_get_attr_raw(element, "count")?.ok_or(Error::ColorError)?;
         let mut colors_and_components = Vec::with_capacity(num_colors);
 
@@ -219,17 +246,16 @@ impl ColorSet {
             }
         }
 
-        // Colors are pushed in priority order first so that a mixed color's
-        // components can be resolved by priority afterwards.
-        let mut pending = colors_and_components;
-        pending.sort_by_key(|(priority, _, _)| *priority);
-
-        let mut color_set = Self(Arena::with_capacity(pending.len()));
-        let mut all_components = Vec::with_capacity(pending.len());
-        for (_, color, components) in pending {
-            let _id = color_set.push(color);
+        colors_and_components.sort_by_key(|(priority, _, _)| *priority);
+        let mut colors: Collection<ColorId> =
+            Collection::with_capacity(colors_and_components.len());
+        let mut file_colors = Vec::with_capacity(colors_and_components.len());
+        let mut all_components = Vec::with_capacity(colors_and_components.len());
+        for (priority, color, components) in colors_and_components {
+            file_colors.push((priority, colors.push_item(color)));
             all_components.push(components);
         }
+        let file_colors = FileColors(file_colors);
 
         for (position, components) in all_components.into_iter().enumerate() {
             if components.is_empty() {
@@ -238,20 +264,19 @@ impl ColorSet {
             let resolved: Vec<ColorComponent> = components
                 .into_iter()
                 .filter_map(|(priority, factor)| {
-                    let priority = usize::try_from(priority).ok()?;
-                    let color = color_set.find_by_priority(priority)?.as_spot()?;
+                    let color = colors.narrow::<SpotColorId>(file_colors.get(priority)?)?;
                     Some(ColorComponent {
                         factor: UnitF64::clamped_from(factor),
                         color,
                     })
                 })
                 .collect();
-            if let Some(Color::Mixed(color)) = color_set.color_by_priority_mut(position) {
+            if let Some(Color::Mixed(color)) = colors.at_mut(position) {
                 color.components = resolved;
             }
         }
 
-        Ok(color_set)
+        Ok((Self { colors }, file_colors))
     }
 
     pub(crate) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -259,7 +284,7 @@ impl ColorSet {
             BytesStart::new("colors").with_attributes([("count", self.len().to_string().as_str())]),
         ))?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        for (priority, color) in self.values().enumerate() {
+        for (priority, color) in self.colors.values().enumerate() {
             match color {
                 Color::Spot(color) => color.write(writer, priority)?,
                 Color::Mixed(color) => color.write(writer, priority, self)?,
@@ -268,5 +293,72 @@ impl ColorSet {
         }
         writer.write_event(Event::End(BytesEnd::new("colors")))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ColorSet;
+    use crate::colors::{
+        Cmyk, Color, ColorId, ColorMut, MixedColor, MixedColorId, SpotColor, SpotColorId,
+    };
+
+    fn black() -> SpotColor {
+        SpotColor::new(
+            "black",
+            "black",
+            Cmyk::new(0., 0., 0., 1.).expect("in range"),
+        )
+    }
+
+    #[test]
+    fn a_handle_resolves_to_the_type_of_its_kind() {
+        let mut colors = ColorSet::new();
+        let spot = colors.add(black());
+        let mixed = colors.add(MixedColor::new("grey", Vec::new()));
+
+        let black: &SpotColor = colors.get(spot).expect("was added");
+        assert_eq!(black.name, "black");
+        assert_eq!(colors.get(mixed).expect("was added").name, "grey");
+        assert!(matches!(
+            colors.get(ColorId::from(spot)),
+            Some(Color::Spot(_))
+        ));
+        assert_eq!(colors.position(mixed), Some(1));
+    }
+
+    #[test]
+    fn a_color_id_changes_the_color_but_not_its_kind() {
+        let mut colors = ColorSet::new();
+        let spot = colors.add(black());
+        let Some(ColorMut::Spot(color)) = colors.get_mut(ColorId::from(spot)) else {
+            panic!("a spot color stays a spot color");
+        };
+        color.name = "key".to_owned();
+        assert_eq!(colors.get(spot).expect("was added").name, "key");
+    }
+
+    #[test]
+    fn insert_narrow_and_iter_of_respect_kind_and_priority() {
+        let mut colors = ColorSet::new();
+        let spot = colors.add(black());
+        let mixed = colors
+            .insert(0, MixedColor::new("grey", Vec::new()))
+            .expect("in range");
+        assert_eq!(colors.position(spot), Some(1));
+        assert_eq!(
+            colors.at(0).map(|color| color.id()),
+            Some(ColorId::from(mixed))
+        );
+
+        let any = ColorId::from(spot);
+        assert_eq!(colors.narrow::<SpotColorId>(any), Some(spot));
+        assert_eq!(colors.narrow::<MixedColorId>(any), None);
+
+        let spots: Vec<SpotColorId> = colors
+            .iter_of::<SpotColor>()
+            .map(|color| color.id())
+            .collect();
+        assert_eq!(spots, [spot]);
     }
 }

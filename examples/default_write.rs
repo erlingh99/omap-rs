@@ -24,7 +24,7 @@ use omap::{
     Code, Error, Omap, Standard,
     colors::Color,
     objects::LineObject,
-    symbols::{PublicOrPrivateSymbol, Symbol},
+    symbols::{CombinedLineSymbol, Component, LinePathSymbolId, Symbol},
 };
 
 /// The example reads and saves files, which wasm32-unknown-unknown cannot.
@@ -63,7 +63,7 @@ fn main() -> Result<(), Error> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow::<LinePathSymbolId>())
         .expect("the default map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -74,19 +74,14 @@ fn main() -> Result<(), Error> {
     ls.tags_mut()
         .insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.parts
-        .get_mut(0)
-        .expect("the default map has a first part")
-        .add_object(ls);
+    let _id = map.add_object(ls);
 
     println!("\nCombined Line symbols:");
-    for symbol in map.symbol_set.values() {
-        if let Symbol::CombinedLine(s) = symbol {
-            println!("{}", s.common.name);
-        }
+    for s in map.symbol_set.iter_of::<CombinedLineSymbol>() {
+        println!("{}", s.name());
     }
     if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
-        println!("{:?}", s.symbol());
+        println!("{:?}", s.value());
     }
 
     let mut num = 0;
@@ -107,7 +102,7 @@ fn main() -> Result<(), Error> {
         }
         if let Symbol::CombinedLine(s) = symbol {
             for part in s.components() {
-                if let PublicOrPrivateSymbol::Private(ls) = part {
+                if let Component::Private(ls) = part {
                     if let Some(_ss_) = &ls.start_symbol {
                         num += 1;
                     }

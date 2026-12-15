@@ -1,9 +1,11 @@
+use super::symbol::common_accessors;
 use quick_xml::{
     Reader, Writer,
     events::{BytesEnd, BytesStart, Event},
 };
 
 use super::{AreaSymbol, LineSymbol, SymbolKind, symbol::SymbolPosition};
+use crate::colors::FileColors;
 use crate::{
     Code, Error, NonNegativeF64, OmapSection, Result,
     colors::{ColorId, ColorSet, SymbolColor},
@@ -94,7 +96,7 @@ impl Element {
     /// Parse a single element inside `point_symbol`
     fn parse_element<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
     ) -> Result<Self> {
         let mut symbol_data = None;
         let mut object_data = None;
@@ -196,7 +198,7 @@ impl Element {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Whether the symbol is rotatable.
     pub is_rotatable: bool,
@@ -232,10 +234,9 @@ impl PointSymbol {
         }
     }
 
-    /// Get the display name of this point symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Set the inner circle colour (builder-style).
     pub fn with_inner_color(mut self, color: SymbolColor) -> Self {
@@ -281,30 +282,14 @@ impl PointSymbol {
         self
     }
 
-    pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.inner_color {
-            colors.push(*id);
-        }
-        if let SymbolColor::Color(id) = &self.outer_color {
-            colors.push(*id);
-        }
-
-        for element in &self.elements {
-            colors.extend(match element {
-                Element::Point { symbol, object: _ } => symbol.colors(),
-                Element::Line { symbol, object: _ } => symbol.colors(),
-                Element::Area { symbol, object: _ } => symbol.colors(),
-            });
-        }
-
-        colors
+    /// Every color used in this symbol definition, its elements' included.
+    pub fn colors(&self) -> impl Iterator<Item = ColorId> {
+        crate::references::own_colors(self)
     }
 
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        color_set: &ColorSet,
+        color_set: &FileColors,
         mut common: SymbolCommon,
     ) -> Result<Self> {
         let mut is_rotatable = false;
@@ -364,7 +349,7 @@ impl PointSymbol {
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
-    /// [`Symbol::write`] does not reach: private parts of a combined symbol,
+    /// [`Symbol::write`] does not reach: private components of a combined symbol,
     /// and point-symbol elements.
     pub(super) fn write<W: std::io::Write>(
         &self,
