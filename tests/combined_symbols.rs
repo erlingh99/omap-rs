@@ -1,5 +1,7 @@
 //! Combined symbols, and the checks that stop one containing itself.
 
+#![cfg(feature = "xml")]
+
 use omap::symbols::{
     CombinedAreaSymbol, CombinedLineSymbol, CombinedLineSymbolId, Component, LinePathSymbolId,
     LineShape, LineSymbol, LineSymbolId, SymbolKind, SymbolSet,
@@ -241,9 +243,9 @@ fn a_combined_symbol_reads_back_with_its_kind() {
         .add(CombinedAreaSymbol::new(Code::new(104, 0, 0), "empty"))
         .expect("adds");
     let mut bytes = Vec::new();
-    map.write(&mut bytes).expect("writes");
+    omap::xml::write(&map, &mut bytes).expect("writes");
 
-    let read = Omap::read(bytes.as_slice()).expect("reads");
+    let read = omap::xml::read(bytes.as_slice()).expect("reads");
 
     let kind = |name| {
         read.symbol_set

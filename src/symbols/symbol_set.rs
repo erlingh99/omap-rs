@@ -1,20 +1,10 @@
-use super::combined_area_symbol::UnresolvedComponent;
 use std::collections::HashSet;
-
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, BytesStart, Event},
-};
 
 use super::{Symbol, SymbolMut};
 use crate::collection::sealed::RawHandle as _;
-use crate::colors::FileColors;
 use crate::references::{Live, Reference, References};
 use crate::{
-    Changes, Code, Collection, Entry, Error, Handle, Iter, Kind, OmapSection, Refused, Result,
-    colors::ColorSet,
-    symbols::{LinePathSymbolId, PathSymbolId, SymbolId},
-    utils::{try_get_attr, try_get_attr_raw},
+    Changes, Code, Collection, Entry, Error, Handle, Iter, Kind, Refused, Result, symbols::SymbolId,
 };
 
 /// The map's symbols, in file order.
@@ -38,11 +28,11 @@ use crate::{
 pub struct SymbolSet {
     /// The name, such as `ISOM 2017-2`.
     pub name: String,
-    symbols: Symbols,
+    pub(crate) symbols: Symbols,
 }
 
 /// The symbols of a [`SymbolSet`].
-type Symbols = Collection<SymbolId>;
+pub(crate) type Symbols = Collection<SymbolId>;
 
 /// Refuses a symbol set where a combined symbol contains itself.
 #[cfg(feature = "serde")]
@@ -95,12 +85,6 @@ impl SymbolSet {
     /// The file index of `id`'s symbol, or `None` if it was removed.
     pub fn position(&self, id: impl Handle<Item = Symbol>) -> Option<usize> {
         self.symbols.position(id)
-    }
-
-    /// The index written for a symbol reference. `-1` for none or a removed one.
-    pub(crate) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
-        id.and_then(|id| self.position(id.into()))
-            .map_or(-1, |index| index as i32)
     }
 
     /// The symbol at file index `position`.
@@ -307,92 +291,6 @@ where
     }
 }
 
-/// Which of the combined symbols read from a file are combined line symbols.
-///
-/// The format has one combined symbol type, so every combined symbol is read
-/// as an area symbol. One is a line symbol if it has a component, no private
-/// area component, and every public component names a line symbol or a
-/// combined line symbol. `components` holds each symbol's public components, by file
-/// index.
-fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -> Vec<bool> {
-    let mut lines: Vec<bool> = symbols
-        .iter()
-        .zip(components)
-        .map(|(symbol, components)| match symbol {
-            Symbol::CombinedArea(combined) => {
-                combined.num_components() > 0
-                    && !combined.has_private_area()
-                    && components.iter().all(|component| {
-                        matches!(
-                            symbols.get(component.file_index),
-                            Some(Symbol::Line(_) | Symbol::CombinedArea(_))
-                        )
-                    })
-            }
-            _ => false,
-        })
-        .collect();
-    // A combined component disqualifies a candidate once it is disqualified
-    // itself.
-    loop {
-        let mut changed = false;
-        for index in 0..lines.len() {
-            if lines[index]
-                && components[index].iter().any(|component| {
-                    matches!(
-                        symbols.get(component.file_index),
-                        Some(Symbol::CombinedArea(_))
-                    ) && !lines[component.file_index]
-                })
-            {
-                lines[index] = false;
-                changed = true;
-            }
-        }
-        if !changed {
-            return lines;
-        }
-    }
-}
-
-/// Points each public component read from the file at the symbol it names.
-///
-/// # Errors
-///
-/// Returns an error if a component names no symbol or one its combined
-/// symbol may not contain.
-fn resolve_components(
-    symbols: &mut Symbols,
-    components: Vec<Vec<UnresolvedComponent>>,
-) -> Result<()> {
-    for (index, components) in components.into_iter().enumerate() {
-        for UnresolvedComponent {
-            position,
-            file_index,
-        } in components
-        {
-            let component = symbols
-                .at(file_index)
-                .ok_or(Error::SymbolSetIndexOutOfRange(file_index))?;
-            let kind = component.kind();
-            let path = component.narrow::<PathSymbolId>();
-            let line = component.narrow::<LinePathSymbolId>();
-            match symbols.at_mut(index) {
-                Some(Symbol::CombinedArea(combined)) => combined.set_public(
-                    position,
-                    path.ok_or(Error::CombinedSymbolContainsPointOrText(kind))?,
-                ),
-                Some(Symbol::CombinedLine(combined)) => combined.set_public(
-                    position,
-                    line.ok_or(Error::CombinedLineSymbolContainsNonLine(kind))?,
-                ),
-                _ => return Err(Error::ComponentsInNonCombinedSymbol),
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The symbols a value reaches through public combined-symbol components, at
 /// any depth.
 ///
@@ -445,7 +343,8 @@ impl Symbols {
     }
 
     /// Whether some combined symbol contains itself.
-    fn has_cycle(&self) -> bool {
+    #[cfg(any(feature = "serde", feature = "xml"))]
+    pub(crate) fn has_cycle(&self) -> bool {
         self.iter().any(|symbol| {
             self.reached_by(symbol.value())
                 .any(|(id, _)| id == symbol.id())
@@ -488,91 +387,6 @@ impl SymbolSet {
     /// at any depth. See [`Reached`].
     pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
         self.symbols.reached_by(value)
-    }
-
-    pub(crate) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        element: &BytesStart<'_>,
-        colors: &FileColors,
-    ) -> Result<Self> {
-        let name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
-        let count = try_get_attr_raw(element, "count")
-            .ok()
-            .flatten()
-            .unwrap_or(1);
-
-        let mut symbols = vec![None; count];
-        let mut components = vec![Vec::new(); count];
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "symbol") {
-                        let (symbol_id, symbol, combined_components) =
-                            Symbol::parse(reader, &bytes_start, colors)?;
-                        if symbol_id >= symbols.len() {
-                            return Err(Error::SymbolIdOutOfRange(symbol_id));
-                        }
-                        if symbols[symbol_id].is_some() {
-                            return Err(Error::DuplicateSymbolId(symbol_id));
-                        }
-                        components[symbol_id] = combined_components;
-                        symbols[symbol_id] = Some(symbol);
-                    }
-                }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "symbols") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Symbols));
-                }
-                _ => (),
-            }
-        }
-        let symbols: Vec<Symbol> = symbols
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Error::SymbolCountMismatch)?;
-
-        let lines = combined_lines(&symbols, &components);
-        let mut symbols: Symbols = symbols
-            .into_iter()
-            .zip(lines)
-            .map(|(symbol, is_line)| match symbol {
-                Symbol::CombinedArea(combined) if is_line => match combined.into_line() {
-                    Ok(line) => Symbol::CombinedLine(Box::new(line)),
-                    Err(area) => Symbol::CombinedArea(Box::new(area)),
-                },
-                symbol => symbol,
-            })
-            .collect();
-        resolve_components(&mut symbols, components)?;
-        if symbols.has_cycle() {
-            return Err(Error::Cycle);
-        }
-
-        Ok(Self { name, symbols })
-    }
-
-    pub(crate) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        colors: &ColorSet,
-    ) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("symbols").with_attributes([
-            ("count", self.symbols.len().to_string().as_str()),
-            ("id", self.name.as_str()),
-        ])))?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        for (index, symbol) in self.symbols.values().enumerate() {
-            symbol.write(writer, self, colors, index)?;
-            writer.get_mut().write_all(b"\n".as_slice())?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("symbols")))?;
-        Ok(())
     }
 
     /// Removes references to missing colors and symbols.
@@ -721,45 +535,6 @@ mod tests {
 
         assert!(symbol.contains_symbol(&set, SymbolId::from(line)));
         assert!((symbol.minimum_length(&set) - 4.).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn a_read_combined_symbol_is_a_line_symbol_only_if_it_reaches_only_lines() {
-        // As read: a public component is a placeholder until it is resolved.
-        let combined = |parts| {
-            let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
-            for _ in 0..parts {
-                symbol.add_component(Component::Public(None));
-            }
-            Symbol::from(symbol)
-        };
-        let component = |file_index| super::UnresolvedComponent {
-            position: 0,
-            file_index,
-        };
-        let symbols = [
-            Symbol::from(LineSymbol::new(Code::default(), "line")),
-            Symbol::from(AreaSymbol::new(Code::default(), "area")),
-            combined(1), // the line
-            combined(1), // combined line 2
-            combined(1), // the area
-            combined(2), // combined 4, so an area
-            combined(0), // nothing, so an area as written
-        ];
-        let parts = [
-            vec![],
-            vec![],
-            vec![component(0)],
-            vec![component(2)],
-            vec![component(1)],
-            vec![component(0), component(4)],
-            vec![],
-        ];
-
-        assert_eq!(
-            super::combined_lines(&symbols, &parts),
-            [false, false, true, true, false, false, false]
-        );
     }
 
     fn set() -> (SymbolSet, crate::symbols::LineSymbolId, PointSymbolId) {

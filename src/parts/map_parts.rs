@@ -1,16 +1,6 @@
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, BytesStart, Event},
-};
-
 use super::{MapPart, MapPartId};
 
-use crate::{
-    Changes, Collection, Entry, Error, Iter, OmapSection, Refused, Result,
-    objects::{MapObject, MapObjects},
-    symbols::SymbolSet,
-    utils::try_get_attr_raw,
-};
+use crate::{Changes, Collection, Entry, Error, Iter, Refused, Result};
 
 /// The map's parts (layers), in file order.
 ///
@@ -21,9 +11,9 @@ use crate::{
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MapParts {
-    parts: Collection<MapPartId>,
+    pub(crate) parts: Collection<MapPartId>,
     /// Always one of `parts`.
-    current: MapPartId,
+    pub(crate) current: MapPartId,
 }
 
 #[expect(
@@ -227,82 +217,6 @@ impl<'a> IntoIterator for &'a MapParts {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
-    }
-}
-
-impl MapParts {
-    /// Writes the parts and their objects. Objects in missing parts are left
-    /// out.
-    pub(crate) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        objects: &MapObjects,
-        symbol_set: &SymbolSet,
-    ) -> Result<()> {
-        let mut by_part: Vec<Vec<&MapObject>> = vec![Vec::new(); self.len()];
-        for placed in objects.placed() {
-            if let Some(position) = self.position(placed.part) {
-                by_part[position].push(&placed.object);
-            }
-        }
-
-        let current = self.position(self.current).unwrap_or_default();
-        writer.write_event(Event::Start(BytesStart::new("parts").with_attributes([
-            ("count", self.len().to_string().as_str()),
-            ("current", current.to_string().as_str()),
-        ])))?;
-        writer.get_mut().write_all(b"\n")?;
-
-        for (part, objects) in self.parts.values().zip(by_part) {
-            part.write(writer, &objects, symbol_set)?;
-            writer.get_mut().write_all(b"\n")?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("parts")))?;
-        Ok(())
-    }
-
-    /// Read the parts and their objects. A missing or unreadable current
-    /// part reads as the first.
-    pub(crate) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        start: &BytesStart<'_>,
-        symbol_set: &SymbolSet,
-    ) -> Result<(Self, MapObjects)> {
-        let current_position: usize = try_get_attr_raw(start, "current")
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let mut parts = Collection::<MapPartId>::new();
-        let mut objects = MapObjects::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "part") {
-                        let (part, part_objects) =
-                            MapPart::parse(reader, &bytes_start, symbol_set)?;
-                        let id = parts.push(part);
-                        for object in part_objects {
-                            objects.add(id, object);
-                        }
-                    }
-                }
-                Event::End(bytes_end) if bytes_end.local_name().as_ref() == "parts" => break,
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Parts));
-                }
-                _ => (),
-            }
-        }
-
-        // Mapper always writes a part. Read a file without one as one empty part.
-        let Some(first) = parts.at(0).map(|part| part.id()) else {
-            return Ok((Self::new(), objects));
-        };
-        let current = parts.at(current_position).map_or(first, |part| part.id());
-        Ok((Self { parts, current }, objects))
     }
 }
 

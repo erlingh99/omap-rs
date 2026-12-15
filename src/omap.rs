@@ -1,22 +1,12 @@
-use std::io::{BufReader, Read, Write};
 use std::num::NonZeroU32;
 
-#[cfg(feature = "geo_ref")]
-use crate::geo_referencing::CrsType;
 use crate::references::{Live, Reference, References as _};
 
 use geo_types::Coord;
 
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, Event},
-};
-
 use crate::{
     colors::ColorSet,
-    format_info::{OmapVersion, XmlDeclaration},
     geo_referencing::{GeoRef, MapTransform},
-    notes,
     objects::{MapObject, MapObjects, ObjectId},
     parts::{MapPart, MapPartId, MapParts},
     symbols::SymbolSet,
@@ -24,46 +14,6 @@ use crate::{
     view::View,
     {Error, Refused, Result, ValidationError},
 };
-
-/// A standard map bundled with the crate: its colors and symbols at its scale,
-/// with one empty part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Standard {
-    /// ISOM 2017-2 at `1:15_000`.
-    Isom15000,
-    /// ISOM 2017-2 at `1:10_000`.
-    Isom10000,
-    /// `ISSprOM` 2019-2 at `1:4_000`.
-    Issprom4000,
-}
-
-impl Standard {
-    /// Every bundled standard.
-    #[cfg(test)]
-    const ALL: [Self; 3] = [Self::Isom15000, Self::Isom10000, Self::Issprom4000];
-
-    /// The scale denominator the standard is drawn at.
-    pub fn scale_denominator(self) -> NonZeroU32 {
-        // Unwrapping a const is checked at compile time.
-        const SCALE_15_000: NonZeroU32 = NonZeroU32::new(15_000).unwrap();
-        const SCALE_10_000: NonZeroU32 = NonZeroU32::new(10_000).unwrap();
-        const SCALE_4_000: NonZeroU32 = NonZeroU32::new(4_000).unwrap();
-        match self {
-            Self::Isom15000 => SCALE_15_000,
-            Self::Isom10000 => SCALE_10_000,
-            Self::Issprom4000 => SCALE_4_000,
-        }
-    }
-
-    /// The bundled `.omap` file.
-    fn bytes(self) -> &'static [u8] {
-        match self {
-            Self::Isom15000 => include_bytes!("default_maps/isom_15000.omap"),
-            Self::Isom10000 => include_bytes!("default_maps/isom_10000.omap"),
-            Self::Issprom4000 => include_bytes!("default_maps/issprom_4000.omap"),
-        }
-    }
-}
 
 /// All objects are in map coordinates i.e given in mm of paper
 /// relative the ref point with positive y towards the magnetic north
@@ -111,211 +61,13 @@ impl Omap {
         }
     }
 
-    /// A map with the colors and symbols of `standard`, with local
-    /// georeferencing.
-    #[expect(
-        clippy::expect_used,
-        reason = "every bundled map is parsed by a test, so a failure is a crate bug"
-    )]
-    pub fn from_standard(standard: Standard) -> Self {
-        Self::read(standard.bytes()).expect("a bundled standard map parses")
-    }
-
-    /// A map with the colors and symbols of `standard`, georeferenced at
-    /// `projected_ref_point` in `crs`, as in [`GeoRef::initialize`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the georeferencing cannot be initialized.
-    #[cfg(feature = "geo_ref")]
-    pub fn from_standard_georeferenced(
-        standard: Standard,
-        projected_ref_point: Coord,
-        crs: CrsType,
-        meters_above_sea: f64,
-    ) -> Result<Self> {
-        let geo_referencing = GeoRef::initialize(
-            projected_ref_point,
-            crs,
-            meters_above_sea,
-            standard.scale_denominator(),
-        )?;
-        Ok(Self {
-            geo_referencing,
-            ..Self::from_standard(standard)
-        })
-    }
-
-    /// Construct an [`Omap`] from anything that implements [`Read`]
-    ///
-    /// Parsing is intentionally permissive for some sections.
-    /// This function falls back to sensible defaults
-    /// for `notes`, `templates`, or `view`
-    /// if those sections cannot be parsed
-    ///
-    /// `barrier`s, `undo` and `redo` sections of the file are ignored
-    ///
-    /// The core sections `georeferencing`, `colors`, `symbols`, and `parts`
-    /// must still parse successfully or else loading fails.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `georeferencing`, `colors`, `symbols` or `parts`
-    /// cannot be parsed.
-    pub fn read(reader: impl Read) -> Result<Self> {
-        let mut reader = Reader::from_reader(BufReader::new(reader));
-        reader.config_mut().expand_empty_elements = true;
-
-        let mut georef = None;
-        let mut colors = None;
-        let mut symbol_set = None;
-        let mut parts_and_objects = None;
-
-        let mut notes = String::new();
-        let mut templates = Templates::default();
-        let mut view = View::default();
-
-        let mut xml_buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut xml_buf)? {
-                Event::Decl(dec) => XmlDeclaration::parse(dec)?,
-                Event::Start(bytes_start) => match bytes_start.local_name().as_ref() {
-                    "map" => OmapVersion::parse(&bytes_start)?,
-                    "notes" => notes = notes::parse(&mut reader).unwrap_or_default(),
-                    "georeferencing" => georef = Some(GeoRef::parse(&mut reader, &bytes_start)?),
-                    "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
-                    "symbols" => {
-                        if let Some(colors) = &colors {
-                            symbol_set =
-                                Some(SymbolSet::parse(&mut reader, &bytes_start, &colors.1)?);
-                        } else {
-                            return Err(Error::SectionOutOfOrder {
-                                section: crate::OmapSection::Symbols,
-                                required_before: crate::OmapSection::Colors,
-                            });
-                        }
-                    }
-                    "parts" => {
-                        if let Some(symbol_set) = &symbol_set {
-                            parts_and_objects =
-                                Some(MapParts::parse(&mut reader, &bytes_start, symbol_set)?);
-                        } else {
-                            return Err(Error::SectionOutOfOrder {
-                                section: crate::OmapSection::Parts,
-                                required_before: crate::OmapSection::Symbols,
-                            });
-                        }
-                    }
-                    "templates" => {
-                        templates = Templates::parse(&mut reader, &bytes_start).unwrap_or_default();
-                    }
-                    "view" => {
-                        view = View::parse(&mut reader, &bytes_start, &mut templates)
-                            .unwrap_or_default();
-                    }
-                    _ => (),
-                },
-                Event::End(bytes_end) => {
-                    if bytes_end.local_name().as_ref() == "map" {
-                        break;
-                    }
-                }
-                Event::Eof => break,
-                _ => (),
-            }
-        }
-
-        let symbol_set =
-            symbol_set.ok_or(Error::MissingRequiredSection(crate::OmapSection::Symbols))?;
-        let (parts, objects) =
-            parts_and_objects.ok_or(Error::MissingRequiredSection(crate::OmapSection::Parts))?;
-        Ok(Self {
-            notes,
-            geo_referencing: georef.ok_or(Error::MissingRequiredSection(
-                crate::OmapSection::Georeferencing,
-            ))?,
-            color_set: colors
-                .map(|(color_set, _)| color_set)
-                .ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
-            symbol_set,
-            parts,
-            objects,
-            templates,
-            view,
-        })
-    }
-
-    /// Write the map to anything that implements [`Write`]
-    ///
-    /// The format cannot hold a reference to a removed color or symbol, so
-    /// the map is written as [`Omap::prune_dangling_references`] would leave
-    /// it. The map itself is not changed, and is only copied if something
-    /// dangles.
-    ///
-    /// Symbols are written in the order the symbol set holds them. Call
-    /// [`crate::symbols::SymbolSet::sort`] first to write them by
-    /// [`crate::Code`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ValidationError`] if [`Omap::validate`] fails, as
-    /// writing would lose what it reports, and an error if the map cannot be
-    /// serialized or written.
-    pub fn write(&self, writer: impl Write) -> Result<()> {
-        self.validate()?;
-        if !self.dangles() {
-            return self.write_pruned(writer);
-        }
-        let mut pruned = self.clone();
-        pruned.prune_dangling_references();
-        pruned.write_pruned(writer)
-    }
-
-    /// Whether anything refers to a removed color or symbol.
-    fn dangles(&self) -> bool {
-        let live = Live::of(&self.color_set, &self.symbol_set);
-        self.color_set.values().any(|color| color.dangles(&live))
-            || self.symbol_set.values().any(|symbol| symbol.dangles(&live))
-            || self.objects.values().any(|object| object.dangles(&live))
-    }
-
-    /// Writes a map that has no dangling references.
-    fn write_pruned(&self, writer: impl Write) -> Result<()> {
-        let mut writer = Writer::new(writer);
-
-        XmlDeclaration::write(&mut writer)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        OmapVersion::write(&mut writer)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-
-        notes::write(self.notes.as_str(), &mut writer)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-
-        self.geo_referencing.write(&mut writer)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-
-        self.color_set.write(&mut writer)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        self.symbol_set.write(&mut writer, &self.color_set)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        self.parts
-            .write(&mut writer, &self.objects, &self.symbol_set)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        let vis = self.templates.write(&mut writer)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        self.view.write(&mut writer, vis)?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        writer.write_event(Event::End(BytesEnd::new("map")))?;
-        writer.get_mut().flush()?;
-        Ok(())
-    }
-
     /// Adds `object` to the current part, [`MapParts::current`].
     ///
     /// ```
     /// # use geo_types::Point;
-    /// # use omap::{Omap, Standard, objects::PointObject};
-    /// let mut map = Omap::from_standard(Standard::Isom15000);
+    /// # use std::num::NonZeroU32;
+    /// # use omap::{Omap, objects::PointObject};
+    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
     /// let id = map.add_object(PointObject::new(None, Point::new(1., 2.)));
     /// assert_eq!(map.objects.part_of(id), Some(map.parts.current()));
     /// ```
@@ -327,8 +79,9 @@ impl Omap {
     ///
     /// ```
     /// # use geo_types::Point;
-    /// # use omap::{Omap, Standard, objects::PointObject, parts::MapPart};
-    /// let mut map = Omap::from_standard(Standard::Isom15000);
+    /// # use std::num::NonZeroU32;
+    /// # use omap::{Omap, objects::PointObject, parts::MapPart};
+    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
     /// let part = map.parts.add(MapPart::new("Second"));
     /// let id = map
     ///     .add_object_to(part, PointObject::new(None, Point::new(1., 2.)))
@@ -530,19 +283,28 @@ impl Omap {
 }
 
 /// Reading and writing files. Not on wasm32-unknown-unknown, which has no
-/// file system: there, use [`Omap::read`] and [`Omap::write`].
+/// file system: there, read and write through a [`crate::format::Format`], such as
+/// [`crate::xml::read`] and [`crate::xml::write`].
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl Omap {
-    /// Reads the map at `path`, as [`Self::read`] does.
+    /// Reads the map at `path`, in the format its extension names; see
+    /// [`crate::format`].
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be opened or read.
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
-        Self::read(std::fs::File::open(path)?)
+    /// Returns an error if no format claims the file's extension, the file
+    /// cannot be opened, or it is not a valid file of its format.
+    pub fn open(
+        path: impl AsRef<std::path::Path>,
+    ) -> std::result::Result<Self, crate::format::Error> {
+        let path = path.as_ref();
+        let format = format_for(path)?;
+        let file = std::fs::File::open(path)?;
+        format.read(&mut std::io::BufReader::new(file))
     }
 
-    /// Write the map to an `.omap` file at the given path.
+    /// Write the map to a file at the given path, in the format its
+    /// extension names; see [`crate::format`].
     ///
     /// The map goes to a temporary file next to `path`, which is synced and
     /// then renamed over `path`. So `path` holds either the old map or the
@@ -550,10 +312,14 @@ impl Omap {
     ///
     /// # Errors
     ///
-    /// Returns an error if writing or renaming fails. The temporary file is
-    /// then removed.
-    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
+    /// Returns an error if no format claims the file's extension, or if
+    /// writing or renaming fails. The temporary file is then removed.
+    pub fn save(
+        &self,
+        path: impl AsRef<std::path::Path>,
+    ) -> std::result::Result<(), crate::format::Error> {
         let path = path.as_ref();
+        let format = format_for(path)?;
 
         let parent = path
             .parent()
@@ -573,7 +339,7 @@ impl Omap {
         let temporary_path = parent.join(temporary_name);
 
         let saved = self
-            .write_to_disk(&temporary_path)
+            .write_to_disk(format, &temporary_path)
             .and_then(|()| Ok(std::fs::rename(&temporary_path, path)?));
         if saved.is_err() {
             let _cleanup = std::fs::remove_file(&temporary_path);
@@ -582,13 +348,31 @@ impl Omap {
     }
 
     /// Writes the map to a new file at `path` and syncs it to disk.
-    fn write_to_disk(&self, path: &std::path::Path) -> Result<()> {
+    fn write_to_disk(
+        &self,
+        format: &dyn crate::format::Format,
+        path: &std::path::Path,
+    ) -> std::result::Result<(), crate::format::Error> {
         let mut writer = std::io::BufWriter::new(std::fs::File::create(path)?);
-        self.write(&mut writer)?;
+        format.write(self, &mut writer)?;
         let file = writer.into_inner().map_err(|error| error.into_error())?;
         file.sync_all()?;
         Ok(())
     }
+}
+
+/// The format that claims `path`'s extension.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn format_for(
+    path: &std::path::Path,
+) -> std::result::Result<&'static dyn crate::format::Format, crate::format::Error> {
+    crate::format::for_path(path).ok_or_else(|| {
+        crate::format::Error::UnsupportedExtension(
+            path.extension()
+                .map(|extension| extension.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -597,29 +381,13 @@ mod tests {
 
     use geo_types::{Coord, Point};
 
-    use super::{Omap, Standard};
+    use super::Omap;
     use crate::{
-        Code, Error, Result, UnitF64, ValidationError,
+        Code, Error, UnitF64, ValidationError,
         colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor},
         objects::PointObject,
         symbols::{LineSymbol, PointSymbol},
     };
-
-    /// [`Omap::from_standard`] is infallible because this holds.
-    #[test]
-    fn every_standard_parses_at_its_scale() -> Result<()> {
-        for standard in Standard::ALL {
-            let map = Omap::read(standard.bytes())?;
-            assert_eq!(
-                map.geo_referencing.scale_denominator,
-                standard.scale_denominator(),
-                "{standard:?} is drawn at its scale"
-            );
-            map.validate()
-                .unwrap_or_else(|error| panic!("{standard:?} dangles: {error}"));
-        }
-        Ok(())
-    }
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
         map.objects
@@ -726,37 +494,6 @@ mod tests {
     }
 
     #[test]
-    fn writing_refuses_a_foreign_reference_until_it_is_pruned() -> Result<()> {
-        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
-        let foreign = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"))
-            .symbol_set
-            .add(dot())
-            .expect("adds");
-        let part = map.parts.first().id();
-        let _id = map
-            .objects
-            .add(part, PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
-
-        assert!(matches!(
-            map.write(&mut Vec::new()),
-            Err(Error::ValidationError(
-                ValidationError::ForeignObjectSymbol { object_index: 0 }
-            ))
-        ));
-
-        map.prune_dangling_references();
-        map.write(&mut Vec::new())?;
-        assert_eq!(
-            map.objects
-                .values()
-                .next()
-                .and_then(|object| object.symbol()),
-            None
-        );
-        Ok(())
-    }
-
-    #[test]
     fn an_object_without_a_symbol_validates() {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
         let part = map.parts.first().id();
@@ -770,13 +507,8 @@ mod tests {
     /// A missing symbol prunes to `None`.
     #[test]
     fn pruning_drops_references_to_removed_symbols() {
-        let mut map = Omap::from_standard(Standard::Isom15000);
-        let point = map
-            .symbol_set
-            .iter_of::<PointSymbol>()
-            .next()
-            .map(|symbol| symbol.id())
-            .expect("the default map contains a point symbol");
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let point = map.symbol_set.add(dot()).expect("adds");
 
         let part = map.parts.first().id();
         let _id = map
@@ -799,125 +531,5 @@ mod tests {
             "a dangling reference must prune to None"
         );
         assert!(map.validate().is_ok());
-    }
-
-    /// A map with a point object whose symbol was removed, and a removed color
-    /// that a symbol used.
-    fn dangling_map() -> Omap {
-        let mut map = Omap::from_standard(Standard::Isom15000);
-        let point = map
-            .symbol_set
-            .iter_of::<PointSymbol>()
-            .next()
-            .map(|symbol| symbol.id())
-            .expect("the default map contains a point symbol");
-        let part = map.parts.first().id();
-        let _id = map
-            .objects
-            .add(part, PointObject::new(Some(point), Point::new(1.0, 2.0)));
-        let _removed = map.symbol_set.remove(point);
-        let color = map
-            .color_set
-            .at(0)
-            .expect("the default map has a first color")
-            .id();
-        let _removed = map.color_set.remove(color);
-        assert!(map.dangles());
-        map
-    }
-
-    #[test]
-    fn writing_a_dangling_map_writes_it_as_pruned() -> Result<()> {
-        let map = dangling_map();
-        let mut pruned = map.clone();
-        pruned.prune_dangling_references();
-
-        let mut written = Vec::new();
-        map.write(&mut written)?;
-        let mut expected = Vec::new();
-        pruned.write(&mut expected)?;
-
-        assert_eq!(written, expected);
-        Ok(())
-    }
-
-    #[test]
-    fn writing_leaves_the_map_as_it_was() -> Result<()> {
-        let map = dangling_map();
-
-        map.write(&mut Vec::new())?;
-
-        assert!(map.dangles(), "the map still dangles");
-        assert!(
-            map.objects
-                .values()
-                .last()
-                .is_some_and(|object| object.symbol().is_some()),
-            "the object keeps its handle"
-        );
-        Ok(())
-    }
-}
-
-#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
-mod file_tests {
-    use std::{fs, path::Path};
-
-    use geo_types::Point;
-
-    use super::{Omap, Standard};
-    use crate::{Error, Result, objects::PointObject};
-
-    #[test]
-    fn save_preserves_existing_file_when_serialization_fails() -> Result<()> {
-        let path = std::env::temp_dir().join(format!(
-            "omap-rs-atomic-write-test-{}.omap",
-            std::process::id(),
-        ));
-        fs::write(&path, b"previous map")?;
-
-        let mut map = Omap::new(Standard::Isom10000.scale_denominator());
-        let part = map.parts.first().id();
-        let _id = map
-            .objects
-            .add(part, PointObject::new(None, Point::new(3_000_000.0, 0.0)));
-
-        let result = map.save(&path);
-        assert!(
-            matches!(result, Err(Error::MapCoordOutOfBounds)),
-            "the write error, not a cleanup error: {result:?}"
-        );
-        assert_eq!(fs::read(&path)?, b"previous map");
-        assert!(!temporary_beside(&path)?, "the temporary is removed");
-        fs::remove_file(path)?;
-        Ok(())
-    }
-
-    /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
-    /// which is in the temporary directory.
-    fn temporary_beside(path: &Path) -> Result<bool> {
-        let prefix = format!("{}.omap-rs-", path.to_string_lossy());
-        for entry in fs::read_dir(std::env::temp_dir())? {
-            if entry?.path().to_string_lossy().starts_with(&prefix) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    #[test]
-    fn save_replaces_the_file_and_leaves_no_temporary() -> Result<()> {
-        let path =
-            std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
-        fs::write(&path, b"previous map")?;
-        let map = Omap::from_standard(Standard::Isom15000);
-
-        map.save(&path)?;
-
-        let read = Omap::open(&path)?;
-        assert_eq!(read.symbol_set.len(), map.symbol_set.len());
-        assert!(!temporary_beside(&path)?);
-        fs::remove_file(path)?;
-        Ok(())
     }
 }
