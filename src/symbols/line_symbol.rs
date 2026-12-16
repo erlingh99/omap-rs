@@ -1,15 +1,14 @@
+use super::symbol::common_accessors;
 use super::{PointSymbol, SymbolCommon};
-use crate::{
-    Code, NonNegativeF64,
-    colors::{ColorId, SymbolColor},
-};
+use crate::colors::{ColorId, SymbolColor};
+use crate::{Code, NonNegativeF64};
 
 /// A line symbol definition.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    pub(crate) common: SymbolCommon,
 
     /// Optional border styling.
     pub border: Option<BorderStyle>,
@@ -68,10 +67,8 @@ impl LineSymbol {
         }
     }
 
-    /// Get the display name of this line symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(properties);
 
     /// Set the line colour (builder-style).
     pub fn with_color(mut self, color: SymbolColor) -> Self {

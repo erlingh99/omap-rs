@@ -1,10 +1,9 @@
+use super::symbol::common_accessors;
 use super::{AreaSymbol, LineSymbol};
-use crate::{
-    Code, NonNegativeF64,
-    colors::{ColorId, SymbolColor},
-    objects::{AreaObject, LineObject, PointObject},
-    symbols::SymbolCommon,
-};
+use crate::colors::{ColorId, SymbolColor};
+use crate::objects::{AreaObject, LineObject, PointObject};
+use crate::symbols::SymbolCommon;
+use crate::{Code, NonNegativeF64};
 
 /// An element within a point symbol definition.
 #[derive(Debug, Clone)]
@@ -52,7 +51,7 @@ impl Element {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    pub(crate) common: SymbolCommon,
 
     /// Whether the symbol is rotatable.
     pub is_rotatable: bool,
@@ -88,10 +87,8 @@ impl PointSymbol {
         }
     }
 
-    /// Get the display name of this point symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(properties);
 
     /// Set the inner circle colour (builder-style).
     pub fn with_inner_color(mut self, color: SymbolColor) -> Self {

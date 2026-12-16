@@ -1,8 +1,7 @@
+use super::symbol::common_accessors;
 use super::{PointSymbol, SymbolCommon};
-use crate::{
-    Code, NonNegativeF64,
-    colors::{ColorId, SymbolColor},
-};
+use crate::colors::{ColorId, SymbolColor};
+use crate::{Code, NonNegativeF64};
 
 /// A fill pattern applied to an area.
 #[derive(Debug, Clone)]
@@ -64,7 +63,7 @@ pub enum ClippingOption {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    pub(crate) common: SymbolCommon,
 
     /// Whether the fill pattern is rotatable.
     pub is_rotatable: bool,
@@ -78,10 +77,8 @@ pub struct AreaSymbol {
 }
 
 impl AreaSymbol {
-    /// Get the display name of this area symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(properties);
 
     /// Create a new empty area symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {

@@ -268,7 +268,7 @@ impl SymbolSet {
                 continue;
             };
             let mut converted = CombinedLineSymbol::new(Code::default(), String::new());
-            converted.common = std::mem::take(&mut combined.common);
+            *converted.common_mut() = std::mem::take(combined.common_mut());
             let part_count = combined.components().count();
             for _ in 0..part_count {
                 if let Some(PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(line))) =

@@ -402,7 +402,12 @@ fn rows_of_different_dots_are_not_taken_for_shifted_rows() {
             .with_pattern(dots(dot(black, 0.1), 0.))
             .with_pattern(dots(dot(black, second), 1.))
     };
-    let (read, warnings) = area_through_ocad(area(0.1), &map);
+    let mut alike = area(0.1);
+    // Only what the dots draw counts.
+    if let FillPattern::PointPattern { point, .. } = &mut alike.patterns[1] {
+        point.common_mut().name = "second".to_owned();
+    }
+    let (read, warnings) = area_through_ocad(alike, &map);
     assert_warns(&warnings, &[]);
     assert_eq!(read.patterns.len(), 2);
     let (read, warnings) = area_through_ocad(area(0.5), &map);
@@ -527,24 +532,21 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
     let double = line
         .clone()
         .with_border(BorderStyle::SymmetricBorder { both });
+    let mut combined = CombinedLineSymbol::new(code(), "road");
+    combined.set_custom_icon(Some(picture()));
     let mut set = map.clone();
-    let combined = CombinedLineSymbol::new(code(), "road");
     let combined = set.symbol_set.add_combined_line_symbol(combined);
     for part in [line, double] {
         set.symbol_set
             .add_line_component(combined, PublicOrPrivateSymbol::Private(part))
             .expect("is a line");
     }
-    for symbol in set.symbol_set.values_mut() {
-        symbol.common_mut().custom_icon = Some(picture());
-    }
 
     let (read, _) = through("ocd", &set);
-    let symbol = read.symbol_set.values().next().expect("has a symbol");
-    let icon = symbol.common().custom_icon.clone().expect("has an icon");
-    let Symbol::CombinedLine(symbol) = symbol else {
+    let Some(Symbol::CombinedLine(symbol)) = read.symbol_set.values().next() else {
         panic!("not a combined line");
     };
+    let icon = symbol.custom_icon().expect("has an icon").to_owned();
     assert!(
         symbol
             .components()
@@ -552,7 +554,7 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
                 PublicOrPrivateSymbol::Private(part) => Some(part),
                 PublicOrPrivateSymbol::Public(_) => None,
             })
-            .all(|part| Symbol::from(part.clone()).common().custom_icon.is_none())
+            .all(|part| part.custom_icon().is_none())
     );
 
     #[cfg(feature = "xml")]
@@ -564,7 +566,7 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
     let (back, _) = through("ocd", &read);
     for map in [&read, &back] {
         let symbol = map.symbol_set.values().next().expect("has a symbol");
-        assert_eq!(symbol.common().custom_icon.as_ref(), Some(&icon));
+        assert_eq!(symbol.custom_icon(), Some(icon.as_str()));
     }
 }
 
@@ -573,17 +575,17 @@ fn a_custom_icon_is_converted() {
     const RED: u8 = 100;
     const GRAY: u8 = 62;
     const BLUE: u8 = 4;
-    let mut area = Symbol::from(AreaSymbol::new(code(), "area"));
-    area.common_mut().custom_icon = Some(picture());
+    let mut area = AreaSymbol::new(code(), "area");
+    area.set_custom_icon(Some(picture()));
     let rows = icon(area.clone(), &map().0);
     assert!(rows[11..].iter().flatten().all(|&pixel| pixel == RED));
     assert_eq!((rows[0][0], rows[0][4]), (BLUE, BLUE));
     assert_eq!((rows[0][6], rows[6][0], rows[10][21]), (GRAY, GRAY, GRAY));
-    assert_warns(&symbol_through("ocd", area.clone(), &map().0).1, &[]);
+    assert_warns(&area_through_ocad(area.clone(), &map().0).1, &[]);
 
-    area.common_mut().custom_icon = Some("data:image/png;base64,AAAA".to_owned());
+    area.set_custom_icon(Some("data:image/png;base64,AAAA".to_owned()));
     assert_warns(
-        &symbol_through("ocd", area, &map().0).1,
+        &area_through_ocad(area, &map().0).1,
         &["custom icon cannot be read"],
     );
 }
@@ -906,10 +908,9 @@ fn what_ocad_has_no_place_for_is_reported_once() {
     let one = mm(1.);
     for number in [1, 2] {
         let mut line = LineSymbol::new(Code::new(number, 0, 0), "line");
-        line.minimum_length = one;
-        let mut line = Symbol::from(line);
         line.common_mut().is_helper_symbol = true;
         line.common_mut().description = "described".to_owned();
+        line.minimum_length = one;
         let _id = map.symbol_set.add_symbol(line);
     }
     let mut point = PointSymbol::new(Code::new(3, 0, 0), "point");
