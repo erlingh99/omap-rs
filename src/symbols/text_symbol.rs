@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use geo_types::Coord;
 use quick_xml::{
     Reader, Writer,
@@ -73,7 +74,7 @@ pub struct LineBelow {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextSymbol {
     /// The common symbol fields
-    pub common: SymbolCommon,
+    common: SymbolCommon,
     /// f.ex Arial
     pub font_family: String,
     /// Should not be more than 3 chars long
@@ -137,10 +138,9 @@ impl TextSymbol {
         }
     }
 
-    /// Get the display name of this text symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Set the font family (builder-style).
     pub fn with_font_family(mut self, family: impl Into<String>) -> Self {

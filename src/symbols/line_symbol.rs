@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use std::str::FromStr;
 
 use quick_xml::{
@@ -18,7 +19,7 @@ use crate::{
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Optional border styling.
     pub border: Option<BorderStyle>,
@@ -77,10 +78,9 @@ impl LineSymbol {
         }
     }
 
-    /// Get the display name of this line symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Set the line colour (builder-style).
     pub fn with_color(mut self, color: SymbolColor) -> Self {

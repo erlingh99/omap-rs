@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use quick_xml::{
     Writer,
     events::{BytesEnd, BytesStart, Event},
@@ -65,7 +66,7 @@ impl PrivatePart for LineSymbol {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CombinedSymbol<Id, Private> {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
     /// The component parts of this combined symbol.
     /// Public components are added through [`SymbolSet::add_area_component`]
     /// and [`SymbolSet::add_line_component`], which reject any component that
@@ -145,10 +146,9 @@ impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
         self.parts.push(component);
     }
 
-    /// Get the display name of this combined symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Get the number of components in this combined symbol.
     pub fn num_components(&self) -> usize {

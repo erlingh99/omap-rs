@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use std::str::FromStr;
 
 use quick_xml::{
@@ -260,7 +261,7 @@ impl FillPattern {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Whether the fill pattern is rotatable.
     pub is_rotatable: bool,
@@ -274,10 +275,9 @@ pub struct AreaSymbol {
 }
 
 impl AreaSymbol {
-    /// Get the display name of this area symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Create a new empty area symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {

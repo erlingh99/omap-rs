@@ -1,3 +1,4 @@
+use super::symbol::common_accessors;
 use quick_xml::{
     Reader, Writer,
     events::{BytesEnd, BytesStart, Event},
@@ -196,7 +197,7 @@ impl Element {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointSymbol {
     /// Common symbol properties.
-    pub common: SymbolCommon,
+    common: SymbolCommon,
 
     /// Whether the symbol is rotatable.
     pub is_rotatable: bool,
@@ -232,10 +233,9 @@ impl PointSymbol {
         }
     }
 
-    /// Get the display name of this point symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
+    common_accessors!(field);
+    common_accessors!(getters);
+    common_accessors!(setters);
 
     /// Set the inner circle colour (builder-style).
     pub fn with_inner_color(mut self, color: SymbolColor) -> Self {

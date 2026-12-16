@@ -82,7 +82,7 @@ fn main() -> Result<(), Error> {
     println!("\nCombined Line symbols:");
     for symbol in map.symbol_set.values() {
         if let Symbol::CombinedLine(s) = symbol {
-            println!("{}", s.common.name);
+            println!("{}", s.name());
         }
     }
     if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
