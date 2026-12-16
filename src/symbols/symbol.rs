@@ -1,3 +1,4 @@
+use super::combined_area_symbol::UnresolvedComponent;
 use quick_xml::{
     Reader, Writer,
     events::{BytesEnd, BytesStart, BytesText, Event},
@@ -286,7 +287,7 @@ impl Symbol {
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         color_set: &ColorSet,
-    ) -> Result<(usize, Self, Vec<usize>)> {
+    ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
         let mut id = usize::MAX;
         let mut symbol_type = u8::MAX;
         let mut common = SymbolCommon::default();
@@ -314,7 +315,7 @@ impl Symbol {
         }
 
         // Components can only be resolved once every symbol is parsed.
-        let mut public_component_ids = Vec::new();
+        let mut unresolved = Vec::new();
         let symbol = match symbol_type {
             1 => Self::Point(Box::new(PointSymbol::parse(reader, color_set, common)?)),
             2 => Self::Line(Box::new(LineSymbol::parse(reader, color_set, common)?)),
@@ -322,8 +323,8 @@ impl Symbol {
             8 => Self::Text(Box::new(TextSymbol::parse(reader, color_set, common)?)),
             16 => {
                 // Reclassified as a line symbol later if its components say so.
-                let (symbol, component_ids) = CombinedAreaSymbol::parse(reader, color_set, common)?;
-                public_component_ids.extend(component_ids);
+                let (symbol, components) = CombinedAreaSymbol::parse(reader, color_set, common)?;
+                unresolved = components;
 
                 Self::CombinedArea(Box::new(symbol))
             }
@@ -332,7 +333,7 @@ impl Symbol {
             }
         };
 
-        Ok((id, symbol, public_component_ids))
+        Ok((id, symbol, unresolved))
     }
 
     pub(super) fn write<W: std::io::Write>(

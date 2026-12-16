@@ -1,7 +1,7 @@
 use quick_xml::{Reader, events::Event};
 
 use super::{
-    AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, SymbolCommon,
+    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component, LineSymbol, SymbolCommon,
     combined_symbol::smallest_nonzero,
 };
 use crate::{
@@ -11,6 +11,16 @@ use crate::{
     symbols::{AreaOrLineSymbol, AreaShape, Symbol, SymbolSet},
     utils::{parse_attr, parse_attr_raw, try_get_attr_raw},
 };
+
+/// A public component read from the file, to resolve once every symbol is
+/// parsed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UnresolvedComponent {
+    /// The component's place among the combined symbol's components.
+    pub(crate) position: usize,
+    /// The file index of the symbol it names.
+    pub(crate) file_index: usize,
+}
 
 impl CombinedAreaSymbol {
     /// The smallest nonzero minimum area (in paper mm²) of the area symbols
@@ -40,14 +50,44 @@ impl CombinedAreaSymbol {
         )
     }
 
+    /// Whether a private component is an area, which a line symbol cannot hold.
+    pub(super) fn has_private_area(&self) -> bool {
+        self.private_components()
+            .any(|component| matches!(component, AreaOrLineSymbol::Area(_)))
+    }
+
+    /// This symbol, read from a file, as a combined line symbol. Public
+    /// components are not resolved yet, so only their places carry over.
+    ///
+    /// # Errors
+    ///
+    /// Returns the symbol unchanged if it has a private area, which a line
+    /// symbol cannot hold.
+    pub(super) fn into_line(self) -> Result<CombinedLineSymbol, Self> {
+        if self.has_private_area() {
+            return Err(self);
+        }
+        let (common, components) = self.into_components();
+        // Without a private area, every component carries over.
+        let components = components
+            .into_iter()
+            .filter_map(|component| match component {
+                Component::Private(AreaOrLineSymbol::Line(line)) => Some(Component::Private(line)),
+                Component::Private(AreaOrLineSymbol::Area(_)) => None,
+                Component::Public(_) => Some(Component::Public(None)),
+            })
+            .collect();
+        Ok(CombinedLineSymbol::from_components(common, components))
+    }
+
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &ColorSet,
         attributes: SymbolCommon,
-    ) -> Result<(Self, Vec<usize>)> {
+    ) -> Result<(Self, Vec<UnresolvedComponent>)> {
         let mut common = attributes;
         let mut components: Vec<Component<AreaShape>> = Vec::new();
-        let mut public_component_ids: Vec<usize> = Vec::new();
+        let mut unresolved: Vec<UnresolvedComponent> = Vec::new();
 
         let mut buf = Vec::new();
         loop {
@@ -64,10 +104,17 @@ impl CombinedAreaSymbol {
                             components.push(Component::Private(sym));
                         } else {
                             let symbol_index = try_get_attr_raw::<i32>(&e, "symbol")?;
-                            // Mapper writes -1 for unknown or empty public components.
-                            if let Some(symbol_index) = symbol_index.filter(|&id| id >= 0) {
-                                public_component_ids.push(symbol_index as usize);
+                            // Mapper writes -1 for a component whose symbol is gone;
+                            // it stays an empty component in its place.
+                            if let Some(file_index) =
+                                symbol_index.and_then(|index| usize::try_from(index).ok())
+                            {
+                                unresolved.push(UnresolvedComponent {
+                                    position: components.len(),
+                                    file_index,
+                                });
                             }
+                            components.push(Component::Public(None));
                         }
                     }
                     "icon" => common.custom_icon = try_get_attr_raw(&e, "src")?,
@@ -83,10 +130,7 @@ impl CombinedAreaSymbol {
             }
         }
 
-        Ok((
-            Self::from_components(common, components),
-            public_component_ids,
-        ))
+        Ok((Self::from_components(common, components), unresolved))
     }
 
     fn parse_private_component<R: std::io::BufRead>(

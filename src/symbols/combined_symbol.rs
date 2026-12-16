@@ -96,7 +96,10 @@ impl sealed::RawShape for AreaShape {
 )]
 pub enum Component<S: Shape> {
     /// A reference to another symbol in the symbol set.
-    Public(S::Public),
+    ///
+    /// `None` is a component whose symbol is gone, which the format writes as
+    /// `-1`. It keeps its place among the components, as in Mapper.
+    Public(Option<S::Public>),
     /// A symbol of this combined symbol's own.
     Private(S::Private),
 }
@@ -144,17 +147,26 @@ impl<S: Shape> CombinedSymbol<S> {
         Self { common, components }
     }
 
+    pub(super) fn into_components(self) -> (SymbolCommon, Vec<Component<S>>) {
+        (self.common, self.components)
+    }
+
     /// The components, in order.
     pub fn components(&self) -> impl Iterator<Item = &Component<S>> {
         self.components.iter()
     }
 
-    /// The symbols the public components name.
+    pub(crate) fn components_mut(&mut self) -> impl Iterator<Item = &mut Component<S>> {
+        self.components.iter_mut()
+    }
+
+    /// The symbols the public components name, skipping components whose
+    /// symbol is gone.
     pub fn public_components(&self) -> impl Iterator<Item = S::Public> {
         self.components
             .iter()
             .filter_map(|component| match component {
-                Component::Public(id) => Some(*id),
+                Component::Public(id) => *id,
                 Component::Private(_) => None,
             })
     }
@@ -167,6 +179,14 @@ impl<S: Shape> CombinedSymbol<S> {
                 Component::Private(private) => Some(private),
                 Component::Public(_) => None,
             })
+    }
+
+    /// Point the public component at `position` at `id`. Does nothing if
+    /// there is no public component there.
+    pub(crate) fn set_public(&mut self, position: usize, id: S::Public) {
+        if let Some(Component::Public(slot)) = self.components.get_mut(position) {
+            *slot = Some(id);
+        }
     }
 
     /// Removes and returns the component at `index`, keeping the order.
@@ -210,16 +230,6 @@ impl<S: Shape> CombinedSymbol<S> {
             .any(|(id, _)| id == other)
     }
 
-    pub(crate) fn retain_map_components<F>(&mut self, f: F)
-    where
-        F: FnMut(Component<S>) -> Option<Component<S>>,
-    {
-        self.components = std::mem::take(&mut self.components)
-            .into_iter()
-            .filter_map(f)
-            .collect();
-    }
-
     /// Every color used in this symbol definition.
     ///
     /// Takes the [`SymbolSet`] that owns the public components. A component no
@@ -241,7 +251,7 @@ impl<S: Shape> CombinedSymbol<S> {
         for component in &self.components {
             match component {
                 Component::Public(id) => {
-                    let sym_index = symbol_set.file_index(Some(*id));
+                    let sym_index = symbol_set.file_index(*id);
                     writer.write_event(Event::Empty(
                         BytesStart::new("part")
                             .with_attributes([("symbol", sym_index.to_string().as_str())]),

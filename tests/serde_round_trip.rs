@@ -81,14 +81,14 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
                 Symbol::CombinedArea(combined) => combined
                     .components()
                     .map(|component| match component {
-                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Public(id) => id.map(SymbolId::from),
                         Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
                     .map(|component| match component {
-                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Public(id) => id.map(SymbolId::from),
                         Component::Private(_) => None,
                     })
                     .collect(),
