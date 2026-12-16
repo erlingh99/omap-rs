@@ -5,6 +5,7 @@ mod point_object;
 mod text_object;
 
 mod map_object;
+mod map_objects;
 
 use crate::Transformable;
 use geo_types::{Coord, LineString};
@@ -20,8 +21,9 @@ pub use line_object::LineObject;
 pub use point_object::PointObject;
 pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 
-pub use ids::ObjectKind;
+pub use ids::{ObjectId, ObjectKind};
 pub use map_object::MapObject;
+pub use map_objects::MapObjects;
 
 use crate::{
     CoordinateComponent, notes,

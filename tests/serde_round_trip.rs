@@ -99,7 +99,8 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         .collect();
 
     let objects = map
-        .iter_all_objects()
+        .objects
+        .values()
         .map(|object| {
             let id = object.symbol()?;
             map.symbol_set.position(id)

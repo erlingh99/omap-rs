@@ -74,10 +74,7 @@ fn main() -> Result<(), Error> {
     ls.tags_mut()
         .insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.parts
-        .get_mut(0)
-        .expect("the default map has a first part")
-        .add_object(ls);
+    let _id = map.add_object(ls);
 
     println!("\nCombined Line symbols:");
     for s in map.symbol_set.iter_of::<CombinedLineSymbol>() {

@@ -1,114 +1,36 @@
-use std::collections::HashSet;
-
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
 use crate::objects::MapObject;
-use crate::symbols::{SymbolId, SymbolSet};
+use crate::symbols::SymbolSet;
 use crate::utils::try_get_attr;
 use crate::{Error, OmapSection, Result};
 
-/// A map part (layer) containing objects grouped by symbol.
-#[derive(Debug, Clone)]
+/// A map part (layer). Its objects are in [`crate::Omap::objects`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MapPart {
     /// The name of this map part.
     pub name: String,
-    objects: Vec<MapObject>,
 }
 
 impl MapPart {
     /// Create a new empty map part with the given name.
     pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            objects: Vec::new(),
-        }
-    }
-}
-
-impl MapPart {
-    /// Add an object to the map.
-    ///
-    /// Empty line and area objects are retained for further editing, but are
-    /// omitted when the map is written.
-    pub fn add_object(&mut self, object: impl Into<MapObject>) {
-        self.objects.push(object.into());
+        Self { name: name.into() }
     }
 
-    pub(super) fn merge(&mut self, other: Self) {
-        self.objects.extend(other.objects);
-    }
-
-    /// Remove all objects with a symbol from the map
-    pub fn remove(&mut self, key: SymbolId) -> Vec<MapObject> {
-        self.objects
-            .extract_if(.., |mo| mo.symbol() == Some(key))
-            .collect()
-    }
-
-    /// Get objects associated with a symbol.
-    pub fn objects_by_symbol(&self, key: SymbolId) -> impl Iterator<Item = &MapObject> {
-        self.objects
-            .iter()
-            .filter(move |mo| mo.symbol() == Some(key))
-    }
-
-    /// Get a mutable reference to objects associated with a symbol.
-    pub fn objects_by_symbol_mut(&mut self, key: SymbolId) -> impl Iterator<Item = &mut MapObject> {
-        self.objects
-            .iter_mut()
-            .filter(move |mo| mo.symbol() == Some(key))
-    }
-
-    /// Get the number of distinct symbols with objects in this part.
-    pub fn num_symbols(&self) -> usize {
-        let mut seen = HashSet::new();
-        let mut count = 0;
-        for obj in &self.objects {
-            if seen.insert(obj.symbol()) {
-                count += 1;
-            }
-        }
-        count
-    }
-
-    /// Get the total number of objects in this part, including objects with
-    /// empty geometry that will be omitted when the map is written.
-    pub fn len(&self) -> usize {
-        self.objects.len()
-    }
-
-    /// Returns `true` if this part contains no objects.
-    pub fn is_empty(&self) -> bool {
-        self.objects.is_empty()
-    }
-
-    /// Iterate through all objects in this map-part in a flat iterator.
-    pub fn iter_all_objects(&self) -> impl Iterator<Item = &MapObject> {
-        self.objects.iter()
-    }
-
-    /// Iterate mutably through all objects in this map-part in a flat iterator.
-    pub fn iter_all_objects_mut(&mut self) -> impl Iterator<Item = &mut MapObject> {
-        self.objects.iter_mut()
-    }
-
-    /// Consume this map-part and get all the objects it contains
-    pub fn into_objects(self) -> Vec<MapObject> {
-        self.objects
-    }
-
+    /// Reads a `part` element and its objects. Objects without geometry are
+    /// skipped.
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-        symbols: &SymbolSet,
-    ) -> Result<Self> {
+        symbol_set: &SymbolSet,
+    ) -> Result<(Self, Vec<MapObject>)> {
         let name = try_get_attr(element, "name")
             .ok()
             .flatten()
-            .unwrap_or(String::new());
-
+            .unwrap_or_default();
         let mut objects = Vec::new();
 
         let mut buf = Vec::new();
@@ -116,11 +38,10 @@ impl MapPart {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => {
                     if matches!(bytes_start.local_name().as_ref(), "object") {
-                        let object = MapObject::parse(reader, &bytes_start, symbols, false)?;
-                        if object.geometry_is_empty() {
-                            continue;
+                        let object = MapObject::parse(reader, &bytes_start, symbol_set, false)?;
+                        if !object.geometry_is_empty() {
+                            objects.push(object);
                         }
-                        objects.push(object);
                     }
                 }
                 Event::End(bytes_end) => {
@@ -134,34 +55,31 @@ impl MapPart {
                 _ => (),
             }
         }
-
-        Ok(Self { name, objects })
+        Ok((Self { name }, objects))
     }
 
+    /// Writes this part with `objects`, except those without geometry.
     pub(super) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbols: &SymbolSet,
+        objects: &[&MapObject],
+        symbol_set: &SymbolSet,
     ) -> Result<()> {
-        let object_count = self
-            .objects
+        let objects: Vec<_> = objects
             .iter()
             .filter(|object| !object.geometry_is_empty())
-            .count();
+            .collect();
 
         writer.write_event(Event::Start(
             BytesStart::new("part").with_attributes([("name", self.name.as_str())]),
         ))?;
         writer.write_event(Event::Start(
             BytesStart::new("objects")
-                .with_attributes([("count", object_count.to_string().as_str())]),
+                .with_attributes([("count", objects.len().to_string().as_str())]),
         ))?;
         writer.get_mut().write_all(b"\n")?;
-        for object in &self.objects {
-            if object.geometry_is_empty() {
-                continue;
-            }
-            object.write(writer, symbols)?;
+        for object in objects {
+            object.write(writer, symbol_set)?;
             writer.get_mut().write_all(b"\n")?;
         }
         writer.write_event(Event::End(BytesEnd::new("objects")))?;
@@ -172,19 +90,19 @@ impl MapPart {
 
 #[cfg(test)]
 mod tests {
-
     use geo_types::{LineString, coord};
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::MapPart;
     use crate::{
         Result,
-        objects::{LineObject, MapObject},
+        objects::{LineObject, MapObject, MapObjects},
+        parts::MapParts,
         symbols::SymbolSet,
     };
 
-    fn empty_symbol_set() -> SymbolSet {
-        SymbolSet::new("Empty")
+    fn empty_symbols() -> SymbolSet {
+        SymbolSet::new("test")
     }
 
     #[test]
@@ -195,32 +113,35 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected part start");
         };
+        let (part, objects) = MapPart::parse(&mut reader, &start, &empty_symbols())?;
 
-        let part = MapPart::parse(&mut reader, &start, &empty_symbol_set())?;
-
-        assert!(part.is_empty());
+        assert_eq!(part.name, "Map");
+        assert!(objects.is_empty());
         Ok(())
     }
 
     #[test]
     fn empty_objects_are_retained_in_memory_and_skipped_on_write() -> Result<()> {
-        let symbol = None;
-        let mut part = MapPart::new("Map");
-        part.add_object(LineObject::new(symbol, LineString::new(Vec::new())));
-        assert_eq!(part.len(), 1);
-
-        part.add_object(LineObject::new(
-            symbol,
-            LineString::new(vec![coord! { x: 0., y: 0. }, coord! { x: 1., y: 0. }]),
-        ));
-        let Some(MapObject::Line(line)) = part.iter_all_objects_mut().nth(1) else {
+        let parts = MapParts::new();
+        let part = parts.first().id();
+        let mut objects = MapObjects::new();
+        let _id = objects.add(part, LineObject::new(None, LineString::new(Vec::new())));
+        let line = objects.add(
+            part,
+            LineObject::new(
+                None,
+                LineString::new(vec![coord! { x: 0., y: 0. }, coord! { x: 1., y: 0. }]),
+            ),
+        );
+        let Some(MapObject::Line(line)) = objects.get_mut(line) else {
             panic!("expected line object");
         };
         line.geometry = crate::objects::BezierPath::empty();
-        assert_eq!(part.len(), 2);
+        assert_eq!(objects.len(), 2);
 
         let mut writer = Writer::new(Vec::new());
-        part.write(&mut writer, &empty_symbol_set())?;
+        let all: Vec<_> = objects.values().collect();
+        MapPart::new("Map").write(&mut writer, &all, &empty_symbols())?;
         let output = String::from_utf8(writer.into_inner())?;
 
         assert!(output.contains(r#"<objects count="0">"#));

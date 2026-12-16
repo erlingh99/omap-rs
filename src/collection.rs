@@ -128,7 +128,6 @@ pub trait Kind: sealed::RawKind {}
 impl<T: sealed::RawKind> Kind for T {}
 
 /// Implements [`Handle`] and [`Kind`] for a handle whose item has one kind.
-#[cfg(test)]
 macro_rules! plain_handle {
     ($handle:ty => $item:ty) => {
         impl $crate::collection::sealed::RawHandle for $handle {
@@ -166,7 +165,6 @@ macro_rules! plain_handle {
         }
     };
 }
-#[cfg(test)]
 pub(crate) use plain_handle;
 
 /// An item and its handle, as returned by lookups and iteration.
@@ -463,6 +461,13 @@ impl<Id: Handle> Collection<Id> {
     /// Every item.
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &Id::Item> + ExactSizeIterator + Clone {
         self.inner.items.iter().map(|(_, item)| item.as_ref())
+    }
+
+    /// Removes every item. Their handles never resolve again.
+    pub fn clear(&mut self) {
+        let inner = self.inner_mut();
+        inner.slots.clear();
+        inner.items.clear();
     }
 
     /// Removes and returns `id`'s item. The item is cloned if a clone of the
@@ -886,6 +891,27 @@ mod tests {
             assert_eq!(value(&clone, id), Some(expected));
         }
         assert_eq!(value(&original, added), None, "added after the clone");
+    }
+
+    #[test]
+    fn no_item_added_after_clearing_takes_a_cleared_handle() {
+        let mut collection = collection_of(&["a", "b"]);
+        let ids = ids(&collection);
+        let snapshot = collection.clone();
+
+        collection.clear();
+        assert!(collection.is_empty());
+        let added = collection.push("c".to_owned());
+
+        assert!(
+            ids.iter().any(|id| slot(*id) == slot(added)),
+            "a freed slot is reused"
+        );
+        assert!(!ids.contains(&added));
+        assert_eq!(value(&collection, ids[0]), None);
+        assert_eq!(value(&collection, ids[1]), None);
+        assert_eq!(order(&snapshot), ["a", "b"], "a clone keeps its items");
+        assert_consistent(&collection);
     }
 
     #[test]

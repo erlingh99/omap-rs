@@ -17,13 +17,12 @@ use crate::{
     format_info::{OmapVersion, XmlDeclaration},
     geo_referencing::{GeoRef, MapTransform},
     notes,
-    objects::MapObject,
-    parts::MapPart,
-    parts::MapParts,
+    objects::{MapObject, MapObjects, ObjectId},
+    parts::{MapPart, MapPartId, MapParts},
     symbols::SymbolSet,
     templates::Templates,
     view::View,
-    {Error, Result, ValidationError},
+    {Error, Refused, Result, ValidationError},
 };
 
 /// A standard map bundled with the crate: its colors and symbols at its scale,
@@ -70,6 +69,12 @@ impl Standard {
 /// relative the ref point with positive y towards the magnetic north
 ///
 /// The Undo/Redo history and printer information is ignored
+///
+/// Every object is in one of [`Self::parts`]. Remove and merge parts through
+/// the map, so their objects are removed or moved with them.
+///
+/// Cloning is cheap, as clones share their contents until changed. To undo,
+/// keep a clone and go back to it.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Omap {
@@ -77,27 +82,30 @@ pub struct Omap {
     pub notes: String,
     /// Georeferencing information (scale, CRS, reference points).
     pub geo_referencing: GeoRef,
-    /// The ordered set of colors used by symbols.
+    /// The colors, in priority order.
     pub color_set: ColorSet,
-    /// The set of map symbols.
+    /// The symbols.
     pub symbol_set: SymbolSet,
-    /// The map parts (layers) containing objects.
+    /// The parts (layers). A map always has at least one.
     pub parts: MapParts,
-    /// Background templates attached to the map.
+    /// The objects, each in one of the parts.
+    pub objects: MapObjects,
+    /// Background templates.
     pub templates: Templates,
     /// View settings (zoom, grid, visibility).
     pub view: View,
 }
 
 impl Omap {
-    /// Create a new empty map
+    /// An empty map at the given scale.
     pub fn new(scale_denominator: NonZeroU32) -> Self {
         Self {
             notes: Default::default(),
             geo_referencing: GeoRef::new(scale_denominator),
             color_set: ColorSet::new(),
             symbol_set: SymbolSet::new("Custom"),
-            parts: MapParts::new_with_default_part(),
+            parts: MapParts::new(),
+            objects: MapObjects::new(),
             templates: Default::default(),
             view: Default::default(),
         }
@@ -160,8 +168,8 @@ impl Omap {
 
         let mut georef = None;
         let mut colors = None;
-        let mut symbols = None;
-        let mut parts = None;
+        let mut symbol_set = None;
+        let mut parts_and_objects = None;
 
         let mut notes = String::new();
         let mut templates = Templates::default();
@@ -178,7 +186,7 @@ impl Omap {
                     "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
                     "symbols" => {
                         if let Some(colors) = &colors {
-                            symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
+                            symbol_set = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
                         } else {
                             return Err(Error::SectionOutOfOrder {
                                 section: crate::OmapSection::Symbols,
@@ -187,8 +195,9 @@ impl Omap {
                         }
                     }
                     "parts" => {
-                        if let Some(symbols) = &symbols {
-                            parts = Some(MapParts::parse(&mut reader, symbols)?);
+                        if let Some(symbol_set) = &symbol_set {
+                            parts_and_objects =
+                                Some(MapParts::parse(&mut reader, &bytes_start, symbol_set)?);
                         } else {
                             return Err(Error::SectionOutOfOrder {
                                 section: crate::OmapSection::Parts,
@@ -215,15 +224,19 @@ impl Omap {
             }
         }
 
+        let symbol_set =
+            symbol_set.ok_or(Error::MissingRequiredSection(crate::OmapSection::Symbols))?;
+        let (parts, objects) =
+            parts_and_objects.ok_or(Error::MissingRequiredSection(crate::OmapSection::Parts))?;
         Ok(Self {
             notes,
             geo_referencing: georef.ok_or(Error::MissingRequiredSection(
                 crate::OmapSection::Georeferencing,
             ))?,
             color_set: colors.ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
-            symbol_set: symbols
-                .ok_or(Error::MissingRequiredSection(crate::OmapSection::Symbols))?,
-            parts: parts.ok_or(Error::MissingRequiredSection(crate::OmapSection::Parts))?,
+            symbol_set,
+            parts,
+            objects,
             templates,
             view,
         })
@@ -260,10 +273,9 @@ impl Omap {
         let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.values().any(|color| color.dangles(&live))
             || self.symbol_set.values().any(|symbol| symbol.dangles(&live))
-            || self.iter_all_objects().any(|object| object.dangles(&live))
+            || self.objects.values().any(|object| object.dangles(&live))
     }
 
-    /// Writes a map that has no dangling references.
     /// Writes a map that has no dangling references.
     fn write_pruned(&self, writer: impl Write) -> Result<()> {
         let mut writer = Writer::new(writer);
@@ -279,43 +291,126 @@ impl Omap {
         self.geo_referencing.write(&mut writer)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
 
-        // write colors
         self.color_set.write(&mut writer)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        // write symbols
         self.symbol_set.write(&mut writer, &self.color_set)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        // write objects
-        self.parts.write(&mut writer, &self.symbol_set)?;
+        self.parts
+            .write(&mut writer, &self.objects, &self.symbol_set)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        // write templates
         let vis = self.templates.write(&mut writer)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        // write view
         self.view.write(&mut writer, vis)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
-        // write eof
         writer.write_event(Event::End(BytesEnd::new("map")))?;
         writer.get_mut().flush()?;
         Ok(())
     }
 
-    /// Iterate through all objects of every map part in a flat iterator.
+    /// Adds `object` to the current part, [`MapParts::current`].
     ///
-    /// The whole-map counterpart of [`MapPart::iter_all_objects`]; parts are
-    /// visited in order, objects within a part in no particular order.
-    pub fn iter_all_objects(&self) -> impl Iterator<Item = &MapObject> {
-        self.parts.iter().flat_map(MapPart::iter_all_objects)
+    /// ```
+    /// # use geo_types::Point;
+    /// # use omap::{Omap, Standard, objects::PointObject};
+    /// let mut map = Omap::from_standard(Standard::Isom15000);
+    /// let id = map.add_object(PointObject::new(None, Point::new(1., 2.)));
+    /// assert_eq!(map.objects.part_of(id), Some(map.parts.current()));
+    /// ```
+    pub fn add_object(&mut self, object: impl Into<MapObject>) -> ObjectId {
+        self.objects.add(self.parts.current(), object)
     }
 
-    /// Iterate mutably through all objects of every map part in a flat iterator.
+    /// Adds `object` to `part`.
     ///
-    /// The whole-map counterpart of [`MapPart::iter_all_objects_mut`]; parts are
-    /// visited in order, objects within a part in no particular order.
-    pub fn iter_all_objects_mut(&mut self) -> impl Iterator<Item = &mut MapObject> {
-        self.parts
-            .iter_mut()
-            .flat_map(MapPart::iter_all_objects_mut)
+    /// ```
+    /// # use geo_types::Point;
+    /// # use omap::{Omap, Standard, objects::PointObject, parts::MapPart};
+    /// let mut map = Omap::from_standard(Standard::Isom15000);
+    /// let part = map.parts.add(MapPart::new("Second"));
+    /// let id = map
+    ///     .add_object_to(part, PointObject::new(None, Point::new(1., 2.)))
+    ///     .expect("the part is in the map");
+    /// assert_eq!(map.objects.part_of(id), Some(part));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `object` with [`Error::NotFound`] if `part` is not
+    /// in this map, such as a handle to a removed part.
+    pub fn add_object_to(
+        &mut self,
+        part: MapPartId,
+        object: impl Into<MapObject>,
+    ) -> Result<ObjectId, Refused<MapObject>> {
+        let object = object.into();
+        if !self.parts.contains(part) {
+            return Err(Refused::new(object, Error::NotFound));
+        }
+        Ok(self.objects.add(part, object))
+    }
+
+    /// Moves `id`'s object to `part`. The object keeps its handle.
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if `part` or `id` is
+    /// not in this map.
+    pub fn move_object(&mut self, id: ObjectId, part: MapPartId) -> Result<()> {
+        if !self.parts.contains(part) {
+            return Err(Error::NotFound);
+        }
+        self.objects.move_to(id, part)
+    }
+
+    /// Removes the part and its objects, and returns them. If it was current,
+    /// the part before it becomes current, or the next one if it was first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotFound`] if `id` is not a part of this map, or
+    /// [`Error::LastPart`] if it is the only part.
+    pub fn remove_part(&mut self, id: MapPartId) -> Result<(MapPart, Vec<MapObject>)> {
+        let part = self.parts.remove(id)?;
+        Ok((part, self.objects.remove_in(id)))
+    }
+
+    /// Moves the objects of `from` into `into`, then removes `from`. Object
+    /// handles stay valid. If `from` was current, `into` becomes current.
+    /// Merging a part into itself changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if either part is
+    /// not a part of this map.
+    pub fn merge_parts(&mut self, into: MapPartId, from: MapPartId) -> Result<()> {
+        if !self.parts.contains(into) || !self.parts.contains(from) {
+            return Err(Error::NotFound);
+        }
+        if into == from {
+            return Ok(());
+        }
+        let was_current = self.parts.current() == from;
+        self.objects.move_all(from, into);
+        let _removed: MapPart = self.parts.remove(from)?;
+        if was_current {
+            self.parts.set_current(into)?;
+        }
+        Ok(())
+    }
+
+    /// Merges every part into the first, which becomes current, renamed to
+    /// `new_name` if given. Object handles stay valid.
+    pub fn merge_all_parts(&mut self, new_name: Option<String>) {
+        let first = self.parts.first().id();
+        for other in self.parts.iter().skip(1) {
+            self.objects.move_all(other.id(), first);
+        }
+        self.parts.remove_all_but_first();
+        if let Some(name) = new_name
+            && let Some(part) = self.parts.get_mut(first)
+        {
+            part.name = name;
+        }
     }
 
     /// Transforms every object and non-georeferenced template.
@@ -323,7 +418,7 @@ impl Omap {
     where
         F: Fn(Coord) -> Coord,
     {
-        for object in self.iter_all_objects_mut() {
+        for object in self.objects.values_mut() {
             object.transform(&transform);
         }
         self.templates.transform(transform);
@@ -339,16 +434,14 @@ impl Omap {
     where
         F: Fn(Coord) -> Result<Coord, E>,
     {
-        let mut parts = self.parts.clone();
-        for part in &mut parts {
-            for object in part.iter_all_objects_mut() {
-                object.try_transform(&transform)?;
-            }
+        let mut objects = self.objects.clone();
+        for object in objects.values_mut() {
+            object.try_transform(&transform)?;
         }
         let mut templates = self.templates.clone();
         templates.try_transform(transform)?;
 
-        self.parts = parts;
+        self.objects = objects;
         self.templates = templates;
         Ok(())
     }
@@ -374,12 +467,13 @@ impl Omap {
         Ok(())
     }
 
-    /// Removes references to colors and symbols that are not in the map,
-    /// whether removed or from another map, as Mapper does:
+    /// Removes references to colors, symbols and parts that are not in the
+    /// map, whether removed or from another map, as Mapper does:
     ///
     /// - a missing color becomes [`crate::colors::SymbolColor::NoColor`];
     /// - a missing symbol becomes `None`, written as `-1`;
-    /// - a missing mixed-color component is removed.
+    /// - a missing mixed-color component is removed;
+    /// - an object in a missing part is removed.
     ///
     /// Only values that change are copied. [`Self::validate`]
     /// passes after this.
@@ -387,13 +481,13 @@ impl Omap {
         let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.prune(&live);
         self.symbol_set.prune(&live);
-        for object in self.iter_all_objects_mut() {
-            object.prune(&live);
-        }
+        self.objects.remove_outside(&self.parts);
+        self.objects.prune(&live);
     }
 
-    /// Checks that writing the map loses nothing silently: no color, symbol
-    /// or object refers into another map's colors or symbols.
+    /// Checks that writing the map loses nothing silently: every object is in
+    /// one of the map's parts, and no color, symbol or object refers into
+    /// another map's colors or symbols.
     ///
     /// A reference to a removed color or symbol passes. It is written as none.
     ///
@@ -420,8 +514,11 @@ impl Omap {
                 None => (),
             }
         }
-        for (object_index, object) in self.iter_all_objects().enumerate() {
-            if object.first_foreign(&live).is_some() {
+        for (object_index, placed) in self.objects.placed().enumerate() {
+            if !self.parts.contains(placed.part) {
+                return Err(ValidationError::ObjectInMissingPart { object_index });
+            }
+            if placed.object.first_foreign(&live).is_some() {
                 return Err(ValidationError::ForeignObjectSymbol { object_index });
             }
         }
@@ -497,6 +594,14 @@ mod tests {
 
     use geo_types::{Coord, Point};
 
+    use super::{Omap, Standard};
+    use crate::{
+        Code, Error, Result, UnitF64, ValidationError,
+        colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor},
+        objects::PointObject,
+        symbols::{LineSymbol, PointSymbol},
+    };
+
     /// [`Omap::from_standard`] is infallible because this holds.
     #[test]
     fn every_standard_parses_at_its_scale() -> Result<()> {
@@ -513,16 +618,9 @@ mod tests {
         Ok(())
     }
 
-    use super::{Omap, Standard};
-    use crate::{
-        Code, Error, Result, UnitF64, ValidationError,
-        colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor},
-        objects::PointObject,
-        symbols::{LineSymbol, PointSymbol},
-    };
-
     fn point_positions(map: &Omap) -> Vec<Coord> {
-        map.iter_all_objects()
+        map.objects
+            .values()
             .filter_map(|object| match object {
                 crate::objects::MapObject::Point(point) => Some(point.geometry.0),
                 _ => None,
@@ -531,11 +629,15 @@ mod tests {
     }
 
     #[test]
-    fn try_transform_is_transactional() -> Result<()> {
+    fn try_transform_is_transactional() {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
-        part.add_object(PointObject::new(None, Point::new(10.0, 20.0)));
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(None, Point::new(1.0, 2.0)));
+        let _id = map
+            .objects
+            .add(part, PointObject::new(None, Point::new(10.0, 20.0)));
         let before = point_positions(&map);
 
         let result = map.try_transform(|coord| {
@@ -551,7 +653,6 @@ mod tests {
 
         assert!(matches!(result, Err(Error::ObjectError)));
         assert_eq!(point_positions(&map), before);
-        Ok(())
     }
 
     fn dot() -> PointSymbol {
@@ -566,10 +667,10 @@ mod tests {
             .symbol_set
             .add(dot())
             .expect("adds");
-        map.parts
-            .get_mut(0)
-            .expect("a new map has a part")
-            .add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(point), Point::new(1.0, 2.0)));
         assert!(map.validate().is_ok(), "a live handle must validate");
 
         let _removed = map.symbol_set.remove(point);
@@ -578,10 +679,9 @@ mod tests {
             "a removed symbol is written as none"
         );
 
-        map.parts
-            .get_mut(0)
-            .expect("a new map has a part")
-            .add_object(PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
         assert_eq!(
             map.validate(),
             Err(ValidationError::ForeignObjectSymbol { object_index: 1 })
@@ -629,10 +729,10 @@ mod tests {
             .symbol_set
             .add(dot())
             .expect("adds");
-        map.parts
-            .get_mut(0)
-            .expect("a new map has a part")
-            .add_object(PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
 
         assert!(matches!(
             map.write(&mut Vec::new()),
@@ -644,7 +744,8 @@ mod tests {
         map.prune_dangling_references();
         map.write(&mut Vec::new())?;
         assert_eq!(
-            map.iter_all_objects()
+            map.objects
+                .values()
                 .next()
                 .and_then(|object| object.symbol()),
             None
@@ -655,10 +756,10 @@ mod tests {
     #[test]
     fn an_object_without_a_symbol_validates() {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
-        map.parts
-            .get_mut(0)
-            .expect("a new map has a part")
-            .add_object(PointObject::new(None, Point::new(1.0, 2.0)));
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(None, Point::new(1.0, 2.0)));
 
         assert!(map.validate().is_ok());
     }
@@ -674,10 +775,10 @@ mod tests {
             .map(|symbol| symbol.id())
             .expect("the default map contains a point symbol");
 
-        map.parts
-            .get_mut(0)
-            .expect("a new map has a part")
-            .add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(point), Point::new(1.0, 2.0)));
 
         let _removed = map.symbol_set.remove(point);
         assert!(map.validate().is_ok(), "a removed symbol is valid");
@@ -685,7 +786,8 @@ mod tests {
         map.prune_dangling_references();
 
         let object = map
-            .iter_all_objects()
+            .objects
+            .values()
             .last()
             .expect("the added point object remains after pruning");
         assert_eq!(
@@ -706,10 +808,10 @@ mod tests {
             .next()
             .map(|symbol| symbol.id())
             .expect("the default map contains a point symbol");
-        map.parts
-            .get_mut(0)
-            .expect("a new map has a part")
-            .add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(Some(point), Point::new(1.0, 2.0)));
         let _removed = map.symbol_set.remove(point);
         let color = map
             .color_set
@@ -744,7 +846,8 @@ mod tests {
 
         assert!(map.dangles(), "the map still dangles");
         assert!(
-            map.iter_all_objects()
+            map.objects
+                .values()
                 .last()
                 .is_some_and(|object| object.symbol().is_some()),
             "the object keeps its handle"
@@ -755,7 +858,7 @@ mod tests {
 
 #[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
 mod file_tests {
-    use std::{fs, num::NonZeroU32, path::Path};
+    use std::{fs, path::Path};
 
     use geo_types::Point;
 
@@ -770,9 +873,11 @@ mod file_tests {
         ));
         fs::write(&path, b"previous map")?;
 
-        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
+        let mut map = Omap::new(Standard::Isom10000.scale_denominator());
+        let part = map.parts.first().id();
+        let _id = map
+            .objects
+            .add(part, PointObject::new(None, Point::new(3_000_000.0, 0.0)));
 
         let result = map.save(&path);
         assert!(
