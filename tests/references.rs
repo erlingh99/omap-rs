@@ -16,7 +16,7 @@ fn a_map_with_a_symbol_of_another_map_is_not_written() -> TestResult {
     let foreign = sample_map()?
         .symbol_set
         .add(PointSymbol::new(omap::Code::default(), "dot"));
-    map.parts[0].add_object(PointObject::new(Some(foreign), Point::new(1., 2.)));
+    map.add_object(PointObject::new(Some(foreign), Point::new(1., 2.)));
     for format in format::all() {
         assert!(format.write(&map, &mut Vec::new()).is_err());
     }
