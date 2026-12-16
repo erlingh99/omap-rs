@@ -6,7 +6,7 @@
 mod common;
 
 use common::{TestResult, sample_map};
-use omap::Omap;
+use omap::{Entry, Omap};
 
 /// The sample map, and the bundled files when their format is compiled in.
 fn corpus() -> TestResult<Vec<(&'static str, Omap)>> {
@@ -47,9 +47,21 @@ fn a_map_is_restored_with_its_handles_and_order() -> TestResult {
         let restored: Omap = serde_json::from_str(&json)?;
 
         let (colors, symbols) = (&restored.color_set, &restored.symbol_set);
-        assert!(map.color_set.ids().eq(colors.ids()), "{name}");
+        assert!(
+            map.color_set
+                .iter()
+                .map(Entry::id)
+                .eq(colors.iter().map(Entry::id)),
+            "{name}"
+        );
         assert!(map.color_set.values().eq(colors.values()), "{name}");
-        assert!(map.symbol_set.ids().eq(symbols.ids()), "{name}");
+        assert!(
+            map.symbol_set
+                .iter()
+                .map(Entry::id)
+                .eq(symbols.iter().map(Entry::id)),
+            "{name}"
+        );
         assert!(map.symbol_set.values().eq(symbols.values()), "{name}");
         let objects = restored.iter_all_objects();
         assert!(map.iter_all_objects().eq(objects), "{name}");

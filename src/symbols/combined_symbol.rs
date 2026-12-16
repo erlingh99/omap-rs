@@ -30,10 +30,10 @@ pub struct CombinedSymbol<Id, Private> {
     /// Common symbol properties.
     pub common: SymbolCommon,
     /// The components.
-    /// Public components are added through [`SymbolSet::add_area_component`]
-    /// and [`SymbolSet::add_line_component`], which reject any component that
-    /// would make the definition cyclic.
-    pub(crate) components: Vec<Component<Id, Private>>,
+    ///
+    /// A symbol must not contain itself, directly or through its public
+    /// components: [`crate::Omap::validate`] reports one that does.
+    pub components: Vec<Component<Id, Private>>,
 }
 
 /// A combined area symbol: any path symbol public, an area or line private.
@@ -55,13 +55,10 @@ impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private>
         }
     }
 
-    /// The components, in order.
-    pub fn components(&self) -> impl Iterator<Item = &Component<Id, Private>> {
-        self.components.iter()
-    }
-
-    pub(crate) fn components_mut(&mut self) -> impl Iterator<Item = &mut Component<Id, Private>> {
-        self.components.iter_mut()
+    /// Adds a component at the end.
+    pub fn with_component(mut self, component: Component<Id, Private>) -> Self {
+        self.components.push(component);
+        self
     }
 
     /// The symbols the public components name, skipping components whose
@@ -83,26 +80,6 @@ impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private>
                 Component::Private(private) => Some(private),
                 Component::Public(_) => None,
             })
-    }
-
-    /// Removes and returns the component at `index`, keeping the order.
-    pub fn remove_component(&mut self, index: usize) -> Option<Component<Id, Private>> {
-        (index < self.components.len()).then(|| self.components.remove(index))
-    }
-
-    /// Removes and returns the component at `index`, moving the last one into
-    /// its place.
-    pub fn swap_remove_component(&mut self, index: usize) -> Option<Component<Id, Private>> {
-        (index < self.components.len()).then(|| self.components.swap_remove(index))
-    }
-
-    pub(crate) fn push_component(&mut self, component: Component<Id, Private>) {
-        self.components.push(component);
-    }
-
-    /// Get the number of components in this combined symbol.
-    pub fn num_components(&self) -> usize {
-        self.components.len()
     }
 
     /// Whether this symbol references `other`, directly or through a

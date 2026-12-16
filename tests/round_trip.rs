@@ -492,7 +492,7 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
         shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
         ..Framing::default()
     });
-    let label = map.symbol_set.add_text_symbol(label);
+    let label = map.symbol_set.add(label);
 
     let mut out = Vec::new();
     omap::xml::write(&map, &mut out).expect("writes");
@@ -505,6 +505,6 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
         panic!("no text symbol");
     };
-    let label = map.symbol_set.text_symbol(label).expect("was added");
+    let label = map.symbol_set.get(label).expect("was added");
     assert_eq!(text.framing, label.framing);
 }

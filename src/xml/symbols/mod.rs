@@ -11,17 +11,18 @@ use std::collections::BTreeMap;
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
-use crate::Code;
 use crate::colors::ColorSet;
+use crate::symbols::components_first;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
-    PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
-    TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LinePathSymbolId,
+    LineSymbol, PathSymbolId, PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolKind,
+    SymbolSet, TextSymbol,
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, required};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::{Error, Result};
+use crate::{Code, Handle};
 
 /// A public component read from the file, to resolve once every symbol is
 /// parsed.
@@ -132,10 +133,10 @@ impl Symbol {
 }
 
 impl SymbolSet {
-    /// The integer the format stores for a symbol reference. No symbol,
-    /// or a removed one, is the format's `-1` sentinel.
-    pub(in crate::xml) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
-        id.and_then(|id| self.index_of(id.into()))
+    /// The integer the format stores for a symbol reference. No symbol, a
+    /// removed one or one of a kind `id` cannot name is the format's `-1`.
+    pub(in crate::xml) fn file_index(&self, id: Option<impl Handle<Item = Symbol>>) -> i32 {
+        id.and_then(|id| self.position(id))
             .map_or(-1, |index| index as i32)
     }
 
@@ -168,17 +169,14 @@ impl SymbolSet {
             return Err(Error::UnknownSymbol(unknown));
         }
 
-        let lines =
-            combined_lines(&symbols, &components).ok_or(crate::Error::CyclicSymbolDefinition)?;
-        let symbols = symbols
-            .into_iter()
-            .zip(lines)
-            .map(|(symbol, is_line)| match symbol {
+        let lines = combined_lines(&symbols, &components).ok_or(crate::Error::Cycle)?;
+        let mut symbol_set = Self::new(name);
+        for (symbol, is_line) in symbols.into_iter().zip(lines) {
+            let _id = symbol_set.add(match symbol {
                 Symbol::CombinedArea(combined) if is_line => combined.into_line().into(),
                 symbol => symbol,
-            })
-            .collect();
-        let mut symbol_set = Self { symbols, name };
+            });
+        }
         symbol_set.resolve_components(components)?;
         Ok(symbol_set)
     }
@@ -215,12 +213,12 @@ impl SymbolSet {
             } in components
             {
                 let component = self
-                    .find_at(file_index)
+                    .at(file_index)
                     .ok_or(Error::UnknownSymbol(file_index))?;
                 let kind = component.kind();
-                let path = component.as_path();
-                let line = component.as_line_path();
-                match self.symbols.get_at_mut(index) {
+                let path = component.narrow::<PathSymbolId>();
+                let line = component.narrow::<LinePathSymbolId>();
+                match self.at_mut(index) {
                     Some(Symbol::CombinedArea(combined)) => {
                         set_public(combined, position, path.ok_or(Error::ComponentKind(kind))?);
                     }
@@ -268,31 +266,6 @@ fn set_public<Id, S>(combined: &mut CombinedSymbol<Id, S>, position: usize, id: 
     }
 }
 
-/// The indices of symbols with these components, each after those of its own
-/// components, which must all be there. `None` if a symbol contains itself.
-fn components_first(components: &[Vec<UnresolvedComponent>]) -> Option<Vec<usize>> {
-    let mut named_by = vec![Vec::new(); components.len()];
-    let mut missing = vec![0; components.len()];
-    for (index, component) in components.iter().enumerate() {
-        for component in component {
-            named_by[component.file_index].push(index);
-            missing[index] += 1;
-        }
-    }
-    let mut order: Vec<usize> = (0..missing.len()).filter(|&i| missing[i] == 0).collect();
-    let mut next = 0;
-    while let Some(&index) = order.get(next) {
-        for &combined in &named_by[index] {
-            missing[combined] -= 1;
-            if missing[combined] == 0 {
-                order.push(combined);
-            }
-        }
-        next += 1;
-    }
-    (order.len() == components.len()).then_some(order)
-}
-
 /// Which of the combined symbols read from a file are combined line symbols, or
 /// `None` if one contains itself.
 ///
@@ -305,7 +278,7 @@ fn combined_lines(
     symbols: &[Symbol],
     components: &[Vec<UnresolvedComponent>],
 ) -> Option<Vec<bool>> {
-    let order = components_first(components)?;
+    let order = components_first(components, |component| component.file_index)?;
     // Whether each symbol is or reaches a line, and anything else.
     let mut reaches = vec![(false, false); symbols.len()];
     for &index in &order {

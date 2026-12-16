@@ -21,7 +21,7 @@ use crate::ocd::geometry::{read_polygon, read_rings};
 use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::SymbolNumbers;
 use crate::ocd::units::{FileCoord, radians};
-use crate::symbols::{Symbol, SymbolRef, SymbolSet};
+use crate::symbols::{Symbol, SymbolId, SymbolSet};
 use crate::warning::{Warning, Warnings};
 
 /// An object index entry.
@@ -231,16 +231,16 @@ struct ObjectReader<'a> {
     index: usize,
 }
 
-impl<'a> ObjectReader<'a> {
+impl ObjectReader<'_> {
     /// The object's symbol, if it has one the file defines.
-    fn symbol(&mut self, number: i32) -> Option<SymbolRef<'a>> {
+    fn symbol(&mut self, number: i32) -> Option<SymbolId> {
         match number {
             1.. => {
                 let id = self.numbers.get(number);
                 if id.is_none() {
                     self.warnings.add(Warning::UnknownSymbol(number));
                 }
-                self.symbols.get(id?)
+                id
             }
             -1 => None,
             _ => {
@@ -254,7 +254,7 @@ impl<'a> ObjectReader<'a> {
     /// line of several parts, none if it has no geometry.
     fn map_objects(&mut self, object: FileObject) -> Vec<MapObject> {
         let symbol = self.symbol(object.header.symbol);
-        let object_type = match symbol.map(|symbol| symbol.symbol()) {
+        let object_type = match symbol.and_then(|id| self.symbols.get(id)) {
             Some(Symbol::Point(_)) => object_type::POINT,
             Some(Symbol::Rectangle(_)) => object_type::RECTANGLE,
             Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => object_type::LINE,
@@ -269,7 +269,7 @@ impl<'a> ObjectReader<'a> {
                 .coords
                 .first()
                 .map(|coord| {
-                    let symbol = symbol.and_then(SymbolRef::as_point);
+                    let symbol = symbol.and_then(|id| self.symbols.narrow(id));
                     let mut point = PointObject::new(symbol, Point(coord.coord()));
                     point.rotation = angle;
                     point.into()
@@ -277,7 +277,7 @@ impl<'a> ObjectReader<'a> {
                 .into_iter()
                 .collect(),
             object_type::LINE => {
-                let symbol = symbol.and_then(SymbolRef::as_line_path);
+                let symbol = symbol.and_then(|id| self.symbols.narrow(id));
                 read_rings(&object.coords)
                     .into_iter()
                     .map(|ring| LineObject::new(symbol, ring).into())
@@ -285,7 +285,7 @@ impl<'a> ObjectReader<'a> {
             }
             object_type::AREA => read_polygon(&object.coords)
                 .map(|polygon| {
-                    let symbol = symbol.and_then(SymbolRef::as_area_path);
+                    let symbol = symbol.and_then(|id| self.symbols.narrow(id));
                     let mut area = AreaObject::new(symbol, polygon);
                     area.pattern_rotation.rotation = angle;
                     area.into()
@@ -297,7 +297,7 @@ impl<'a> ObjectReader<'a> {
                 .coords
                 .first_chunk::<4>()
                 .map(|corners| {
-                    let symbol = symbol.and_then(SymbolRef::as_rectangle);
+                    let symbol = symbol.and_then(|id| self.symbols.narrow(id));
                     RectangleObject::from_corners(symbol, corners.map(FileCoord::coord)).into()
                 })
                 .into_iter()
@@ -329,11 +329,11 @@ impl<'a> ObjectReader<'a> {
     fn text(
         &mut self,
         object: FileObject,
-        symbol: Option<SymbolRef<'_>>,
+        symbol: Option<SymbolId>,
         along_path: bool,
     ) -> Option<MapObject> {
         let (h_align, mut v_align) = symbol
-            .and_then(|symbol| self.numbers.text_alignment.get(&symbol.id()).copied())
+            .and_then(|id| self.numbers.text_alignment.get(&id).copied())
             .unwrap_or_default();
         let geometry = match object.coords.as_slice() {
             coords if along_path => {
@@ -362,7 +362,7 @@ impl<'a> ObjectReader<'a> {
                 TextGeometry::SingleAnchor(coords[0].coord())
             }
         };
-        let symbol = symbol.and_then(SymbolRef::as_text);
+        let symbol = symbol.and_then(|id| self.symbols.narrow(id));
         let mut text = TextObject::new(symbol, geometry, object.text);
         text.h_align = h_align;
         text.v_align = v_align;
