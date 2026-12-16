@@ -80,6 +80,7 @@ impl Reader<'_> {
         // The icon is that of the whole.
         area.common.custom_icon = None;
         combined.push_component(Component::Private(AreaOrLineSymbol::Area(area)));
+        combined.push_component(Component::Public(None));
         let mut read = ReadSymbol::new(combined);
         read.refers_to = Some(tail.border_symbol);
         Ok(read)

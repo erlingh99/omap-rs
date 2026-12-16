@@ -123,9 +123,10 @@ impl Omap {
     /// Drop every reference to a symbol or color that is no longer in its set.
     ///
     /// A dangling symbol reference becomes `None`, which writes as the format's
-    /// `-1`; a dangling color reference becomes
-    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling combined-symbol
-    /// component or mixed-color component is dropped.
+    /// `-1`, also in a public combined-symbol component, which keeps its place;
+    /// a dangling color reference becomes
+    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling mixed-color
+    /// component is dropped.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
     /// references to removed values change. [`Omap::validate`] reports the
@@ -163,14 +164,14 @@ impl Omap {
                 Symbol::CombinedArea(combined) => combined
                     .components()
                     .map(|component| match component {
-                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Public(id) => id.map(SymbolId::from),
                         Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
                     .map(|component| match component {
-                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Public(id) => id.map(SymbolId::from),
                         Component::Private(_) => None,
                     })
                     .collect(),

@@ -336,7 +336,7 @@ impl SymbolSet {
         target: CombinedAreaSymbolId,
         component: Component<AreaShape>,
     ) -> Result<()> {
-        if let Component::Public(public) = &component
+        if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), *public)
         {
             return Err(Error::CyclicSymbolDefinition);
@@ -359,7 +359,7 @@ impl SymbolSet {
         target: CombinedLineSymbolId,
         component: Component<LineShape>,
     ) -> Result<()> {
-        if let Component::Public(public) = &component
+        if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), (*public).into())
         {
             return Err(Error::CyclicSymbolDefinition);

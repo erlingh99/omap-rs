@@ -241,18 +241,18 @@ pub fn write_symbols(
 }
 
 fn parts_of_area(combined: &CombinedAreaSymbol) -> Vec<Part<'_>> {
-    let parts = combined.components().map(|part| match part {
-        Component::Public(id) => Part::Public((*id).into()),
-        Component::Private(AreaOrLineSymbol::Area(area)) => Part::Area(area),
-        Component::Private(AreaOrLineSymbol::Line(line)) => Part::Line(line),
+    let parts = combined.components().filter_map(|part| match part {
+        Component::Public(id) => id.map(|id| Part::Public(id.into())),
+        Component::Private(AreaOrLineSymbol::Area(area)) => Some(Part::Area(area)),
+        Component::Private(AreaOrLineSymbol::Line(line)) => Some(Part::Line(line)),
     });
     parts.collect()
 }
 
 fn parts_of_line(combined: &CombinedLineSymbol) -> Vec<Part<'_>> {
-    let parts = combined.components().map(|part| match part {
-        Component::Public(id) => Part::Public((*id).into()),
-        Component::Private(line) => Part::Line(line),
+    let parts = combined.components().filter_map(|part| match part {
+        Component::Public(id) => id.map(|id| Part::Public(id.into())),
+        Component::Private(line) => Some(Part::Line(line)),
     });
     parts.collect()
 }

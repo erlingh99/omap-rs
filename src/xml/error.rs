@@ -210,9 +210,6 @@ pub enum Error {
     /// The declared symbol count does not match the parsed symbols.
     #[error("symbol count does not match parsed symbols")]
     SymbolCountMismatch,
-    /// A non-combined symbol declares combined-symbol components.
-    #[error("components found in non-combined symbol")]
-    ComponentsInNonCombinedSymbol,
     /// A fill pattern has an unknown type value.
     #[error("unknown fill pattern type {0}")]
     UnknownFillPatternType(u8),

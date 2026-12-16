@@ -58,11 +58,11 @@ pub fn sample_map() -> TestResult<Omap> {
 
     let combined_line =
         symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(501, 0, 0), "Road"));
-    symbols.add_line_component(combined_line, Component::Public(line.into()))?;
+    symbols.add_line_component(combined_line, Component::Public(Some(line.into())))?;
 
     let combined_area =
         symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::new(301, 0, 0), "Lake"));
-    symbols.add_area_component(combined_area, Component::Public(area.into()))?;
+    symbols.add_area_component(combined_area, Component::Public(Some(area.into())))?;
     symbols.add_area_component(
         combined_area,
         Component::Private(AreaOrLineSymbol::Line(

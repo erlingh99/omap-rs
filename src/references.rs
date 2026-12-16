@@ -13,8 +13,7 @@
 //!
 //! Pruning follows the format, as Mapper does when a color or symbol is deleted:
 //! a dangling color becomes [`SymbolColor::NoColor`], a dangling symbol becomes
-//! `None` (written as `-1`), and a dangling public combined-symbol component or
-//! mixed-color component is removed.
+//! `None` (written as `-1`), and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
 
 use std::collections::HashSet;
@@ -341,26 +340,31 @@ impl References for AreaOrLineSymbol {
     }
 }
 
-/// A public component is a symbol reference: a gone one is removed. A private
-/// component is walked like any embedded symbol.
+/// A public component is a symbol reference: a gone one becomes `None` and
+/// keeps its place, as Mapper does. A private component is walked like any
+/// embedded symbol.
 impl<S: Shape> References for CombinedSymbol<S> {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         for component in self.components() {
             match component {
-                Component::Public(id) => visit(Reference::Symbol((*id).into())),
+                Component::Public(Some(id)) => visit(Reference::Symbol((*id).into())),
+                Component::Public(None) => (),
                 Component::Private(symbol) => symbol.references(visit),
             }
         }
     }
 
     fn prune(&mut self, live: &Live) {
-        self.retain_map_components(|component| match component {
-            Component::Public(id) => live.holds_symbol(id).then_some(Component::Public(id)),
-            Component::Private(mut symbol) => {
-                symbol.prune(live);
-                Some(Component::Private(symbol))
+        for component in self.components_mut() {
+            match component {
+                Component::Public(id) => {
+                    if id.is_some_and(|id| !live.holds_symbol(id)) {
+                        *id = None;
+                    }
+                }
+                Component::Private(symbol) => symbol.prune(live),
             }
-        });
+        }
     }
 }
 
@@ -569,7 +573,7 @@ mod tests {
     /// A public component, then a private area and a private line.
     fn combined(gone: &Gone) -> CombinedAreaSymbol {
         let mut combined = CombinedAreaSymbol::new(Code::default(), "combined");
-        combined.push_component(Component::Public(gone.path));
+        combined.push_component(Component::Public(Some(gone.path)));
         combined.push_component(Component::Private(AreaOrLineSymbol::Area(area(gone))));
         combined.push_component(Component::Private(AreaOrLineSymbol::Line(line(gone))));
         combined
@@ -647,14 +651,14 @@ mod tests {
         private_line.color = SymbolColor::Color(inner);
         let mut inner_combined = CombinedAreaSymbol::new(Code::default(), "inner");
         inner_combined.push_component(Component::Private(AreaOrLineSymbol::Line(private_line)));
-        inner_combined.push_component(Component::Public(area.into()));
+        inner_combined.push_component(Component::Public(Some(area.into())));
         let inner_combined = symbol_set.add_combined_area_symbol(inner_combined);
         let mut outer = CombinedAreaSymbol::new(Code::default(), "outer");
         outer.push_component(Component::Private(AreaOrLineSymbol::Area(
             AreaSymbol::new(Code::default(), "private").with_color(SymbolColor::Color(own)),
         )));
-        outer.push_component(Component::Public(inner_combined.into()));
-        outer.push_component(Component::Public(last_area.into()));
+        outer.push_component(Component::Public(Some(inner_combined.into())));
+        outer.push_component(Component::Public(Some(last_area.into())));
 
         assert_eq!(
             outer.colors(&symbol_set),

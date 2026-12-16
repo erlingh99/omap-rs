@@ -2,8 +2,8 @@ use super::{
     AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, SymbolKind,
     SymbolSet, TextSymbol,
 };
-
-use crate::{Code, colors::ColorId};
+use crate::Code;
+use crate::colors::ColorId;
 
 /// Common properties shared by all symbol types.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]

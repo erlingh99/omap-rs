@@ -845,7 +845,7 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     let line = LineSymbol::new(Code::default(), "line").with_color(black);
     for part in [
         Component::Private(AreaOrLineSymbol::Area(area(Code::default()))),
-        Component::Public(own.into()),
+        Component::Public(Some(own.into())),
         Component::Private(AreaOrLineSymbol::Line(line)),
     ] {
         symbols
@@ -885,7 +885,7 @@ fn nested_combined_symbols_are_written_once_per_different_part() {
     let line = || Component::Private(LineSymbol::new(Code::new(1, 0, 0), "part"));
     let mut top = combine(vec![line(), line(), line(), line()]);
     for _ in 0..40 {
-        let part = || Component::Public(top.into());
+        let part = || Component::Public(Some(top.into()));
         top = combine(vec![part(), part()]);
     }
     let path = LineString::from(vec![(0., 0.), (1., 0.)]);

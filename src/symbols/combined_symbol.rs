@@ -56,7 +56,10 @@ impl sealed::RawShape for AreaShape {
 )]
 pub enum Component<S: Shape> {
     /// A reference to another symbol in the symbol set.
-    Public(S::Public),
+    ///
+    /// `None` is a component whose symbol is gone, which the format writes as
+    /// `-1`. It keeps its place among the components, as in Mapper.
+    Public(Option<S::Public>),
     /// A symbol of this combined symbol's own.
     Private(S::Private),
 }
@@ -105,12 +108,17 @@ impl<S: Shape> CombinedSymbol<S> {
         self.components.iter()
     }
 
-    /// The symbols the public components name.
+    pub(crate) fn components_mut(&mut self) -> impl Iterator<Item = &mut Component<S>> {
+        self.components.iter_mut()
+    }
+
+    /// The symbols the public components name, skipping components whose
+    /// symbol is gone.
     pub fn public_components(&self) -> impl Iterator<Item = S::Public> {
         self.components
             .iter()
             .filter_map(|component| match component {
-                Component::Public(id) => Some(*id),
+                Component::Public(id) => *id,
                 Component::Private(_) => None,
             })
     }
@@ -164,16 +172,6 @@ impl<S: Shape> CombinedSymbol<S> {
             || symbol_set
                 .symbols_reached_by(self)
                 .any(|(id, _)| id == other)
-    }
-
-    pub(crate) fn retain_map_components<F>(&mut self, f: F)
-    where
-        F: FnMut(Component<S>) -> Option<Component<S>>,
-    {
-        self.components = std::mem::take(&mut self.components)
-            .into_iter()
-            .filter_map(f)
-            .collect();
     }
 
     /// Every color used in this symbol definition.

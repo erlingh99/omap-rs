@@ -237,9 +237,10 @@ fn line_style(
 /// that is there and of the right kind.
 fn resolve(symbols: &mut SymbolSet, id: SymbolId, named: Option<SymbolId>) -> bool {
     let line = named.and_then(|id| symbols.get(id)?.as_line_path());
-    if let (Some(line), Some(Symbol::CombinedArea(combined))) = (line, symbols.get_mut(id)) {
-        // The border is a line, so this makes no cycle.
-        combined.push_component(Component::Public(line.into()));
+    if let Some(Symbol::CombinedArea(combined)) = symbols.get_mut(id)
+        && let Some(border) = combined.components.get_mut(1)
+    {
+        *border = Component::Public(line.map(Into::into));
     }
     line.is_some()
 }
