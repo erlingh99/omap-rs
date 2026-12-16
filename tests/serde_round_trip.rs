@@ -53,7 +53,6 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         .map(|(index, symbol)| {
             let used = symbol
                 .colors(&map.symbol_set)
-                .into_iter()
                 .filter_map(|color| map.color_set.priority_of(color))
                 .collect();
             (

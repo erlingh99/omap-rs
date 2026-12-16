@@ -7,6 +7,7 @@ use quick_xml::{
 
 use super::{Symbol, SymbolKey};
 use crate::arena::Arena;
+use crate::references::{Reference, References};
 use crate::{
     Code, Error, OmapSection, Result,
     colors::ColorSet,
@@ -272,6 +273,59 @@ impl SymbolSet {
     /// Sort the symbols by [`Code`]. Every handle stays valid.
     pub fn sort(&mut self) {
         self.symbols.sort_by_key(|symbol| symbol.common().code);
+    }
+}
+
+/// The symbols a value reaches through public combined-symbol components, at
+/// any depth.
+///
+/// Each symbol comes once, however many paths lead to it, so the walk ends
+/// even if the components form a cycle. A component no longer in the set is
+/// skipped.
+pub(crate) struct Reached<'a> {
+    symbol_set: &'a SymbolSet,
+    pending: Vec<SymbolId>,
+    visited: HashSet<SymbolId>,
+}
+
+impl<'a> Iterator for Reached<'a> {
+    type Item = (SymbolId, &'a Symbol);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(id) = self.pending.pop() {
+            if !self.visited.insert(id) {
+                continue;
+            }
+            let Some(symbol) = self.symbol_set.symbols.get(id.0) else {
+                continue;
+            };
+            push_public_components(symbol, &mut self.pending);
+            return Some((id, symbol));
+        }
+        None
+    }
+}
+
+/// Pushes every symbol `value` names through a public component.
+fn push_public_components(value: &impl References, pending: &mut Vec<SymbolId>) {
+    value.references(&mut |reference| {
+        if let Reference::Symbol(id) = reference {
+            pending.push(id);
+        }
+    });
+}
+
+impl SymbolSet {
+    /// The symbols `value` reaches through public combined-symbol components,
+    /// at any depth. See [`Reached`].
+    pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
+        let mut pending = Vec::new();
+        push_public_components(value, &mut pending);
+        Reached {
+            symbol_set: self,
+            pending,
+            visited: HashSet::new(),
+        }
     }
 }
 

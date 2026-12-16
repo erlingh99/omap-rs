@@ -16,7 +16,7 @@ pub mod objects;
 pub mod omap;
 /// Map parts (layers) and their contained objects.
 pub mod parts;
-mod prune;
+mod references;
 /// Symbol definitions: point, line, area, text, and combined symbols.
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).

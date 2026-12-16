@@ -5,11 +5,11 @@ use quick_xml::{
     events::{BytesEnd, BytesStart, Event},
 };
 
-use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon, SymbolSet, symbol::SymbolPosition};
+use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon, symbol::SymbolPosition};
 use crate::{
     Code, Result,
     colors::{ColorId, ColorSet},
-    symbols::{LinePathSymbolId, PathSymbolId, Symbol, SymbolId},
+    symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet},
 };
 
 /// The trait behind [`Shape`]. It is public so it can bound [`Shape`], and
@@ -17,21 +17,14 @@ use crate::{
 pub(crate) mod sealed {
     use quick_xml::Writer;
 
-    use crate::{
-        Result,
-        colors::{ColorId, ColorSet},
-        symbols::SymbolId,
-    };
+    use crate::{Result, colors::ColorSet, references::References, symbols::SymbolId};
 
     /// What makes a type a [`super::Shape`].
     pub trait RawShape: 'static {
         /// The handle a public component holds.
         type Public: Copy + Into<SymbolId> + std::fmt::Debug;
         /// The symbol a private component is.
-        type Private: Clone + std::fmt::Debug;
-
-        /// The colors a private component uses.
-        fn private_colors(private: &Self::Private) -> Vec<ColorId>;
+        type Private: References + Clone + std::fmt::Debug;
 
         /// Writes a private component.
         fn write_private<W: std::io::Write>(
@@ -61,10 +54,6 @@ impl sealed::RawShape for LineShape {
     type Public = LinePathSymbolId;
     type Private = LineSymbol;
 
-    fn private_colors(private: &LineSymbol) -> Vec<ColorId> {
-        private.colors()
-    }
-
     fn write_private<W: std::io::Write>(
         private: &LineSymbol,
         writer: &mut Writer<W>,
@@ -77,13 +66,6 @@ impl sealed::RawShape for LineShape {
 impl sealed::RawShape for AreaShape {
     type Public = PathSymbolId;
     type Private = AreaOrLineSymbol;
-
-    fn private_colors(private: &AreaOrLineSymbol) -> Vec<ColorId> {
-        match private {
-            AreaOrLineSymbol::Area(symbol) => symbol.colors(),
-            AreaOrLineSymbol::Line(symbol) => symbol.colors(),
-        }
-    }
 
     fn write_private<W: std::io::Write>(
         private: &AreaOrLineSymbol,
@@ -217,21 +199,15 @@ impl<S: Shape> CombinedSymbol<S> {
         self
     }
 
-    /// Does this symbol reference `other`, directly or through a component?
+    /// Whether this symbol references `other`, directly or through a
+    /// component, at any depth.
     ///
-    /// Takes the [`SymbolSet`] that owns the public components.
+    /// Takes the [`SymbolSet`] that owns the public components. A component no
+    /// longer in the set references nothing.
     pub fn contains_symbol(&self, symbol_set: &SymbolSet, other: SymbolId) -> bool {
-        self.public_components().any(|component| {
-            let component = component.into();
-            if component == other {
-                return true;
-            }
-            match symbol_set.get(component).map(|symbol| symbol.symbol()) {
-                Some(Symbol::CombinedArea(symbol)) => symbol.contains_symbol(symbol_set, other),
-                Some(Symbol::CombinedLine(symbol)) => symbol.contains_symbol(symbol_set, other),
-                _ => false,
-            }
-        })
+        symbol_set
+            .symbols_reached_by(self)
+            .any(|(id, _)| id == other)
     }
 
     pub(crate) fn retain_map_components<F>(&mut self, f: F)
@@ -248,19 +224,8 @@ impl<S: Shape> CombinedSymbol<S> {
     ///
     /// Takes the [`SymbolSet`] that owns the public components. A component no
     /// longer in the set contributes no colors.
-    pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-        for component in self.components() {
-            match component {
-                Component::Public(id) => {
-                    if let Some(symbol) = symbol_set.get((*id).into()) {
-                        colors.extend(symbol.colors(symbol_set));
-                    }
-                }
-                Component::Private(symbol) => colors.extend(S::private_colors(symbol)),
-            }
-        }
-        colors
+    pub fn colors<'a>(&'a self, symbol_set: &'a SymbolSet) -> impl Iterator<Item = ColorId> {
+        crate::references::colors_through(self, symbol_set)
     }
 
     pub(super) fn write_body<W: std::io::Write>(
@@ -295,4 +260,12 @@ impl<S: Shape> CombinedSymbol<S> {
         writer.write_event(Event::End(BytesEnd::new("combined_symbol")))?;
         Ok(())
     }
+}
+
+/// The smallest of `values` above zero, or `0` if there is none.
+pub(super) fn smallest_nonzero(values: impl Iterator<Item = f64>) -> f64 {
+    values
+        .filter(|value| *value > 0.)
+        .reduce(f64::min)
+        .unwrap_or(0.)
 }

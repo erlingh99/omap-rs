@@ -358,12 +358,9 @@ impl Omap {
     /// references to removed values change. [`Omap::validate`] reports the
     /// references this removes.
     pub fn prune_dangling_references(&mut self) {
-        let live = crate::prune::Live {
-            symbols: self.symbol_set.ids().map(|id| id.0).collect(),
-            colors: self.color_set.ids().map(|id| id.0).collect(),
-        };
+        let live = crate::references::Live::of(&self.color_set, &self.symbol_set);
 
-        use crate::prune::Prune as _;
+        use crate::references::References as _;
         for color in self.color_set.values_mut() {
             color.prune(&live);
         }
