@@ -122,14 +122,19 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 /// Writes `map` in the `OpenOrienteering` Mapper XML format, and returns what
 /// Mapper could not hold of it.
 ///
+/// The format cannot hold a reference to a removed color or symbol, so the
+/// map is written as [`Omap::prune_dangling_references`] would leave it.
+///
 /// Symbols are written in the order the symbol set holds them. Call
 /// [`crate::symbols::SymbolSet::sort`] first to write them by
 /// [`crate::Code`].
 ///
 /// # Errors
 ///
-/// Returns an error if any of the map data cannot be serialized.
+/// Returns an error if the output cannot be written, a coordinate is out of
+/// range, or [`Omap::validate`] fails, as writing would lose what it reports.
 pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
+    map.validate()?;
     let mut writer = Writer::new(writer);
     writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
     new_line(&mut writer)?;

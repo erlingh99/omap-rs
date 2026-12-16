@@ -46,6 +46,11 @@ impl SymbolSet {
         self.symbols.is_empty()
     }
 
+    /// Whether this set issued `id`, even if the symbol was since removed.
+    pub(crate) fn issued(&self, id: SymbolId) -> bool {
+        self.symbols.issued(id)
+    }
+
     /// Whether `id` names a symbol here of its kind.
     pub fn contains<I: Handle<Item = Symbol>>(&self, id: I) -> bool {
         self.symbols.contains(id)
@@ -310,10 +315,7 @@ impl SymbolSet {
 
     /// Removes references to missing colors and symbols.
     pub(crate) fn prune(&mut self, live: &Live) {
-        for symbol in self
-            .symbols
-            .filter_mut(|symbol| symbol.dangling(live).is_some())
-        {
+        for symbol in self.symbols.filter_mut(|symbol| symbol.dangles(live)) {
             symbol.prune(live);
         }
     }
