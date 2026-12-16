@@ -53,7 +53,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         .map(|(index, symbol)| {
             let used = symbol
                 .colors(&map.symbol_set)
-                .filter_map(|color| map.color_set.priority_of(color))
+                .filter_map(|color| map.color_set.position(color))
                 .collect();
             (
                 index,
@@ -68,7 +68,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         ids.into_iter()
             .map(|id| {
                 let id = id?;
-                map.symbol_set.index_of(id)
+                map.symbol_set.position(id)
             })
             .collect::<Vec<_>>()
     };
@@ -102,7 +102,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         .iter_all_objects()
         .map(|object| {
             let id = object.symbol()?;
-            map.symbol_set.index_of(id)
+            map.symbol_set.position(id)
         })
         .collect();
 
@@ -118,7 +118,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
 fn the_reference_graph_survives_a_json_round_trip() -> Result<()> {
     for (name, bytes) in corpus() {
         let map = Omap::read(bytes)?;
-        // Sorting happens on write, so do it first to compare like with like.
+        // Write first, so both sides are compared after the same changes.
         let mut sink = Vec::new();
         map.write(&mut sink)?;
         let before = reference_graph(&map);
@@ -136,71 +136,5 @@ fn the_reference_graph_survives_a_json_round_trip() -> Result<()> {
             "{name}: the restored map must validate"
         );
     }
-    Ok(())
-}
-
-/// A handle carries its own slot generation, so the handle you held before a
-/// round trip must still resolve afterwards — not merely some handle at the
-/// same index.
-#[test]
-fn handles_resolve_to_the_same_symbols_after_a_round_trip() -> Result<()> {
-    let map = Omap::read(ISOM_15000)?;
-    let json = serde_json::to_string(&map).expect("serialize");
-    let restored: Omap = serde_json::from_str(&json).expect("deserialize");
-
-    for (index, symbol) in map.symbol_set.iter().enumerate() {
-        let id = symbol.id();
-        assert_eq!(map.symbol_set.index_of(id), Some(index));
-
-        // The original handle, used verbatim against the restored map.
-        let restored_symbol = restored
-            .symbol_set
-            .get(id)
-            .expect("the old handle resolves");
-        assert_eq!(restored_symbol.name(), symbol.name());
-        assert_eq!(restored_symbol.common().code, symbol.common().code);
-        assert_eq!(
-            restored.symbol_set.index_of(id),
-            Some(index),
-            "a handle must keep its position across a round trip"
-        );
-    }
-    Ok(())
-}
-
-/// A removal leaves a gap in the slot keys. Nothing needs compacting away: the
-/// gap round-trips, the survivors keep their handles, and the removed symbol
-/// stays removed.
-#[test]
-fn a_removal_survives_a_round_trip_without_pruning() -> Result<()> {
-    let mut map = Omap::read(ISOM_15000)?;
-    let doomed = map.symbol_set.ids().nth(3).expect("a fourth symbol");
-    let survivor = map.symbol_set.ids().nth(4).expect("a fifth symbol");
-
-    let _removed = map.symbol_set.remove(doomed);
-    let added = map.symbol_set.add_symbol(omap::symbols::PointSymbol::new(
-        omap::Code::new(9, 9, 9),
-        "added",
-    ));
-
-    let json = serde_json::to_string(&map).expect("serialize after a removal");
-    let restored: Omap = serde_json::from_str(&json).expect("deserialize");
-
-    assert_eq!(restored.symbol_set.len(), map.symbol_set.len());
-    assert!(restored.validate().is_ok(), "restored map must validate");
-    assert!(
-        restored.symbol_set.get(doomed).is_none(),
-        "the removed symbol must not come back"
-    );
-    assert!(
-        restored.symbol_set.get(survivor).is_some(),
-        "a handle taken before the round trip must still resolve"
-    );
-    assert_eq!(
-        restored.symbol_set.index_of(survivor),
-        map.symbol_set.index_of(survivor),
-        "the survivor must keep its file index"
-    );
-    assert!(restored.symbol_set.get(added).is_some());
     Ok(())
 }

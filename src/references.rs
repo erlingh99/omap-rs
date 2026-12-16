@@ -17,14 +17,11 @@
 //! `None` (written as `-1`), and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
 
-use std::collections::HashSet;
-
-use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor};
+use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::MapObject;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CombinedSymbol, Component, Element, FillPattern,
-    FramingMode, LineSymbol, PointSymbol, Shape, Symbol, SymbolId, SymbolKey, SymbolSet,
-    TextSymbol,
+    FramingMode, LineSymbol, PointSymbol, Shape, Symbol, SymbolId, SymbolSet, TextSymbol,
 };
 
 /// A color or symbol a value refers to.
@@ -35,24 +32,26 @@ pub enum Reference {
 }
 
 /// The handles still present in each set.
+///
+/// A snapshot, so the sets can be changed while it is consulted.
 pub struct Live {
-    symbols: HashSet<SymbolKey>,
-    colors: HashSet<ColorKey>,
+    symbols: SymbolSet,
+    colors: ColorSet,
 }
 
 impl Live {
-    /// The handles in the two sets now.
+    /// A snapshot of the two sets. This is cheap, as the sets are shared.
     pub(crate) fn of(color_set: &ColorSet, symbol_set: &SymbolSet) -> Self {
         Self {
-            symbols: symbol_set.ids().map(|id| id.0).collect(),
-            colors: color_set.ids().map(|id| id.0).collect(),
+            symbols: symbol_set.clone(),
+            colors: color_set.clone(),
         }
     }
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.contains(&id.0),
-            Reference::Symbol(id) => self.symbols.contains(&id.0),
+            Reference::Color(id) => self.colors.contains(id),
+            Reference::Symbol(id) => self.symbols.contains(id),
         }
     }
 
@@ -448,16 +447,20 @@ mod tests {
     fn gone() -> Gone {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).unwrap();
-        let color = colors.push(SpotColor::new("black", "black", cmyk));
-        let spot = SpotColorId(color.0);
+        let spot = colors.add(SpotColor::new("black", "black", cmyk));
+        let color = ColorId::from(spot);
         let _removed = colors.remove(color);
 
         let mut symbol_set = SymbolSet::new("test");
-        let point = symbol_set.add_point_symbol(PointSymbol::new(Code::default(), "point"));
-        let line = symbol_set.add_line_symbol(LineSymbol::new(Code::default(), "line"));
+        let point = symbol_set
+            .add(PointSymbol::new(Code::default(), "point"))
+            .expect("adds");
+        let line = symbol_set
+            .add(LineSymbol::new(Code::default(), "line"))
+            .expect("adds");
         let path = PathSymbolId::from(line);
-        let _removed = symbol_set.remove(point.into());
-        let _removed = symbol_set.remove(line.into());
+        let _removed = symbol_set.remove(point);
+        let _removed = symbol_set.remove(line);
 
         Gone {
             color,
@@ -577,9 +580,9 @@ mod tests {
     /// A public component, then a private area and a private line.
     fn combined(gone: &Gone) -> CombinedAreaSymbol {
         let mut combined = CombinedAreaSymbol::new(Code::default(), "combined");
-        combined.push_component(Component::Public(Some(gone.path)));
-        combined.push_component(Component::Private(AreaOrLineSymbol::Area(area(gone))));
-        combined.push_component(Component::Private(AreaOrLineSymbol::Line(line(gone))));
+        combined.add_component(Component::Public(Some(gone.path)));
+        combined.add_component(Component::Private(AreaOrLineSymbol::Area(area(gone))));
+        combined.add_component(Component::Private(AreaOrLineSymbol::Line(line(gone))));
         combined
     }
 
@@ -640,24 +643,27 @@ mod tests {
     fn colors_include_private_parts_at_any_depth() {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).unwrap();
-        let mut color = |name: &str| colors.push(SpotColor::new(name, name, cmyk));
+        let mut color = |name: &str| ColorId::from(colors.add(SpotColor::new(name, name, cmyk)));
         let (own, inner, public) = (color("own"), color("inner"), color("public"));
 
         let mut symbol_set = SymbolSet::new("test");
-        let area = symbol_set.add_area_symbol(
-            AreaSymbol::new(Code::default(), "public").with_color(SymbolColor::Color(public)),
-        );
+        let area = symbol_set
+            .add(AreaSymbol::new(Code::default(), "public").with_color(SymbolColor::Color(public)))
+            .expect("adds");
         let mut private_line = LineSymbol::new(Code::default(), "private");
         private_line.color = SymbolColor::Color(inner);
-        let mut inner_combined = CombinedAreaSymbol::new(Code::default(), "inner");
-        inner_combined.push_component(Component::Private(AreaOrLineSymbol::Line(private_line)));
-        inner_combined.push_component(Component::Public(Some(area.into())));
-        let inner_combined = symbol_set.add_combined_area_symbol(inner_combined);
-        let mut outer = CombinedAreaSymbol::new(Code::default(), "outer");
-        outer.push_component(Component::Private(AreaOrLineSymbol::Area(
-            AreaSymbol::new(Code::default(), "private").with_color(SymbolColor::Color(own)),
-        )));
-        outer.push_component(Component::Public(Some(inner_combined.into())));
+        let inner_combined = symbol_set
+            .add(
+                CombinedAreaSymbol::new(Code::default(), "inner")
+                    .with_component(Component::Private(AreaOrLineSymbol::Line(private_line)))
+                    .with_component(Component::Public(Some(area.into()))),
+            )
+            .expect("adds");
+        let outer = CombinedAreaSymbol::new(Code::default(), "outer")
+            .with_component(Component::Private(AreaOrLineSymbol::Area(
+                AreaSymbol::new(Code::default(), "private").with_color(SymbolColor::Color(own)),
+            )))
+            .with_component(Component::Public(Some(inner_combined.into())));
 
         let used: Vec<ColorId> = outer.colors(&symbol_set).collect();
 

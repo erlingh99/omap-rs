@@ -356,18 +356,15 @@ impl Omap {
     /// component is dropped.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
-    /// references to removed values change. [`Omap::validate`] reports the
-    /// references this removes.
+    /// references to removed values change, and only values that change are
+    /// copied. [`Omap::validate`] reports the references this removes.
     pub fn prune_dangling_references(&mut self) {
         let live = crate::references::Live::of(&self.color_set, &self.symbol_set);
 
+        self.color_set.prune(&live);
+        self.symbol_set.prune(&live);
+
         use crate::references::References as _;
-        for color in self.color_set.values_mut() {
-            color.prune(&live);
-        }
-        for symbol in self.symbol_set.values_mut() {
-            symbol.prune(&live);
-        }
         for object in self.iter_all_objects_mut() {
             object.prune(&live);
         }
@@ -552,16 +549,17 @@ mod tests {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
         let point = map
             .symbol_set
-            .add_point_symbol(crate::symbols::PointSymbol::new(
+            .add(crate::symbols::PointSymbol::new(
                 crate::Code::new(1, 0, 0),
                 "dot",
-            ));
+            ))
+            .expect("adds");
 
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
         assert!(map.validate().is_ok(), "a live handle must validate");
 
-        let _removed = map.symbol_set.remove(point.into());
+        let _removed = map.symbol_set.remove(point);
         assert!(
             matches!(
                 map.validate(),
@@ -589,9 +587,9 @@ mod tests {
         let mut map = Omap::from_standard(Standard::Isom15000);
         let point = map
             .symbol_set
-            .iter_point_symbols()
+            .iter_of::<crate::symbols::PointSymbol>()
             .next()
-            .map(|(id, _)| id)
+            .map(|symbol| symbol.id())
             .expect("the default map contains a point symbol");
 
         let part = map
@@ -600,7 +598,7 @@ mod tests {
             .expect("the default map has a first part");
         part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
 
-        let _removed = map.symbol_set.remove(point.into());
+        let _removed = map.symbol_set.remove(point);
         assert!(map.validate().is_err(), "the object now dangles");
 
         map.prune_dangling_references();

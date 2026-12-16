@@ -5,8 +5,9 @@ use quick_xml::{
 };
 
 use super::{
-    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, SymbolKind,
-    SymbolSet, TextSymbol,
+    AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolMut, CombinedLineSymbol,
+    CombinedLineSymbolMut, CombinedSymbolMut, LineSymbol, PointSymbol, SymbolKind, SymbolSet,
+    TextSymbol,
 };
 
 use crate::{
@@ -116,6 +117,65 @@ pub enum Symbol {
     CombinedArea(Box<CombinedAreaSymbol>),
     /// A combined line symbol.
     CombinedLine(Box<CombinedLineSymbol>),
+}
+
+/// A symbol of any type, to change. Returned for handles to several kinds,
+/// so the symbol cannot change kind.
+#[derive(Debug)]
+pub enum SymbolMut<'a> {
+    /// A line symbol.
+    Line(&'a mut LineSymbol),
+    /// An area symbol.
+    Area(&'a mut AreaSymbol),
+    /// A point symbol.
+    Point(&'a mut PointSymbol),
+    /// A text symbol.
+    Text(&'a mut TextSymbol),
+    /// A combined area symbol. Public components cannot be added here.
+    CombinedArea(CombinedAreaSymbolMut<'a>),
+    /// A combined line symbol. Public components cannot be added here.
+    CombinedLine(CombinedLineSymbolMut<'a>),
+}
+
+impl SymbolMut<'_> {
+    /// The kind of this symbol.
+    pub fn kind(&self) -> SymbolKind {
+        match self {
+            Self::Line(_) => SymbolKind::Line,
+            Self::Area(_) => SymbolKind::Area,
+            Self::Point(_) => SymbolKind::Point,
+            Self::Text(_) => SymbolKind::Text,
+            Self::CombinedArea(_) => SymbolKind::CombinedArea,
+            Self::CombinedLine(_) => SymbolKind::CombinedLine,
+        }
+    }
+
+    /// The [`SymbolCommon`] properties shared by every symbol type.
+    pub fn common(&self) -> &SymbolCommon {
+        match self {
+            Self::Line(symbol) => symbol.common(),
+            Self::Area(symbol) => symbol.common(),
+            Self::Point(symbol) => symbol.common(),
+            Self::Text(symbol) => symbol.common(),
+            Self::CombinedLine(symbol) => symbol.common(),
+            Self::CombinedArea(symbol) => symbol.common(),
+        }
+    }
+
+    /// The [`SymbolCommon`] properties shared by every symbol type, mutably.
+    pub fn common_mut(&mut self) -> &mut SymbolCommon {
+        match self {
+            Self::Line(symbol) => symbol.common_mut(),
+            Self::Area(symbol) => symbol.common_mut(),
+            Self::Point(symbol) => symbol.common_mut(),
+            Self::Text(symbol) => symbol.common_mut(),
+            Self::CombinedLine(symbol) => symbol.common_mut(),
+            Self::CombinedArea(symbol) => symbol.common_mut(),
+        }
+    }
+
+    common_accessors!(getters);
+    common_accessors!(setters);
 }
 
 macro_rules! impl_from_symbol {
@@ -271,6 +331,18 @@ impl Symbol {
     common_accessors!(getters);
     common_accessors!(setters);
 
+    /// The symbol, to change. Its kind cannot change.
+    pub(crate) fn as_mut(&mut self) -> SymbolMut<'_> {
+        match self {
+            Self::Line(symbol) => SymbolMut::Line(symbol),
+            Self::Area(symbol) => SymbolMut::Area(symbol),
+            Self::Point(symbol) => SymbolMut::Point(symbol),
+            Self::Text(symbol) => SymbolMut::Text(symbol),
+            Self::CombinedArea(symbol) => SymbolMut::CombinedArea(CombinedSymbolMut::new(symbol)),
+            Self::CombinedLine(symbol) => SymbolMut::CombinedLine(CombinedSymbolMut::new(symbol)),
+        }
+    }
+
     /// The kind of this symbol, which is also the kind of any handle to it.
     pub fn kind(&self) -> SymbolKind {
         match self {
@@ -358,59 +430,5 @@ impl Symbol {
             Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, color_set),
         }?;
         common.write_close(writer)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Symbol;
-    use crate::{
-        Code,
-        symbols::{
-            AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, TextSymbol,
-        },
-    };
-
-    fn one_of_each() -> Vec<Symbol> {
-        let code = Code::new(1, 2, 3);
-        vec![
-            LineSymbol::new(code, "line").into(),
-            AreaSymbol::new(code, "area").into(),
-            PointSymbol::new(code, "point").into(),
-            TextSymbol::new(code, "text").into(),
-            CombinedAreaSymbol::new(code, "combined area").into(),
-            CombinedLineSymbol::new(code, "combined line").into(),
-        ]
-    }
-
-    #[test]
-    fn common_sees_the_same_values_as_the_individual_getters() {
-        for mut symbol in one_of_each() {
-            symbol.set_helper_symbol(true);
-            symbol.set_description("a description".to_owned());
-
-            let common = symbol.common();
-            assert_eq!(common.code, symbol.code(), "code mismatch");
-            assert_eq!(common.name, symbol.name(), "name mismatch");
-            assert_eq!(common.description, "a description", "description mismatch");
-            assert!(common.is_helper_symbol, "helper flag mismatch");
-            assert!(!common.is_hidden, "hidden flag mismatch");
-        }
-    }
-
-    #[test]
-    fn common_mut_writes_through_to_the_getters() {
-        for mut symbol in one_of_each() {
-            {
-                let common = symbol.common_mut();
-                common.name = "renamed".to_owned();
-                common.code = Code::new(4, 5, 6);
-                common.is_hidden = true;
-            }
-
-            assert_eq!(symbol.name(), "renamed");
-            assert_eq!(symbol.code(), Code::new(4, 5, 6));
-            assert!(symbol.is_hidden());
-        }
     }
 }

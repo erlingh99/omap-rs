@@ -1,3 +1,5 @@
+//! Symbol definitions: point, line, area, text, and combined symbols.
+
 mod area_symbol;
 mod combined_area_symbol;
 mod combined_line_symbol;
@@ -6,15 +8,14 @@ mod ids;
 mod line_symbol;
 mod point_symbol;
 mod symbol;
-mod symbol_ref;
 mod symbol_set;
 mod text_symbol;
 
 pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern};
 pub use combined_symbol::{
-    AreaShape, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component, LineShape, Shape,
+    AreaShape, CombinedAreaSymbol, CombinedAreaSymbolMut, CombinedLineSymbol,
+    CombinedLineSymbolMut, CombinedSymbol, CombinedSymbolMut, Component, LineShape, Shape,
 };
-pub(crate) use ids::SymbolKey;
 pub use ids::{
     AreaPathSymbolId, AreaSymbolId, CombinedAreaSymbolId, CombinedLineSymbolId, LinePathSymbolId,
     LineSymbolId, PathSymbolId, PointSymbolId, SymbolId, SymbolKind, TextSymbolId,
@@ -24,8 +25,7 @@ pub use line_symbol::{
     LineSymbolBorder, MidSymbol, MidSymbolPlacement,
 };
 pub use point_symbol::{Element, PointSymbol};
-pub use symbol::{Symbol, SymbolCommon};
-pub use symbol_ref::SymbolRef;
+pub use symbol::{Symbol, SymbolCommon, SymbolMut};
 pub use symbol_set::SymbolSet;
 pub use text_symbol::{FramingMode, LineBelow, LineFraming, ShadowFraming, TextSymbol};
 

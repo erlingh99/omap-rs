@@ -117,10 +117,8 @@ pub enum Component<S: Shape> {
 pub struct CombinedSymbol<S: Shape> {
     /// Common symbol properties.
     common: SymbolCommon,
-    /// The components.
-    /// Public components are added through [`SymbolSet::add_area_component`]
-    /// and [`SymbolSet::add_line_component`], which reject any component that
-    /// would make the definition cyclic.
+    /// The components. The [`SymbolSet`] refuses a symbol whose public
+    /// components would make it contain itself.
     components: Vec<Component<S>>,
 }
 
@@ -200,8 +198,19 @@ impl<S: Shape> CombinedSymbol<S> {
         (index < self.components.len()).then(|| self.components.swap_remove(index))
     }
 
-    pub(crate) fn push_component(&mut self, component: Component<S>) {
+    /// Adds a component at the end.
+    ///
+    /// For a symbol already in a [`SymbolSet`], change a copy and put it back
+    /// with [`SymbolSet::replace`], which refuses a component the set never
+    /// issued or one that would make the symbol contain itself.
+    pub fn add_component(&mut self, component: Component<S>) {
         self.components.push(component);
+    }
+
+    /// Adds a component at the end, as [`Self::add_component`].
+    pub fn with_component(mut self, component: Component<S>) -> Self {
+        self.components.push(component);
+        self
     }
 
     common_accessors!(field);
@@ -269,6 +278,72 @@ impl<S: Shape> CombinedSymbol<S> {
 
         writer.write_event(Event::End(BytesEnd::new("combined_symbol")))?;
         Ok(())
+    }
+}
+
+/// A combined symbol in a [`SymbolSet`], to change.
+///
+/// It can change everything except add public components, so a symbol in a
+/// set never contains itself. To add one, change a copy and put it back with
+/// [`SymbolSet::replace`], which checks.
+///
+/// ```compile_fail
+/// # use omap::{Code, symbols::{CombinedLineSymbol, SymbolSet}};
+/// let mut set = SymbolSet::new("Custom");
+/// let id = set
+///     .add(CombinedLineSymbol::new(Code::default(), "combined"))
+///     .expect("adds");
+/// let mut symbol = set.get_mut(id).expect("was just added");
+/// // There is no `&mut CombinedLineSymbol` to assign through.
+/// *symbol = CombinedLineSymbol::new(Code::default(), "swapped");
+/// ```
+#[derive(Debug)]
+pub struct CombinedSymbolMut<'a, S: Shape>(&'a mut CombinedSymbol<S>);
+
+/// A combined area symbol in a [`SymbolSet`], to change.
+pub type CombinedAreaSymbolMut<'a> = CombinedSymbolMut<'a, AreaShape>;
+
+/// A combined line symbol in a [`SymbolSet`], to change.
+pub type CombinedLineSymbolMut<'a> = CombinedSymbolMut<'a, LineShape>;
+
+impl<'a, S: Shape> CombinedSymbolMut<'a, S> {
+    pub(crate) fn new(symbol: &'a mut CombinedSymbol<S>) -> Self {
+        Self(symbol)
+    }
+
+    /// The [`SymbolCommon`] properties: name, code, description and flags.
+    pub fn common_mut(&mut self) -> &mut SymbolCommon {
+        &mut self.0.common
+    }
+
+    common_accessors!(setters);
+
+    /// The private component at `index`, to change. `None` if it is public or
+    /// missing.
+    pub fn private_component_mut(&mut self, index: usize) -> Option<&mut S::Private> {
+        match self.0.components.get_mut(index)? {
+            Component::Private(private) => Some(private),
+            Component::Public(_) => None,
+        }
+    }
+
+    /// Removes and returns the component at `index`, keeping the order.
+    pub fn remove_component(&mut self, index: usize) -> Option<Component<S>> {
+        self.0.remove_component(index)
+    }
+
+    /// Removes and returns the component at `index`, moving the last one into
+    /// its place.
+    pub fn swap_remove_component(&mut self, index: usize) -> Option<Component<S>> {
+        self.0.swap_remove_component(index)
+    }
+}
+
+impl<S: Shape> std::ops::Deref for CombinedSymbolMut<'_, S> {
+    type Target = CombinedSymbol<S>;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
     }
 }
 

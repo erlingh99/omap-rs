@@ -3,7 +3,8 @@
 //! All map coordinates are given in millimetres on paper, relative to the
 //! reference point, with the positive y-axis pointing towards magnetic north.
 
-mod arena;
+/// The collection behind every set in a map.
+mod collection;
 /// Color definitions: color set, spot colors, mixed colors, CMYK, RGB.
 pub mod colors;
 mod format_info;
@@ -17,7 +18,7 @@ pub mod omap;
 /// Map parts (layers) and their contained objects.
 pub mod parts;
 mod references;
-/// Symbol definitions: point, line, area, text, and combined symbols.
+mod refused;
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
 pub mod templates;
@@ -25,12 +26,15 @@ mod utils;
 /// View settings: zoom, grid, template visibility.
 pub mod view;
 
-use std::{fmt::Debug, io::BufWriter};
+use std::io::BufWriter;
 
+pub(crate) use collection::Collection;
+pub use collection::{Entry, Handle, Iter, Kind};
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
 pub use omap::{Omap, Standard};
+pub use refused::Refused;
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -111,15 +115,6 @@ pub enum CoordinateComponent {
     Y,
 }
 
-/// The kind of object being parsed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObjectKind {
-    /// A point object.
-    Point,
-    /// A text object.
-    Text,
-}
-
 /// Errors that can occur when reading, writing, or manipulating OMAP data.
 #[derive(Debug, Error)]
 pub enum Error {
@@ -165,6 +160,14 @@ pub enum Error {
     /// An XML escape-sequence error.
     #[error(transparent)]
     EscapeError(#[from] quick_xml::escape::EscapeError),
+    /// A position is past the end of a collection.
+    #[error("position {position} is out of range for a collection of {len}")]
+    PositionOutOfRange {
+        /// The position asked for.
+        position: usize,
+        /// The number of items in the collection.
+        len: usize,
+    },
     /// Map parts could not be merged (indices out of range or identical).
     #[error("Could not merge map parts. Check that the indices are different and in range")]
     MapPartMergeError,
@@ -208,7 +211,7 @@ pub enum Error {
     UnknownObjectSymbolId(i32),
     /// A parsed object is missing its geometry.
     #[error("missing {0:?} object geometry")]
-    MissingObjectGeometry(ObjectKind),
+    MissingObjectGeometry(objects::ObjectKind),
     /// A text object is missing coordinate data.
     #[error("missing text object coordinates")]
     MissingTextObjectCoordinates,
@@ -269,17 +272,17 @@ pub enum Error {
     /// An invalid color definition.
     #[error("Color definition error")]
     ColorError,
-    /// A handle does not name a color of the kind the operation requires.
-    #[error("expected a color handle of kind {expected:?}, found {found:?}")]
-    ColorKindMismatch {
-        /// The kinds the target handle type accepts.
-        expected: &'static [colors::ColorKind],
-        /// The kind the handle actually names.
-        found: colors::ColorKind,
-    },
-    /// A symbol definition would create a cycle.
-    #[error("cyclic symbol definition")]
-    CyclicSymbolDefinition,
+    /// A combined symbol contains itself, or would.
+    #[error("a combined symbol would contain itself")]
+    Cycle,
+    /// A combined symbol has a new public component that is not in the
+    /// symbol set.
+    #[error("a combined symbol names a component that is not in this symbol set")]
+    UnknownComponent,
+    /// The handle names nothing here: what it named was removed, or it is
+    /// from another map.
+    #[error("the handle names nothing here")]
+    NotFound,
     /// A combined symbol references a symbol outside the symbol set.
     #[error("symbol set index {0} out of range")]
     SymbolSetIndexOutOfRange(usize),
@@ -365,17 +368,15 @@ pub enum Error {
     /// Only affine transforms within the same projection are available without the `geo_ref` feature
     #[error("Failed to get a coordinate transform between the old and new GeoRef")]
     CannotGetTransformBetweenDifferentGeoRef,
-    /// A handle does not name a symbol of the kind the operation requires.
-    #[error("expected a symbol handle of kind {expected:?}, found {found:?}")]
+    /// An object in the file uses a symbol of the wrong kind, such as a point
+    /// object with a line symbol.
+    #[error("a {object:?} object cannot be drawn with a {found:?} symbol")]
     SymbolKindMismatch {
-        /// The kinds the target handle type accepts.
-        expected: &'static [symbols::SymbolKind],
-        /// The kind the handle actually names.
+        /// The kind of the object.
+        object: objects::ObjectKind,
+        /// The kind of the symbol.
         found: symbols::SymbolKind,
     },
-    /// A handle does not resolve to a symbol of the required kind in this set.
-    #[error("the handle does not name a symbol of the required kind in this set")]
-    SymbolConversionError,
     /// Tried to do a transform to WGS84, but the transform could not be done as no there were no available transform between the map coordinates and WGS84
     #[cfg(feature = "geo_ref")]
     #[error("Tried a conversion to WGS84, but no transform to WGS84 is available")]

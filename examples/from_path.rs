@@ -28,6 +28,7 @@ use omap::{
     Code, Error, Omap,
     colors::Color,
     objects::{LineObject, TextGeometry, TextObject},
+    symbols::{LinePathSymbolId, TextSymbolId},
 };
 
 /// The example reads and saves files, which wasm32-unknown-unknown cannot.
@@ -118,7 +119,7 @@ fn main() -> Result<(), Error> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow::<LinePathSymbolId>())
         .expect("the example map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -137,7 +138,7 @@ fn main() -> Result<(), Error> {
     let contour_value = map
         .symbol_set
         .find_by_name("Contour value")
-        .and_then(|symbol| symbol.as_text())
+        .and_then(|symbol| symbol.narrow::<TextSymbolId>())
         .expect("no text symbol named Contour value");
 
     let ts = TextObject::new(

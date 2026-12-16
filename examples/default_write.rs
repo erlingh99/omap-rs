@@ -24,7 +24,7 @@ use omap::{
     Code, Error, Omap, Standard,
     colors::Color,
     objects::LineObject,
-    symbols::{Component, Symbol},
+    symbols::{CombinedLineSymbol, Component, LinePathSymbolId, Symbol},
 };
 
 /// The example reads and saves files, which wasm32-unknown-unknown cannot.
@@ -63,7 +63,7 @@ fn main() -> Result<(), Error> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow::<LinePathSymbolId>())
         .expect("the default map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -80,13 +80,11 @@ fn main() -> Result<(), Error> {
         .add_object(ls);
 
     println!("\nCombined Line symbols:");
-    for symbol in map.symbol_set.values() {
-        if let Symbol::CombinedLine(s) = symbol {
-            println!("{}", s.name());
-        }
+    for s in map.symbol_set.iter_of::<CombinedLineSymbol>() {
+        println!("{}", s.name());
     }
     if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
-        println!("{:?}", s.symbol());
+        println!("{:?}", s.value());
     }
 
     let mut num = 0;

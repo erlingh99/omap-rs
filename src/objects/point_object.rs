@@ -7,7 +7,8 @@ use quick_xml::{
 };
 
 use crate::{
-    CoordinateComponent, Error, ObjectKind, OmapSection, Result,
+    CoordinateComponent, Error, OmapSection, Result,
+    objects::ObjectKind,
     symbols::{PointSymbolId, SymbolSet},
     utils::{from_file_coords, to_file_coords, transform_position, try_transform_position},
 };
@@ -91,7 +92,7 @@ impl PointObject {
     ) -> Result<()> {
         let is_rotatable = self
             .symbol
-            .and_then(|id| symbol_set.point_symbol(id))
+            .and_then(|id| symbol_set.get(id))
             .is_some_and(|symbol| symbol.is_rotatable);
         let index = symbol_set.file_index(self.symbol);
 

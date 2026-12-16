@@ -168,12 +168,9 @@ impl MixedColor {
         &'a self,
         color_set: &'a ColorSet,
     ) -> impl Iterator<Item = (f64, &'a SpotColor)> {
-        self.components.iter().filter_map(|component| {
-            Some((
-                component.factor.get(),
-                color_set.spot_color(component.color)?,
-            ))
-        })
+        self.components
+            .iter()
+            .filter_map(|component| Some((component.factor.get(), color_set.get(component.color)?)))
     }
 
     /// The CMYK value blended from the components.
@@ -232,7 +229,7 @@ impl MixedColor {
         ))?;
 
         for component in &self.components {
-            if let Some(priority) = color_set.priority_of(component.color.into()) {
+            if let Some(priority) = color_set.position(component.color) {
                 writer.write_event(Event::Empty(BytesStart::new("component").with_attributes(
                     [
                         ("factor", format!("{:.3}", component.factor.get()).as_str()),
@@ -259,7 +256,67 @@ pub enum Color {
     Mixed(MixedColor),
 }
 
+/// A color of either kind, to change. Returned for a [`ColorId`], so the color
+/// cannot change kind.
+#[derive(Debug)]
+pub enum ColorMut<'a> {
+    /// A spot color.
+    Spot(&'a mut SpotColor),
+    /// A mixed color.
+    Mixed(&'a mut MixedColor),
+}
+
+impl ColorMut<'_> {
+    /// The kind of this color.
+    pub fn kind(&self) -> ColorKind {
+        match self {
+            Self::Spot(_) => ColorKind::Spot,
+            Self::Mixed(_) => ColorKind::Mixed,
+        }
+    }
+
+    /// The name.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Spot(color) => &color.name,
+            Self::Mixed(color) => &color.name,
+        }
+    }
+
+    /// The name, to change.
+    pub fn name_mut(&mut self) -> &mut String {
+        match self {
+            Self::Spot(color) => &mut color.name,
+            Self::Mixed(color) => &mut color.name,
+        }
+    }
+
+    /// Whether this color knocks out colors below it.
+    pub fn is_knockout(&self) -> bool {
+        match self {
+            Self::Spot(color) => color.knockout,
+            Self::Mixed(color) => color.knockout,
+        }
+    }
+
+    /// Sets whether this color knocks out colors below it.
+    pub fn set_knockout(&mut self, knockout: bool) {
+        match self {
+            Self::Spot(color) => color.knockout = knockout,
+            Self::Mixed(color) => color.knockout = knockout,
+        }
+    }
+}
+
 impl Color {
+    /// The color, to change. Its kind cannot change.
+    pub(crate) fn as_mut(&mut self) -> ColorMut<'_> {
+        match self {
+            Self::Spot(color) => ColorMut::Spot(color),
+            Self::Mixed(color) => ColorMut::Mixed(color),
+        }
+    }
+
     /// The kind of this color.
     pub fn kind(&self) -> ColorKind {
         match self {
@@ -547,10 +604,10 @@ pub enum SymbolColor {
 impl SymbolColor {
     /// Create a `SymbolColor` from a file color index.
     /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
-    pub fn from_index(index: i32, color_set: &ColorSet) -> Self {
+    pub(crate) fn from_index(index: i32, color_set: &ColorSet) -> Self {
         match index {
             -900 => Self::RegistrationBlack,
-            i if i >= 0 => match color_set.find_by_priority(i as usize) {
+            i if i >= 0 => match color_set.at(i as usize) {
                 Some(color) => Self::Color(color.id()),
                 None => Self::NoColor,
             },
@@ -560,15 +617,16 @@ impl SymbolColor {
 
     /// Get the priority index of this color in the color set.
     /// Returns -1 for `NoColor`, -900 for `RegistrationBlack`.
-    pub fn priority(&self, color_set: &ColorSet) -> i32 {
+    pub(crate) fn priority(&self, color_set: &ColorSet) -> i32 {
         match self {
-            Self::Color(id) => color_set.priority_of(*id).map_or(-1, |p| p as i32),
+            Self::Color(id) => color_set.position(*id).map_or(-1, |p| p as i32),
             Self::RegistrationBlack => -900,
             Self::NoColor => -1,
         }
     }
 
-    /// The color this refers to, if it is a map color still in `color_set`.
+    /// The map color this refers to, or `None` for registration black or no
+    /// color.
     pub fn id(&self) -> Option<ColorId> {
         match self {
             Self::Color(id) => Some(*id),
@@ -582,6 +640,7 @@ mod tests {
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::{Color, ColorComponent, MixedColor, SpotColor};
+    use crate::colors::SpotColorId;
     use crate::{
         Result,
         colors::{Cmyk, ColorSet, MixedColorValues, Rgb, Source, SpotColorValues},
@@ -734,17 +793,13 @@ mod tests {
     #[test]
     fn a_removed_component_is_left_out_of_the_blend() -> Result<()> {
         let mut colors = ColorSet::new();
-        let cyan = colors.push(SpotColor::new("Cyan", "C", Cmyk::new(1., 0., 0., 0.)?));
-        let black = colors.push(SpotColor::new("Black", "K", Cmyk::new(0., 0., 0., 1.)?));
+        let cyan = colors.add(SpotColor::new("Cyan", "C", Cmyk::new(1., 0., 0., 0.)?));
+        let black = colors.add(SpotColor::new("Black", "K", Cmyk::new(0., 0., 0., 1.)?));
         let half = |color| ColorComponent {
             factor: UnitF64::clamped_from(0.5),
-            color: colors
-                .get(color)
-                .and_then(|color| color.as_spot())
-                .expect("a spot color was pushed"),
+            color,
         };
-        let components = vec![half(cyan), half(black)];
-        let mixed = colors.push(MixedColor::new("Mix", components));
+        let mixed = colors.add(MixedColor::new("Mix", vec![half(cyan), half(black)]));
         assert_eq!(colors.cmyk(mixed), Some(Cmyk::new(0.5, 0., 0., 0.5)?));
 
         let _removed = colors.remove(black);
@@ -764,11 +819,11 @@ mod tests {
         ] {
             let mut color = SpotColor::new("Spot", "S", cmyk);
             color.values = values;
-            let _id = colors.push(color);
+            let _id = colors.add(color);
         }
         let spot = colors
-            .find_by_priority(0)
-            .and_then(|entry| entry.as_spot())
+            .at(0)
+            .and_then(|entry| entry.narrow::<SpotColorId>())
             .expect("the first color is a spot color");
         for values in [
             MixedColorValues::Both {
@@ -797,7 +852,7 @@ mod tests {
                 }],
             );
             color.values = values;
-            let _id = colors.push(color);
+            let _id = colors.add(color);
         }
 
         let mut writer = Writer::new(Vec::new());
@@ -820,9 +875,7 @@ mod tests {
                         mixed
                             .components
                             .iter()
-                            .map(|component| {
-                                (component.factor, set.priority_of(component.color.into()))
-                            })
+                            .map(|component| (component.factor, set.position(component.color)))
                             .collect::<Vec<_>>()
                     };
                     assert_eq!(components(&colors, written), components(&parsed, read));
