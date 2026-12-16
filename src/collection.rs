@@ -82,7 +82,7 @@ pub(crate) mod sealed {
     }
 }
 
-/// A handle to a color or symbol.
+/// A handle to a color, symbol, part or object.
 ///
 /// A handle has two associated types:
 ///
@@ -350,7 +350,12 @@ impl<Id: Handle> Collection<Id> {
     where
         K::Id: Handle<Item = Id::Item>,
     {
-        self.insert_in(self.len(), value)
+        K::Id::from_key(self.insert_item(self.len(), value.into()))
+    }
+
+    /// Adds `item` at the end.
+    pub fn push_item(&mut self, item: Id::Item) -> Id {
+        Id::from_key(self.insert_item(self.len(), item))
     }
 
     /// Inserts `value` at `position`.
@@ -366,25 +371,23 @@ impl<Id: Handle> Collection<Id> {
         if position > len {
             return Err(Error::PositionOutOfRange { position, len });
         }
-        Ok(self.insert_in(position, value))
+        Ok(K::Id::from_key(self.insert_item(position, value.into())))
     }
 
     /// Inserts `value` at `position`, which is at most the length.
-    fn insert_in<K: Kind>(&mut self, position: usize, value: K) -> K::Id
-    where
-        K::Id: Handle<Item = Id::Item>,
-    {
+    fn insert_item(&mut self, position: usize, value: Id::Item) -> Key {
         let mut item = next_number();
         // One read back with serde can have it.
         while self.items.contains_key(&item) {
             item = next_number();
         }
-        let value = Arc::new(value.into());
-        let _none = self.items_mut().shift_insert(position, item, value);
-        K::Id::from_key(Key {
+        let _none = self
+            .items_mut()
+            .shift_insert(position, item, Arc::new(value));
+        Key {
             origin: self.origin,
             item,
-        })
+        }
     }
 
     /// Swaps the items at two positions.
@@ -455,9 +458,33 @@ impl<Id: Handle> Collection<Id> {
 
     /// `id`'s item, to change. Copied first if a clone shares it.
     pub fn get_mut<I: Handle<Item = Id::Item>>(&mut self, id: I) -> Option<&mut I::Target> {
+        I::narrow_mut(self.item_mut(id)?)
+    }
+
+    /// `id`'s item, to change, whatever its kind. Copied first if a clone
+    /// shares it.
+    pub fn item_mut<I: Handle<Item = Id::Item>>(&mut self, id: I) -> Option<&mut Id::Item> {
         self.get(id)?;
         let item = self.items_mut().get_mut(&id.key().item)?;
-        I::narrow_mut(Arc::make_mut(item))
+        Some(Arc::make_mut(item))
+    }
+
+    /// Moves `id`'s item to the end.
+    pub fn move_to_end(&mut self, id: Id) {
+        if let Some(position) = self.position(id) {
+            let last = self.len() - 1;
+            self.items_mut().move_index(position, last);
+        }
+    }
+
+    /// Removes every item but the first.
+    pub fn keep_first(&mut self) {
+        self.items_mut().truncate(1);
+    }
+
+    /// Removes every item.
+    pub fn clear(&mut self) {
+        self.items_mut().clear();
     }
 
     /// Replaces what `id` names and returns the old value.

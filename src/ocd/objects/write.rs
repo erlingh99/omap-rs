@@ -55,7 +55,7 @@ pub fn write_objects(
     let mut symbol_traits: HashMap<SymbolId, SymbolTraits> = HashMap::new();
     let mut items = Vec::new();
     let mut layers = Layers::default();
-    for (index, object) in map.iter_all_objects().enumerate() {
+    for (index, object) in map.objects.values().enumerate() {
         if !object.extras().tags.is_empty() {
             warnings.map("object tags are not supported");
         }

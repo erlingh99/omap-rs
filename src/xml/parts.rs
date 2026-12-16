@@ -3,114 +3,95 @@
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
-use crate::objects::MapObject;
-use crate::parts::MapPart;
+use crate::Collection;
+use crate::objects::{MapObject, MapObjects};
+use crate::parts::{MapPart, MapPartId, MapParts};
 use crate::symbols::SymbolSet;
 use crate::xml::Result;
 use crate::xml::objects::geometry_is_empty;
 use crate::xml::reader::{XmlReader, attr_or};
 use crate::xml::tag::{Tag, new_line};
 
-impl MapPart {
+impl MapParts {
+    /// Writes the parts and their objects, except those without geometry.
+    /// Every object must be in a part here, which [`crate::Omap::validate`]
+    /// checks.
+    pub(in crate::xml) fn write<W: std::io::Write>(
+        &self,
+        writer: &mut Writer<W>,
+        objects: &MapObjects,
+        symbols: &SymbolSet,
+    ) -> Result<()> {
+        let mut by_part: Vec<Vec<&MapObject>> = vec![Vec::new(); self.len()];
+        for placed in objects.placed() {
+            if let Some(position) = self.position(placed.part)
+                && !geometry_is_empty(&placed.object)
+            {
+                by_part[position].push(&placed.object);
+            }
+        }
+        Tag::new("parts")
+            .attr("count", self.len())
+            .attr("current", self.position(self.current).unwrap_or_default())
+            .content(writer, |writer| {
+                new_line(writer)?;
+                for (part, objects) in self.values().zip(by_part) {
+                    let part = Tag::new("part").attr("name", &part.name);
+                    part.content(writer, |writer| write_objects(writer, &objects, symbols))?;
+                    new_line(writer)?;
+                }
+                Ok(())
+            })
+    }
+
+    /// Reads the parts and their objects, except those without geometry. A
+    /// missing or unreadable current part reads as the first.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         symbols: &SymbolSet,
-    ) -> Result<Self> {
-        let mut objects = Vec::new();
-        reader.children("part", |reader, name, element| {
-            if name == "object" {
-                let object = MapObject::parse(reader, element, symbols)?;
-                if !geometry_is_empty(&object) {
-                    objects.push(object);
-                }
+    ) -> Result<(Self, MapObjects)> {
+        let mut parts = Collection::<MapPartId>::default();
+        let mut objects = MapObjects::new();
+        reader.children("parts", |reader, name, element| {
+            if name != "part" {
+                return Ok(());
             }
-            Ok(())
-        })?;
-        Ok(Self {
-            name: attr_or(element, "name", String::new()),
-            objects,
-        })
-    }
-
-    pub(in crate::xml) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        symbols: &SymbolSet,
-    ) -> Result<()> {
-        let object_count = self
-            .objects
-            .iter()
-            .filter(|object| !geometry_is_empty(object))
-            .count();
-
-        Tag::new("part")
-            .attr("name", &self.name)
-            .content(writer, |writer| {
-                let objects = Tag::new("objects").attr("count", object_count);
-                objects.content(writer, |writer| {
-                    new_line(writer)?;
-                    for object in &self.objects {
-                        if !geometry_is_empty(object) {
-                            object.write(writer, symbols)?;
-                            new_line(writer)?;
-                        }
+            let part = parts.push(MapPart::new(attr_or(element, "name", String::new())));
+            reader.children("part", |reader, name, element| {
+                if name == "object" {
+                    let object = MapObject::parse(reader, element, symbols)?;
+                    if !geometry_is_empty(&object) {
+                        objects.add(part, object);
                     }
-                    Ok(())
-                })
+                }
+                Ok(())
             })
+        })?;
+        // Mapper always writes a part. A file without one has one empty part.
+        let current = parts
+            .at(attr_or(element, "current", 0))
+            .or_else(|| parts.at(0));
+        let Some(current) = current.map(|part| part.id()) else {
+            return Ok((Self::new(), objects));
+        };
+        Ok((Self { parts, current }, objects))
     }
 }
 
-pub(in crate::xml) fn write_parts<W: std::io::Write>(
-    parts: &[MapPart],
+fn write_objects<W: std::io::Write>(
     writer: &mut Writer<W>,
+    objects: &[&MapObject],
     symbols: &SymbolSet,
 ) -> Result<()> {
-    Tag::new("parts")
-        .attr("count", parts.len())
-        .attr("current", 0)
+    Tag::new("objects")
+        .attr("count", objects.len())
         .content(writer, |writer| {
             new_line(writer)?;
-            for part in parts {
-                part.write(writer, symbols)?;
+            for object in objects {
+                object.write(writer, symbols)?;
                 new_line(writer)?;
             }
             Ok(())
         })
-}
-
-pub(in crate::xml) fn read_parts<R: std::io::BufRead>(
-    reader: &mut XmlReader<R>,
-    symbols: &SymbolSet,
-) -> Result<Vec<MapPart>> {
-    let mut parts = Vec::new();
-    reader.children("parts", |reader, name, element| {
-        if name == "part" {
-            parts.push(MapPart::parse(reader, element, symbols)?);
-        }
-        Ok(())
-    })?;
-    Ok(parts)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::MapPart;
-    use crate::{symbols::SymbolSet, xml::reader::XmlReader};
-
-    /// What a test returns: any error fails it.
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-    #[test]
-    fn parsed_objects_without_geometry_are_ignored() -> TestResult {
-        let (mut reader, start) = XmlReader::open(
-            br#"<part name="Map"><objects count="1"><object type="1"><coords count="0"></coords></object></objects></part>"#.as_slice(),
-        )?;
-
-        let part = MapPart::parse(&mut reader, &start, &SymbolSet::new("Empty"))?;
-
-        assert!(part.is_empty());
-        Ok(())
-    }
 }

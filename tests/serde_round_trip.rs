@@ -35,7 +35,8 @@ fn a_map_is_restored_with_its_handles_and_order() -> TestResult {
     let mut all = corpus()?;
     let extras = all[0]
         .1
-        .iter_all_objects_mut()
+        .objects
+        .values_mut()
         .next()
         .expect("has an object")
         .extras_mut();
@@ -63,8 +64,8 @@ fn a_map_is_restored_with_its_handles_and_order() -> TestResult {
             "{name}"
         );
         assert!(map.symbol_set.values().eq(symbols.values()), "{name}");
-        let objects = restored.iter_all_objects();
-        assert!(map.iter_all_objects().eq(objects), "{name}");
+        let objects = restored.objects.values();
+        assert!(map.objects.values().eq(objects), "{name}");
         assert_eq!(map.geo_referencing, restored.geo_referencing, "{name}");
         assert!(restored.validate().is_ok(), "{name}");
     }
