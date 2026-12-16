@@ -16,6 +16,7 @@ use crate::colors::{
 };
 use crate::ocd::strings::{self, ParameterString, kind};
 use crate::ocd::{Error, Result};
+use crate::references::own_colors;
 use crate::symbols::SymbolSet;
 use crate::warning::{Warning, Warnings};
 use crate::{NonNegativeF64, UnitF64};
@@ -219,12 +220,7 @@ impl ColorWriter {
     /// last mixed color that no symbol uses: as Mapper writes them, and as
     /// reading leaves the separations of a file, they are only separations.
     pub fn new(colors: &ColorSet, symbols: &SymbolSet) -> Result<Self> {
-        // Public components are symbols of the set, whose colors count anyway.
-        let no_symbols = SymbolSet::new("");
-        let used: HashSet<ColorId> = symbols
-            .values()
-            .flat_map(|symbol| symbol.colors(&no_symbols))
-            .collect();
+        let used: HashSet<ColorId> = symbols.values().flat_map(own_colors).collect();
         let first_trailing_spot = colors
             .values()
             .enumerate()

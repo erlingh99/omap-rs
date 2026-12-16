@@ -18,9 +18,7 @@ use crate::ocd::symbols::WrittenSymbols;
 use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
 use crate::ocd::{Error, Result};
-use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, Component, FillPattern, Symbol, SymbolId, SymbolSet,
-};
+use crate::symbols::{AreaOrLineSymbol, FillPattern, Symbol, SymbolId, SymbolSet};
 use crate::warning::Warnings;
 
 /// The symbol number of an object without a symbol.
@@ -126,21 +124,21 @@ impl SymbolTraits {
     };
 
     fn of(symbol: &Symbol, symbols: &SymbolSet) -> Self {
-        let areas: Vec<&AreaSymbol> = match symbol {
-            Symbol::Area(area) => vec![area],
-            Symbol::CombinedArea(combined) => combined
-                .components()
-                .filter_map(|part| match part {
-                    Component::Private(AreaOrLineSymbol::Area(area)) => Some(area),
-                    Component::Private(AreaOrLineSymbol::Line(_)) => None,
-                    Component::Public(id) => match symbols.get((*id).into())?.symbol() {
-                        Symbol::Area(area) => Some(area),
-                        _ => None,
-                    },
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let mut areas = Vec::new();
+        let reached = symbols.symbols_reached_by(symbol).map(|(_, part)| part);
+        for symbol in std::iter::once(symbol).chain(reached) {
+            match symbol {
+                Symbol::Area(area) => areas.push(&**area),
+                Symbol::CombinedArea(combined) => {
+                    for part in combined.private_components() {
+                        if let AreaOrLineSymbol::Area(area) = part {
+                            areas.push(area);
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
         Self {
             dash_flag: dash_flag(Some(symbol)),
             has_fixed_pattern: areas.iter().flat_map(|area| &area.patterns).any(|pattern| {

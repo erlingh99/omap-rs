@@ -1,23 +1,20 @@
 use super::symbol::common_accessors;
-use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon, SymbolSet};
+use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon};
 use crate::Code;
 use crate::colors::ColorId;
-use crate::symbols::{LinePathSymbolId, PathSymbolId, Symbol, SymbolId};
+use crate::symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet};
 
 /// The trait behind [`Shape`]. It is public so it can bound [`Shape`], and
 /// in a private module so only this crate implements it.
 pub(crate) mod sealed {
-    use crate::{colors::ColorId, symbols::SymbolId};
+    use crate::{references::References, symbols::SymbolId};
 
     /// What makes a type a [`super::Shape`].
     pub trait RawShape: Copy + PartialEq + std::fmt::Debug + 'static {
         /// The handle a public component holds.
         type Public: Copy + Into<SymbolId> + std::fmt::Debug;
         /// The symbol a private component is.
-        type Private: Clone + std::fmt::Debug;
-
-        /// The colors a private component uses.
-        fn private_colors(private: &Self::Private) -> Vec<ColorId>;
+        type Private: References + Clone + std::fmt::Debug;
     }
 }
 
@@ -39,22 +36,11 @@ pub struct AreaShape;
 impl sealed::RawShape for LineShape {
     type Public = LinePathSymbolId;
     type Private = LineSymbol;
-
-    fn private_colors(private: &LineSymbol) -> Vec<ColorId> {
-        private.colors()
-    }
 }
 
 impl sealed::RawShape for AreaShape {
     type Public = PathSymbolId;
     type Private = AreaOrLineSymbol;
-
-    fn private_colors(private: &AreaOrLineSymbol) -> Vec<ColorId> {
-        match private {
-            AreaOrLineSymbol::Area(symbol) => symbol.colors(),
-            AreaOrLineSymbol::Line(symbol) => symbol.colors(),
-        }
-    }
 }
 
 /// A component of a combined symbol: a reference to a symbol in the set, or
@@ -168,21 +154,16 @@ impl<S: Shape> CombinedSymbol<S> {
         self
     }
 
-    /// Does this symbol reference `other`, directly or through a component?
+    /// Whether this symbol references `other`, directly or through a
+    /// component, at any depth.
     ///
-    /// Takes the [`SymbolSet`] that owns the public components.
+    /// Takes the [`SymbolSet`] that owns the public components. A component no
+    /// longer in the set still counts, but not what it referenced.
     pub fn contains_symbol(&self, symbol_set: &SymbolSet, other: SymbolId) -> bool {
-        self.public_components().any(|component| {
-            let component = component.into();
-            if component == other {
-                return true;
-            }
-            match symbol_set.get(component).map(|symbol| symbol.symbol()) {
-                Some(Symbol::CombinedArea(symbol)) => symbol.contains_symbol(symbol_set, other),
-                Some(Symbol::CombinedLine(symbol)) => symbol.contains_symbol(symbol_set, other),
-                _ => false,
-            }
-        })
+        self.public_components().any(|id| id.into() == other)
+            || symbol_set
+                .symbols_reached_by(self)
+                .any(|(id, _)| id == other)
     }
 
     pub(crate) fn retain_map_components<F>(&mut self, f: F)
@@ -200,17 +181,14 @@ impl<S: Shape> CombinedSymbol<S> {
     /// Takes the [`SymbolSet`] that owns the public components. A component no
     /// longer in the set contributes no colors.
     pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-        for component in self.components() {
-            match component {
-                Component::Public(id) => {
-                    if let Some(symbol) = symbol_set.get((*id).into()) {
-                        colors.extend(symbol.colors(symbol_set));
-                    }
-                }
-                Component::Private(symbol) => colors.extend(S::private_colors(symbol)),
-            }
-        }
-        colors
+        crate::references::colors_through(self, symbol_set)
     }
+}
+
+/// The smallest of `values` above zero, or `0` if there is none.
+pub(super) fn smallest_nonzero(values: impl Iterator<Item = f64>) -> f64 {
+    values
+        .filter(|value| *value > 0.)
+        .reduce(f64::min)
+        .unwrap_or(0.)
 }

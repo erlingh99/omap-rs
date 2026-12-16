@@ -7,7 +7,7 @@ use omap::objects::{
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, DashSymbol, Element, FillPattern,
-    FramingMode, GroupDashes, JoinStyle, LineSymbol, LineSymbolBorder, MidSymbol,
+    FramingMode, GroupDashes, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbol,
     MidSymbolPlacement, PointSymbol, ShadowFraming, Symbol, TextSymbol,
 };
 use omap::templates::{
@@ -866,6 +866,33 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     });
     let expected = [(code(), false), (Code::new(1, 0, 0), false), (line, true)];
     assert!(used.eq(expected.map(Some)), "{:?}", read.parts);
+}
+
+/// Each combined symbol has the one before it twice, so counting every part every
+/// time would double their number at each step.
+#[test]
+fn nested_combined_symbols_are_written_once_per_different_part() {
+    let mut map = empty_map();
+    let symbols = &mut map.symbol_set;
+    let mut combine = |parts: Vec<Component<LineShape>>| {
+        let combined = CombinedLineSymbol::new(Code::new(101, 0, 0), "nested");
+        let id = symbols.add_combined_line_symbol(combined);
+        for part in parts {
+            symbols.add_line_component(id, part).expect("is no cycle");
+        }
+        id
+    };
+    let line = || Component::Private(LineSymbol::new(Code::new(1, 0, 0), "part"));
+    let mut top = combine(vec![line(), line(), line(), line()]);
+    for _ in 0..40 {
+        let part = || Component::Public(top.into());
+        top = combine(vec![part(), part()]);
+    }
+    let path = LineString::from(vec![(0., 0.), (1., 0.)]);
+    add(&mut map, LineObject::new(Some(top.into()), path));
+
+    let (read, _) = through("ocd", &map);
+    assert_eq!(read.iter_all_objects().count(), 4);
 }
 
 #[test]
