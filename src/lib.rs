@@ -385,28 +385,35 @@ pub enum Error {
     ValidationError(#[from] ValidationError),
 }
 
-/// The reason an [`Omap`] cannot be safely serialized without losing references.
+/// Why [`Omap::write`] refuses a map: writing it would silently lose
+/// something.
+///
+/// A reference to a removed color or symbol is not an error. It is written as
+/// none. A foreign reference is one issued by another map's set, such as a
+/// symbol handle copied from another map and not remapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ValidationError {
-    /// A symbol references a color that is not owned by the map's color set.
-    #[error("symbol at index {symbol_index} references a color not in the color set")]
-    DanglingSymbolColor {
+    /// A mixed color mixes in a spot color from another map.
+    #[error("color at index {color_index} mixes in a color from another map")]
+    ForeignColorComponent {
+        /// The index (priority) of the mixed color in its color set.
+        color_index: usize,
+    },
+    /// A symbol uses a color from another map.
+    #[error("symbol at index {symbol_index} uses a color from another map")]
+    ForeignSymbolColor {
         /// The index of the symbol in its symbol set.
         symbol_index: usize,
     },
-    /// A public component of a combined symbol is not owned by the symbol set.
-    #[error(
-        "combined symbol at index {symbol_index} has component {component_index} not in the symbol set"
-    )]
-    DanglingCombinedComponent {
+    /// A public component of a combined symbol is a symbol from another map.
+    #[error("combined symbol at index {symbol_index} has a component from another map")]
+    ForeignCombinedComponent {
         /// The index of the combined symbol in its symbol set.
         symbol_index: usize,
-        /// The index of the component within that combined symbol.
-        component_index: usize,
     },
-    /// An object references a symbol that is not owned by the symbol set.
-    #[error("object at index {object_index} references a symbol not in the symbol set")]
-    DanglingObjectSymbol {
+    /// An object has a symbol from another map.
+    #[error("object at index {object_index} has a symbol from another map")]
+    ForeignObjectSymbol {
         /// The object's index in the map-wide object iterator.
         object_index: usize,
     },

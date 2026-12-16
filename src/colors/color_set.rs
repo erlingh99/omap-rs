@@ -36,6 +36,11 @@ impl ColorSet {
         self.colors.is_empty()
     }
 
+    /// Whether this set issued `id`, even if the color was since removed.
+    pub(crate) fn issued<I: Handle<Item = Color>>(&self, id: I) -> bool {
+        self.colors.issued(id)
+    }
+
     /// Whether `id` names a color here of its kind.
     pub fn contains<I: Handle<Item = Color>>(&self, id: I) -> bool {
         self.colors.contains(id)

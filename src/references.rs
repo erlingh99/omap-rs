@@ -16,6 +16,10 @@
 //! a dangling color becomes [`SymbolColor::NoColor`], a dangling symbol becomes
 //! `None` (written as `-1`), and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
+//!
+//! A reference that does not resolve is either to a removed value, which is
+//! valid and written as none, or foreign: issued by another map's set, which
+//! is a mistake [`crate::Omap::validate`] reports. Pruning drops both.
 
 use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::MapObject;
@@ -55,6 +59,15 @@ impl Live {
         }
     }
 
+    /// Whether the set `reference` points into issued it. If not, it came
+    /// from another map.
+    fn issued(&self, reference: Reference) -> bool {
+        match reference {
+            Reference::Color(id) => self.colors.issued(id),
+            Reference::Symbol(id) => self.symbols.issued(id),
+        }
+    }
+
     fn holds_color(&self, id: impl Into<ColorId>) -> bool {
         self.holds(Reference::Color(id.into()))
     }
@@ -81,6 +94,18 @@ pub trait References {
         let mut dangles = false;
         self.references(&mut |reference| dangles |= !live.holds(reference));
         dangles
+    }
+
+    /// The first reference into another map's set: one `live`'s sets did
+    /// not issue. A reference to a removed value is not foreign.
+    fn first_foreign(&self, live: &Live) -> Option<Reference> {
+        let mut first = None;
+        self.references(&mut |reference| {
+            if first.is_none() && !live.issued(reference) {
+                first = Some(reference);
+            }
+        });
+        first
     }
 }
 

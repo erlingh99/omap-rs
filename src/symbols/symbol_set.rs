@@ -81,6 +81,11 @@ impl SymbolSet {
         self.symbols.is_empty()
     }
 
+    /// Whether this set issued `id`, even if the symbol was since removed.
+    pub(crate) fn issued<I: Handle<Item = Symbol>>(&self, id: I) -> bool {
+        self.symbols.issued(id)
+    }
+
     /// Whether `id` names a symbol here of its kind.
     pub fn contains<I: Handle<Item = Symbol>>(&self, id: I) -> bool {
         self.symbols.contains(id)

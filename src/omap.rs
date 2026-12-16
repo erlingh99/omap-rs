@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 #[cfg(feature = "geo_ref")]
 use crate::geo_referencing::CrsType;
-use crate::symbols::{Component, Symbol, SymbolId};
+use crate::references::{Live, Reference, References as _};
 
 use geo_types::Coord;
 
@@ -231,14 +231,41 @@ impl Omap {
 
     /// Write the map to anything that implements [`Write`]
     ///
+    /// The format cannot hold a reference to a removed color or symbol, so
+    /// the map is written as [`Omap::prune_dangling_references`] would leave
+    /// it. The map itself is not changed, and is only copied if something
+    /// dangles.
+    ///
     /// Symbols are written in the order the symbol set holds them. Call
     /// [`crate::symbols::SymbolSet::sort`] first to write them by
     /// [`crate::Code`].
     ///
     /// # Errors
     ///
-    /// Returns an error if any of the map data cannot be serialized.
+    /// Returns [`Error::ValidationError`] if [`Omap::validate`] fails, as
+    /// writing would lose what it reports, and an error if the map cannot be
+    /// serialized or written.
     pub fn write(&self, writer: impl Write) -> Result<()> {
+        self.validate()?;
+        if !self.dangles() {
+            return self.write_pruned(writer);
+        }
+        let mut pruned = self.clone();
+        pruned.prune_dangling_references();
+        pruned.write_pruned(writer)
+    }
+
+    /// Whether anything refers to a removed color or symbol.
+    fn dangles(&self) -> bool {
+        let live = Live::of(&self.color_set, &self.symbol_set);
+        self.color_set.values().any(|color| color.dangles(&live))
+            || self.symbol_set.values().any(|symbol| symbol.dangles(&live))
+            || self.iter_all_objects().any(|object| object.dangles(&live))
+    }
+
+    /// Writes a map that has no dangling references.
+    /// Writes a map that has no dangling references.
+    fn write_pruned(&self, writer: impl Write) -> Result<()> {
         let mut writer = Writer::new(writer);
 
         XmlDeclaration::write(&mut writer)?;
@@ -347,77 +374,55 @@ impl Omap {
         Ok(())
     }
 
-    /// Drop every reference to a symbol or color that is no longer in its set.
+    /// Removes references to colors and symbols that are not in the map,
+    /// whether removed or from another map, as Mapper does:
     ///
-    /// A dangling symbol reference becomes `None`, which writes as the format's
-    /// `-1`, also in a public combined-symbol component, which keeps its place;
-    /// a dangling color reference becomes
-    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling mixed-color
-    /// component is dropped.
+    /// - a missing color becomes [`crate::colors::SymbolColor::NoColor`];
+    /// - a missing symbol becomes `None`, written as `-1`;
+    /// - a missing mixed-color component is removed.
     ///
-    /// Handles you already hold stay valid across this call — only the map's own
-    /// references to removed values change, and only values that change are
-    /// copied. [`Omap::validate`] reports the references this removes.
+    /// Only values that change are copied. [`Self::validate`]
+    /// passes after this.
     pub fn prune_dangling_references(&mut self) {
-        let live = crate::references::Live::of(&self.color_set, &self.symbol_set);
-
+        let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.prune(&live);
         self.symbol_set.prune(&live);
-
-        use crate::references::References as _;
         for object in self.iter_all_objects_mut() {
             object.prune(&live);
         }
     }
 
-    /// Validate references between objects, symbols, and colors.
+    /// Checks that writing the map loses nothing silently: no color, symbol
+    /// or object refers into another map's colors or symbols.
+    ///
+    /// A reference to a removed color or symbol passes. It is written as none.
     ///
     /// # Errors
     ///
-    /// Returns the first invalid reference with its map location, or an error
-    /// if a symbol cannot be borrowed during validation.
+    /// Returns the first problem with the map location of the value holding
+    /// it. [`Omap::prune_dangling_references`] fixes every one.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
-            for color in symbol.colors(&self.symbol_set) {
-                if !self.color_set.contains(color) {
-                    return Err(ValidationError::DanglingSymbolColor { symbol_index });
-                }
-            }
+        let live = Live::of(&self.color_set, &self.symbol_set);
 
-            let components: Vec<Option<SymbolId>> = match symbol {
-                Symbol::CombinedArea(combined) => combined
-                    .components()
-                    .map(|component| match component {
-                        Component::Public(id) => id.map(SymbolId::from),
-                        Component::Private(_) => None,
-                    })
-                    .collect(),
-                Symbol::CombinedLine(combined) => combined
-                    .components()
-                    .map(|component| match component {
-                        Component::Public(id) => id.map(SymbolId::from),
-                        Component::Private(_) => None,
-                    })
-                    .collect(),
-                _ => continue,
-            };
-            for (component_index, component) in components.into_iter().enumerate() {
-                if let Some(component) = component
-                    && !self.symbol_set.contains(component)
-                {
-                    return Err(ValidationError::DanglingCombinedComponent {
-                        symbol_index,
-                        component_index,
-                    });
-                }
+        for (color_index, color) in self.color_set.values().enumerate() {
+            if color.first_foreign(&live).is_some() {
+                return Err(ValidationError::ForeignColorComponent { color_index });
             }
         }
-
+        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
+            match symbol.first_foreign(&live) {
+                Some(Reference::Color(_)) => {
+                    return Err(ValidationError::ForeignSymbolColor { symbol_index });
+                }
+                Some(Reference::Symbol(_)) => {
+                    return Err(ValidationError::ForeignCombinedComponent { symbol_index });
+                }
+                None => (),
+            }
+        }
         for (object_index, object) in self.iter_all_objects().enumerate() {
-            if let Some(symbol) = object.symbol()
-                && !self.symbol_set.contains(symbol)
-            {
-                return Err(ValidationError::DanglingObjectSymbol { object_index });
+            if object.first_foreign(&live).is_some() {
+                return Err(ValidationError::ForeignObjectSymbol { object_index });
             }
         }
         Ok(())
@@ -509,7 +514,12 @@ mod tests {
     }
 
     use super::{Omap, Standard};
-    use crate::{Error, Result, ValidationError, objects::PointObject};
+    use crate::{
+        Code, Error, Result, UnitF64, ValidationError,
+        colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor},
+        objects::PointObject,
+        symbols::{LineSymbol, PointSymbol},
+    };
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
         map.iter_all_objects()
@@ -544,62 +554,133 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn validate_reports_the_dangling_object_location() -> Result<()> {
-        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let point = map
-            .symbol_set
-            .add(crate::symbols::PointSymbol::new(
-                crate::Code::new(1, 0, 0),
-                "dot",
-            ))
-            .expect("adds");
+    fn dot() -> PointSymbol {
+        PointSymbol::new(Code::new(1, 0, 0), "dot")
+    }
 
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
+    #[test]
+    fn validate_passes_a_removed_symbol_and_reports_a_foreign_one() {
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let point = map.symbol_set.add(dot()).expect("adds");
+        let foreign = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"))
+            .symbol_set
+            .add(dot())
+            .expect("adds");
+        map.parts
+            .get_mut(0)
+            .expect("a new map has a part")
+            .add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
         assert!(map.validate().is_ok(), "a live handle must validate");
 
         let _removed = map.symbol_set.remove(point);
         assert!(
-            matches!(
-                map.validate(),
-                Err(ValidationError::DanglingObjectSymbol { object_index: 0 })
-            ),
-            "a handle to a removed symbol must not validate"
+            map.validate().is_ok(),
+            "a removed symbol is written as none"
+        );
+
+        map.parts
+            .get_mut(0)
+            .expect("a new map has a part")
+            .add_object(PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
+        assert_eq!(
+            map.validate(),
+            Err(ValidationError::ForeignObjectSymbol { object_index: 1 })
+        );
+    }
+
+    #[test]
+    fn validate_reports_colors_from_another_map() {
+        let mut other = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let spot = other
+            .color_set
+            .add(SpotColor::new("Black", "K", Cmyk::default()));
+
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let _id = map
+            .symbol_set
+            .add(
+                LineSymbol::new(Code::new(2, 0, 0), "line")
+                    .with_color(SymbolColor::Color(spot.into())),
+            )
+            .expect("adds");
+        assert_eq!(
+            map.validate(),
+            Err(ValidationError::ForeignSymbolColor { symbol_index: 0 })
+        );
+
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let _id = map.color_set.add(MixedColor::new(
+            "Grey",
+            vec![ColorComponent {
+                factor: UnitF64::one(),
+                color: spot,
+            }],
+        ));
+        assert_eq!(
+            map.validate(),
+            Err(ValidationError::ForeignColorComponent { color_index: 0 })
+        );
+    }
+
+    #[test]
+    fn writing_refuses_a_foreign_reference_until_it_is_pruned() -> Result<()> {
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let foreign = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"))
+            .symbol_set
+            .add(dot())
+            .expect("adds");
+        map.parts
+            .get_mut(0)
+            .expect("a new map has a part")
+            .add_object(PointObject::new(Some(foreign), Point::new(1.0, 2.0)));
+
+        assert!(matches!(
+            map.write(&mut Vec::new()),
+            Err(Error::ValidationError(
+                ValidationError::ForeignObjectSymbol { object_index: 0 }
+            ))
+        ));
+
+        map.prune_dangling_references();
+        map.write(&mut Vec::new())?;
+        assert_eq!(
+            map.iter_all_objects()
+                .next()
+                .and_then(|object| object.symbol()),
+            None
         );
         Ok(())
     }
 
     #[test]
-    fn an_object_without_a_symbol_validates() -> Result<()> {
-        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
+    fn an_object_without_a_symbol_validates() {
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        map.parts
+            .get_mut(0)
+            .expect("a new map has a part")
+            .add_object(PointObject::new(None, Point::new(1.0, 2.0)));
 
         assert!(map.validate().is_ok());
-        Ok(())
     }
 
-    /// A dangling reference must prune to `None`, never to whatever value later
-    /// takes the removed symbol's place.
+    /// A missing symbol prunes to `None`.
     #[test]
     fn pruning_drops_references_to_removed_symbols() {
         let mut map = Omap::from_standard(Standard::Isom15000);
         let point = map
             .symbol_set
-            .iter_of::<crate::symbols::PointSymbol>()
+            .iter_of::<PointSymbol>()
             .next()
             .map(|symbol| symbol.id())
             .expect("the default map contains a point symbol");
 
-        let part = map
-            .parts
+        map.parts
             .get_mut(0)
-            .expect("the default map has a first part");
-        part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
+            .expect("a new map has a part")
+            .add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
 
         let _removed = map.symbol_set.remove(point);
-        assert!(map.validate().is_err(), "the object now dangles");
+        assert!(map.validate().is_ok(), "a removed symbol is valid");
 
         map.prune_dangling_references();
 
@@ -613,6 +694,62 @@ mod tests {
             "a dangling reference must prune to None"
         );
         assert!(map.validate().is_ok());
+    }
+
+    /// A map with a point object whose symbol was removed, and a removed color
+    /// that a symbol used.
+    fn dangling_map() -> Omap {
+        let mut map = Omap::from_standard(Standard::Isom15000);
+        let point = map
+            .symbol_set
+            .iter_of::<PointSymbol>()
+            .next()
+            .map(|symbol| symbol.id())
+            .expect("the default map contains a point symbol");
+        map.parts
+            .get_mut(0)
+            .expect("a new map has a part")
+            .add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
+        let _removed = map.symbol_set.remove(point);
+        let color = map
+            .color_set
+            .at(0)
+            .expect("the default map has a first color")
+            .id();
+        let _removed = map.color_set.remove(color);
+        assert!(map.dangles());
+        map
+    }
+
+    #[test]
+    fn writing_a_dangling_map_writes_it_as_pruned() -> Result<()> {
+        let map = dangling_map();
+        let mut pruned = map.clone();
+        pruned.prune_dangling_references();
+
+        let mut written = Vec::new();
+        map.write(&mut written)?;
+        let mut expected = Vec::new();
+        pruned.write(&mut expected)?;
+
+        assert_eq!(written, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn writing_leaves_the_map_as_it_was() -> Result<()> {
+        let map = dangling_map();
+
+        map.write(&mut Vec::new())?;
+
+        assert!(map.dangles(), "the map still dangles");
+        assert!(
+            map.iter_all_objects()
+                .last()
+                .is_some_and(|object| object.symbol().is_some()),
+            "the object keeps its handle"
+        );
+        Ok(())
     }
 }
 

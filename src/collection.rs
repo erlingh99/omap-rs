@@ -324,6 +324,12 @@ impl<Id: Handle> Collection<Id> {
         Some(position)
     }
 
+    /// Whether this collection, or one it was cloned from, issued `id`. The
+    /// item may since have been removed.
+    pub fn issued<I: Handle<Item = Id::Item>>(&self, id: I) -> bool {
+        id.key().origin == self.origin
+    }
+
     /// Whether `id` names an item here of its kind.
     pub fn contains<I: Handle<Item = Id::Item>>(&self, id: I) -> bool {
         self.get(id).is_some()
