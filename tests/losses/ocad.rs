@@ -6,9 +6,9 @@ use omap::objects::{
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
-    CombinedAreaSymbol, CombinedLineSymbol, DashStyle, DashSymbol, Element, FillPattern,
+    CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, DashSymbol, Element, FillPattern,
     FramingMode, GroupDashes, JoinStyle, LineSymbol, LineSymbolBorder, MidSymbol,
-    MidSymbolPlacement, PointSymbol, PublicOrPrivateSymbol, ShadowFraming, Symbol, TextSymbol,
+    MidSymbolPlacement, PointSymbol, ShadowFraming, Symbol, TextSymbol,
 };
 use omap::templates::{
     AdjustmentState, ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -213,7 +213,7 @@ fn caps_that_ocad_lacks_are_reported() {
     let framed = CombinedLineSymbol::new(code(), "framed");
     let framed = map.symbol_set.add_combined_line_symbol(framed);
     for width in [1., 2.] {
-        let part = PublicOrPrivateSymbol::Private(line(width));
+        let part = Component::Private(line(width));
         let added = map.symbol_set.add_line_component(framed, part);
         added.expect("is no cycle");
     }
@@ -538,7 +538,7 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
     let combined = set.symbol_set.add_combined_line_symbol(combined);
     for part in [line, double] {
         set.symbol_set
-            .add_line_component(combined, PublicOrPrivateSymbol::Private(part))
+            .add_line_component(combined, Component::Private(part))
             .expect("is a line");
     }
 
@@ -549,11 +549,7 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
     let icon = symbol.custom_icon().expect("has an icon").to_owned();
     assert!(
         symbol
-            .components()
-            .filter_map(|part| match part {
-                PublicOrPrivateSymbol::Private(part) => Some(part),
-                PublicOrPrivateSymbol::Public(_) => None,
-            })
+            .private_components()
             .all(|part| part.custom_icon().is_none())
     );
 
@@ -848,9 +844,9 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     let combined = symbols.add_combined_area_symbol(combined);
     let line = LineSymbol::new(Code::default(), "line").with_color(black);
     for part in [
-        PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(area(Code::default()))),
-        PublicOrPrivateSymbol::Public(own.into()),
-        PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(line)),
+        Component::Private(AreaOrLineSymbol::Area(area(Code::default()))),
+        Component::Public(own.into()),
+        Component::Private(AreaOrLineSymbol::Line(line)),
     ] {
         symbols
             .add_area_component(combined, part)

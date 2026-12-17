@@ -19,7 +19,7 @@ use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
 use crate::ocd::{Error, Result};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, FillPattern, PublicOrPrivateSymbol, Symbol, SymbolId, SymbolSet,
+    AreaOrLineSymbol, AreaSymbol, Component, FillPattern, Symbol, SymbolId, SymbolSet,
 };
 use crate::warning::Warnings;
 
@@ -131,14 +131,12 @@ impl SymbolTraits {
             Symbol::CombinedArea(combined) => combined
                 .components()
                 .filter_map(|part| match part {
-                    PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(area)) => Some(area),
-                    PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(_)) => None,
-                    PublicOrPrivateSymbol::Public(id) => {
-                        match symbols.get((*id).into())?.symbol() {
-                            Symbol::Area(area) => Some(area),
-                            _ => None,
-                        }
-                    }
+                    Component::Private(AreaOrLineSymbol::Area(area)) => Some(area),
+                    Component::Private(AreaOrLineSymbol::Line(_)) => None,
+                    Component::Public(id) => match symbols.get((*id).into())?.symbol() {
+                        Symbol::Area(area) => Some(area),
+                        _ => None,
+                    },
                 })
                 .collect(),
             _ => Vec::new(),

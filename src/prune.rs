@@ -15,8 +15,8 @@ use std::collections::HashSet;
 use crate::colors::{ColorId, ColorKey, MixedColor, SymbolColor};
 use crate::objects::MapObject;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Element, LineSymbol,
-    PointSymbol, PublicOrPrivateSymbol, Symbol, SymbolId, SymbolKey, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component, Element,
+    LineSymbol, PointSymbol, Symbol, SymbolId, SymbolKey, TextSymbol,
 };
 
 /// The handles still present in each set.
@@ -176,11 +176,11 @@ impl Prune for AreaOrLineSymbol {
 
 impl Prune for CombinedAreaSymbol {
     fn prune(&mut self, live: &Live) {
-        self.retain_map_components(|part| match part {
-            PublicOrPrivateSymbol::Public(id) => live.symbol(id).map(PublicOrPrivateSymbol::Public),
-            PublicOrPrivateSymbol::Private(mut symbol) => {
+        self.retain_map_components(|component| match component {
+            Component::Public(id) => live.symbol(id).map(Component::Public),
+            Component::Private(mut symbol) => {
                 symbol.prune(live);
-                Some(PublicOrPrivateSymbol::Private(symbol))
+                Some(Component::Private(symbol))
             }
         });
     }
@@ -188,11 +188,11 @@ impl Prune for CombinedAreaSymbol {
 
 impl Prune for CombinedLineSymbol {
     fn prune(&mut self, live: &Live) {
-        self.retain_map_components(|part| match part {
-            PublicOrPrivateSymbol::Public(id) => live.symbol(id).map(PublicOrPrivateSymbol::Public),
-            PublicOrPrivateSymbol::Private(mut symbol) => {
+        self.retain_map_components(|component| match component {
+            Component::Public(id) => live.symbol(id).map(Component::Public),
+            Component::Private(mut symbol) => {
                 symbol.prune(live);
-                Some(PublicOrPrivateSymbol::Private(symbol))
+                Some(Component::Private(symbol))
             }
         });
     }

@@ -8,8 +8,8 @@ use omap::{
     geo_types::{LineString, Point},
     objects::{LineObject, PointObject},
     symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol,
-        PointSymbol, PublicOrPrivateSymbol, TextSymbol,
+        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component,
+        LineSymbol, PointSymbol, TextSymbol,
     },
 };
 
@@ -58,14 +58,14 @@ pub fn sample_map() -> TestResult<Omap> {
 
     let combined_line =
         symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(501, 0, 0), "Road"));
-    symbols.add_line_component(combined_line, PublicOrPrivateSymbol::Public(line.into()))?;
+    symbols.add_line_component(combined_line, Component::Public(line.into()))?;
 
     let combined_area =
         symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::new(301, 0, 0), "Lake"));
-    symbols.add_area_component(combined_area, PublicOrPrivateSymbol::Public(area.into()))?;
+    symbols.add_area_component(combined_area, Component::Public(area.into()))?;
     symbols.add_area_component(
         combined_area,
-        PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(
+        Component::Private(AreaOrLineSymbol::Line(
             LineSymbol::new(Code::new(301, 1, 0), "Bank line")
                 .with_color(SymbolColor::Color(brown)),
         )),

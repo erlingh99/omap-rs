@@ -70,7 +70,7 @@ impl LineSymbol {
     common_accessors!(field);
     common_accessors!(properties);
 
-    /// Set the line colour (builder-style).
+    /// Set the line color (builder-style).
     pub fn with_color(mut self, color: SymbolColor) -> Self {
         self.color = color;
         self

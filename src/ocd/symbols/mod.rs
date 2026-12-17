@@ -25,9 +25,7 @@ use crate::objects::{HorizontalAlign, VerticalAlign};
 use crate::ocd::Result;
 use crate::ocd::colors::ColorNumbers;
 use crate::ocd::file::{IndexEntry, OcdFile};
-use crate::symbols::{
-    CapStyle, JoinStyle, PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolId, SymbolSet,
-};
+use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
 use crate::warning::{Warning, Warnings};
 pub use line::is_dashed;
 pub use point::is_empty;
@@ -241,7 +239,7 @@ fn resolve(symbols: &mut SymbolSet, id: SymbolId, named: Option<SymbolId>) -> bo
     let line = named.and_then(|id| symbols.get(id)?.as_line_path());
     if let (Some(line), Some(Symbol::CombinedArea(combined))) = (line, symbols.get_mut(id)) {
         // The border is a line, so this makes no cycle.
-        combined.push_component(PublicOrPrivateSymbol::Public(line.into()));
+        combined.push_component(Component::Public(line.into()));
     }
     line.is_some()
 }

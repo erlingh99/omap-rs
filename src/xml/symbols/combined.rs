@@ -6,15 +6,15 @@ use quick_xml::{Reader, Writer};
 use super::SymbolPosition;
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, LineSymbol, PathSymbolId,
-    PublicOrPrivateSymbol, SymbolCommon, SymbolId, SymbolSet,
+    AreaOrLineSymbol, AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component,
+    LineSymbol, Shape, SymbolCommon, SymbolSet,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
-/// A symbol a combined symbol can have as a private component.
-pub(in crate::xml) trait WritePrivate {
+/// A private component, as the format writes it.
+pub(in crate::xml) trait PrivatePart {
     fn write_part<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -22,7 +22,7 @@ pub(in crate::xml) trait WritePrivate {
     ) -> Result<()>;
 }
 
-impl WritePrivate for AreaOrLineSymbol {
+impl PrivatePart for AreaOrLineSymbol {
     fn write_part<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -35,7 +35,7 @@ impl WritePrivate for AreaOrLineSymbol {
     }
 }
 
-impl WritePrivate for LineSymbol {
+impl PrivatePart for LineSymbol {
     fn write_part<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -45,7 +45,7 @@ impl WritePrivate for LineSymbol {
     }
 }
 
-impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
+impl<S: Shape> CombinedSymbol<S> {
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -53,22 +53,22 @@ impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
         color_set: &ColorSet,
     ) -> Result<()>
     where
-        Private: WritePrivate,
+        S::Private: PrivatePart,
     {
         let mut cs = BytesStart::new("combined_symbol");
-        cs.push_attribute(("parts", self.parts.len().to_string().as_str()));
+        cs.push_attribute(("parts", self.components.len().to_string().as_str()));
         writer.write_event(Event::Start(cs))?;
 
-        for part in &self.parts {
-            match part {
-                PublicOrPrivateSymbol::Public(id) => {
+        for component in &self.components {
+            match component {
+                Component::Public(id) => {
                     let sym_index = symbol_set.file_index(Some(*id));
                     writer.write_event(Event::Empty(
                         BytesStart::new("part")
                             .with_attributes([("symbol", sym_index.to_string().as_str())]),
                     ))?;
                 }
-                PublicOrPrivateSymbol::Private(symbol) => {
+                Component::Private(symbol) => {
                     writer.write_event(Event::Start(
                         BytesStart::new("part").with_attributes([("private", "true")]),
                     ))?;
@@ -90,7 +90,7 @@ impl CombinedAreaSymbol {
         attributes: SymbolCommon,
     ) -> Result<(Self, Vec<usize>)> {
         let mut common = attributes;
-        let mut parts: Vec<PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>> = Vec::new();
+        let mut components: Vec<Component<AreaShape>> = Vec::new();
         let mut public_component_ids: Vec<usize> = Vec::new();
 
         let mut buf = Vec::new();
@@ -104,11 +104,11 @@ impl CombinedAreaSymbol {
                     "part" => {
                         let is_private = try_get_attr_raw(&e, "private")?.unwrap_or(false);
                         if is_private {
-                            let sym = Self::parse_private_part(reader, color_set)?;
-                            parts.push(PublicOrPrivateSymbol::Private(sym));
+                            let sym = Self::parse_private_component(reader, color_set)?;
+                            components.push(Component::Private(sym));
                         } else {
                             let symbol_index = try_get_attr_raw::<i32>(&e, "symbol")?;
-                            // Mapper writes -1 for unknown or empty public parts.
+                            // Mapper writes -1 for unknown or empty public components.
                             if let Some(symbol_index) = symbol_index.filter(|&id| id >= 0) {
                                 public_component_ids.push(symbol_index as usize);
                             }
@@ -127,10 +127,10 @@ impl CombinedAreaSymbol {
             }
         }
 
-        Ok((Self { common, parts }, public_component_ids))
+        Ok((Self { common, components }, public_component_ids))
     }
 
-    fn parse_private_part<R: std::io::BufRead>(
+    fn parse_private_component<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &ColorSet,
     ) -> Result<AreaOrLineSymbol> {
@@ -163,15 +163,15 @@ impl CombinedAreaSymbol {
                             return Ok(AreaOrLineSymbol::Area(area));
                         }
                         _ => {
-                            return Err(Error::UnknownPrivatePartSymbolType(sym_type));
+                            return Err(Error::UnknownPrivateComponentSymbolType(sym_type));
                         }
                     }
                 }
                 Event::End(e) if e.local_name().as_ref() == "part" => {
-                    return Err(Error::EmptyPrivatePart);
+                    return Err(Error::EmptyPrivateComponent);
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::PrivatePart));
+                    return Err(Error::UnexpectedEof(Section::PrivateComponent));
                 }
                 _ => {}
             }
@@ -186,7 +186,7 @@ impl CombinedAreaSymbol {
                     return Ok(());
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::SkippedPart));
+                    return Err(Error::UnexpectedEof(Section::SkippedComponent));
                 }
                 _ => {}
             }

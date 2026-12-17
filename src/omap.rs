@@ -1,20 +1,13 @@
-use std::num::NonZeroU32;
-
-use crate::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
-
+use crate::colors::ColorSet;
+use crate::geo_referencing::{GeoRef, MapTransform};
+use crate::objects::MapObject;
+use crate::parts::{MapPart, MapParts};
+use crate::symbols::{Component, Symbol, SymbolId, SymbolSet};
+use crate::templates::Templates;
+use crate::view::View;
+use crate::{Result, ValidationError};
 use geo_types::Coord;
-
-use crate::{
-    colors::ColorSet,
-    geo_referencing::{GeoRef, MapTransform},
-    objects::MapObject,
-    parts::MapPart,
-    parts::MapParts,
-    symbols::SymbolSet,
-    templates::Templates,
-    view::View,
-    {Result, ValidationError},
-};
+use std::num::NonZeroU32;
 
 /// All objects are in map coordinates i.e given in mm of paper
 /// relative the ref point with positive y towards the magnetic north
@@ -172,16 +165,16 @@ impl Omap {
             let components: Vec<Option<SymbolId>> = match symbol {
                 Symbol::CombinedArea(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 _ => continue,

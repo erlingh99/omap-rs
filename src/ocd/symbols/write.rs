@@ -27,7 +27,7 @@ use crate::ocd::units::to_units;
 use crate::ocd::{Error, Result};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CapStyle, CombinedAreaSymbol, CombinedLineSymbol,
-    LineSymbol, LineSymbolBorder, PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolId, SymbolSet,
+    Component, LineSymbol, LineSymbolBorder, Symbol, SymbolCommon, SymbolId, SymbolSet,
 };
 use crate::warning::Warnings;
 use crate::{Code, Omap};
@@ -242,17 +242,17 @@ pub fn write_symbols(
 
 fn parts_of_area(combined: &CombinedAreaSymbol) -> Vec<Part<'_>> {
     let parts = combined.components().map(|part| match part {
-        PublicOrPrivateSymbol::Public(id) => Part::Public((*id).into()),
-        PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(area)) => Part::Area(area),
-        PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(line)) => Part::Line(line),
+        Component::Public(id) => Part::Public((*id).into()),
+        Component::Private(AreaOrLineSymbol::Area(area)) => Part::Area(area),
+        Component::Private(AreaOrLineSymbol::Line(line)) => Part::Line(line),
     });
     parts.collect()
 }
 
 fn parts_of_line(combined: &CombinedLineSymbol) -> Vec<Part<'_>> {
     let parts = combined.components().map(|part| match part {
-        PublicOrPrivateSymbol::Public(id) => Part::Public((*id).into()),
-        PublicOrPrivateSymbol::Private(line) => Part::Line(line),
+        Component::Public(id) => Part::Public((*id).into()),
+        Component::Private(line) => Part::Line(line),
     });
     parts.collect()
 }

@@ -5,9 +5,9 @@ use crate::arena::Arena;
 use crate::{
     Code, Error, Result,
     symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
-        PublicOrPrivateSymbol, SymbolId, SymbolRef, TextSymbol,
+        AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
+        CombinedLineSymbolId, Component, LineShape, LineSymbol, PathSymbolId, PointSymbol,
+        SymbolId, SymbolRef, TextSymbol,
     },
 };
 
@@ -276,9 +276,9 @@ impl SymbolSet {
     pub fn add_area_component(
         &mut self,
         target: CombinedAreaSymbolId,
-        component: PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>,
+        component: Component<AreaShape>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(public) = &component
             && self.would_cycle(target.into(), *public)
         {
             return Err(Error::CyclicSymbolDefinition);
@@ -299,9 +299,9 @@ impl SymbolSet {
     pub fn add_line_component(
         &mut self,
         target: CombinedLineSymbolId,
-        component: PublicOrPrivateSymbol<LinePathSymbolId, LineSymbol>,
+        component: Component<LineShape>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(public) = &component
             && self.would_cycle(target.into(), (*public).into())
         {
             return Err(Error::CyclicSymbolDefinition);

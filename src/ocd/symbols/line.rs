@@ -19,9 +19,9 @@ use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::length;
 use crate::symbols::{
-    BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, DashStyle, DashSymbol, GroupDashes,
-    JoinStyle, LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, PointSymbol,
-    PublicOrPrivateSymbol, Symbol, SymbolCommon,
+    BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, DashSymbol,
+    GroupDashes, JoinStyle, LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement,
+    PointSymbol, Symbol, SymbolCommon,
 };
 use crate::{Code, NonNegativeF64};
 
@@ -80,7 +80,7 @@ impl Reader<'_> {
             part.common.is_hidden = false;
             part.common.is_protected = false;
             part.common.custom_icon = None;
-            combined.push_component(PublicOrPrivateSymbol::Private(part));
+            combined.push_component(Component::Private(part));
         }
         Ok(combined.into())
     }

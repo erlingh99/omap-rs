@@ -18,8 +18,8 @@ use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::{length, radians, to_tenths_of_degree};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, ClippingOption, CombinedAreaSymbol, FillPattern,
-    PublicOrPrivateSymbol, SymbolCommon,
+    AreaOrLineSymbol, AreaSymbol, ClippingOption, CombinedAreaSymbol, Component, FillPattern,
+    SymbolCommon,
 };
 use crate::{Code, NonNegativeF64};
 
@@ -79,7 +79,7 @@ impl Reader<'_> {
         combined.common = common;
         // The icon is that of the whole.
         area.common.custom_icon = None;
-        combined.push_component(PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(area)));
+        combined.push_component(Component::Private(AreaOrLineSymbol::Area(area)));
         let mut read = ReadSymbol::new(combined);
         read.refers_to = Some(tail.border_symbol);
         Ok(read)
