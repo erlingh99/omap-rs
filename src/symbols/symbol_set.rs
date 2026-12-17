@@ -11,9 +11,9 @@ use crate::{
     Code, Error, OmapSection, Result,
     colors::ColorSet,
     symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
-        PublicOrPrivateSymbol, SymbolId, SymbolRef, TextSymbol,
+        AreaOrLineSymbol, AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId,
+        CombinedLineSymbol, CombinedLineSymbolId, Component, LineShape, LineSymbol, PathSymbolId,
+        PointSymbol, SymbolId, SymbolRef, TextSymbol,
     },
     utils::{try_get_attr, try_get_attr_raw},
 };
@@ -290,9 +290,9 @@ impl SymbolSet {
     pub fn add_area_component(
         &mut self,
         target: CombinedAreaSymbolId,
-        component: PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>,
+        component: Component<AreaShape>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(public) = &component
             && self.would_cycle(target.into(), *public)
         {
             return Err(Error::CyclicSymbolDefinition);
@@ -313,9 +313,9 @@ impl SymbolSet {
     pub fn add_line_component(
         &mut self,
         target: CombinedLineSymbolId,
-        component: PublicOrPrivateSymbol<LinePathSymbolId, LineSymbol>,
+        component: Component<LineShape>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(public) = &component
             && self.would_cycle(target.into(), (*public).into())
         {
             return Err(Error::CyclicSymbolDefinition);
@@ -408,13 +408,13 @@ impl SymbolSet {
             .ok_or(Error::SymbolCountMismatch)?;
 
         // The format has no combined line symbol, so one arrives as a combined area
-        // symbol that references only lines. Only private parts are populated yet.
+        // symbol that references only lines. Only private components are populated yet.
         let mut candidate_indices: Vec<usize> = Vec::new();
         for (i, symbol) in symbols.iter().enumerate() {
             if let Symbol::CombinedArea(combined) = symbol {
-                let has_private_area = combined.components().any(|p| {
-                    matches!(p, PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(_)))
-                });
+                let has_private_area = combined
+                    .components()
+                    .any(|p| matches!(p, Component::Private(AreaOrLineSymbol::Area(_))));
                 if has_private_area {
                     continue;
                 }
@@ -454,12 +454,12 @@ impl SymbolSet {
             };
             let mut converted = CombinedLineSymbol::new(Code::default(), String::new());
             *converted.common_mut() = std::mem::take(combined.common_mut());
-            let part_count = combined.components().count();
-            for _ in 0..part_count {
-                if let Some(PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(line))) =
+            let component_count = combined.components().count();
+            for _ in 0..component_count {
+                if let Some(Component::Private(AreaOrLineSymbol::Line(line))) =
                     combined.remove_component(0)
                 {
-                    converted.push_component(PublicOrPrivateSymbol::Private(line));
+                    converted.push_component(Component::Private(line));
                 }
             }
             symbols[idx] = Symbol::CombinedLine(Box::new(converted));
@@ -491,12 +491,12 @@ impl SymbolSet {
                     let Some(path) = component.as_path() else {
                         return Err(Error::CombinedSymbolContainsPointOrText(kind));
                     };
-                    symbol_set.add_area_component(target, PublicOrPrivateSymbol::Public(path))?;
+                    symbol_set.add_area_component(target, Component::Public(path))?;
                 } else if let Some(target) = combined_line {
                     let Some(line) = component.as_line_path() else {
                         return Err(Error::CombinedLineSymbolContainsNonLine(kind));
                     };
-                    symbol_set.add_line_component(target, PublicOrPrivateSymbol::Public(line))?;
+                    symbol_set.add_line_component(target, Component::Public(line))?;
                 } else {
                     return Err(Error::ComponentsInNonCombinedSymbol);
                 }

@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 #[cfg(feature = "geo_ref")]
 use crate::geo_referencing::CrsType;
-use crate::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
+use crate::symbols::{Component, Symbol, SymbolId};
 
 use geo_types::Coord;
 
@@ -392,16 +392,16 @@ impl Omap {
             let components: Vec<Option<SymbolId>> = match symbol {
                 Symbol::CombinedArea(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 _ => continue,

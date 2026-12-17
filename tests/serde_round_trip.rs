@@ -37,7 +37,7 @@ struct ReferenceGraph {
 }
 
 fn reference_graph(map: &Omap) -> ReferenceGraph {
-    use omap::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
+    use omap::symbols::{Component, Symbol, SymbolId};
 
     let colors = map
         .color_set
@@ -81,16 +81,16 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
             let ids: Vec<Option<SymbolId>> = match symbol {
                 Symbol::CombinedArea(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => Some(SymbolId::from(*id)),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 _ => return None,

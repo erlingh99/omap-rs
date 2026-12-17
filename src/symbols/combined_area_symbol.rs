@@ -1,11 +1,11 @@
 use quick_xml::{Reader, events::Event};
 
-use super::{AreaSymbol, CombinedAreaSymbol, LineSymbol, PublicOrPrivateSymbol, SymbolCommon};
+use super::{AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, SymbolCommon};
 use crate::{
     Error, OmapSection, Result,
-    colors::{ColorId, ColorSet},
+    colors::ColorSet,
     notes,
-    symbols::{AreaOrLineSymbol, PathSymbolId, Symbol, SymbolId, SymbolSet},
+    symbols::{AreaOrLineSymbol, AreaShape, Symbol, SymbolId, SymbolSet},
     utils::{parse_attr, parse_attr_raw, try_get_attr_raw},
 };
 
@@ -16,9 +16,9 @@ impl CombinedAreaSymbol {
     /// longer in the set contributes nothing.
     pub fn minimum_area(&self, symbol_set: &SymbolSet) -> f64 {
         let mut min = f64::MAX;
-        for part in self.components() {
-            let area = match part {
-                PublicOrPrivateSymbol::Public(id) => match symbol_set
+        for component in self.components() {
+            let area = match component {
+                Component::Public(id) => match symbol_set
                     .get(SymbolId::from(*id))
                     .map(|symbol| symbol.symbol())
                 {
@@ -26,10 +26,8 @@ impl CombinedAreaSymbol {
                     Some(Symbol::CombinedArea(symbol)) => symbol.minimum_area(symbol_set),
                     _ => 0.,
                 },
-                PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(symbol)) => {
-                    symbol.minimum_area.get()
-                }
-                PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(_)) => 0.,
+                Component::Private(AreaOrLineSymbol::Area(symbol)) => symbol.minimum_area.get(),
+                Component::Private(AreaOrLineSymbol::Line(_)) => 0.,
             };
             if area > 0. {
                 min = min.min(area);
@@ -38,21 +36,13 @@ impl CombinedAreaSymbol {
         if min == f64::MAX { 0. } else { min }
     }
 
-    /// Every color used in this symbol definition.
-    ///
-    /// Takes the [`SymbolSet`] that owns the public components. A component no
-    /// longer in the set contributes no colors.
-    pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        self.component_colors(symbol_set)
-    }
-
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &ColorSet,
         attributes: SymbolCommon,
     ) -> Result<(Self, Vec<usize>)> {
         let mut common = attributes;
-        let mut parts: Vec<PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>> = Vec::new();
+        let mut components: Vec<Component<AreaShape>> = Vec::new();
         let mut public_component_ids: Vec<usize> = Vec::new();
 
         let mut buf = Vec::new();
@@ -66,11 +56,11 @@ impl CombinedAreaSymbol {
                     "part" => {
                         let is_private = try_get_attr_raw(&e, "private")?.unwrap_or(false);
                         if is_private {
-                            let sym = Self::parse_private_part(reader, color_set)?;
-                            parts.push(PublicOrPrivateSymbol::Private(sym));
+                            let sym = Self::parse_private_component(reader, color_set)?;
+                            components.push(Component::Private(sym));
                         } else {
                             let symbol_index = try_get_attr_raw::<i32>(&e, "symbol")?;
-                            // Mapper writes -1 for unknown or empty public parts.
+                            // Mapper writes -1 for unknown or empty public components.
                             if let Some(symbol_index) = symbol_index.filter(|&id| id >= 0) {
                                 public_component_ids.push(symbol_index as usize);
                             }
@@ -89,10 +79,13 @@ impl CombinedAreaSymbol {
             }
         }
 
-        Ok((Self::from_parts(common, parts), public_component_ids))
+        Ok((
+            Self::from_components(common, components),
+            public_component_ids,
+        ))
     }
 
-    fn parse_private_part<R: std::io::BufRead>(
+    fn parse_private_component<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &ColorSet,
     ) -> Result<AreaOrLineSymbol> {
@@ -125,15 +118,15 @@ impl CombinedAreaSymbol {
                             return Ok(AreaOrLineSymbol::Area(area));
                         }
                         _ => {
-                            return Err(Error::UnknownPrivatePartSymbolType(sym_type));
+                            return Err(Error::UnknownPrivateComponentSymbolType(sym_type));
                         }
                     }
                 }
                 Event::End(e) if e.local_name().as_ref() == "part" => {
-                    return Err(Error::EmptyPrivatePart);
+                    return Err(Error::EmptyPrivateComponent);
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::PrivatePart));
+                    return Err(Error::UnexpectedEof(OmapSection::PrivateComponent));
                 }
                 _ => {}
             }
@@ -148,7 +141,7 @@ impl CombinedAreaSymbol {
                     return Ok(());
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::SkippedPart));
+                    return Err(Error::UnexpectedEof(OmapSection::SkippedComponent));
                 }
                 _ => {}
             }
