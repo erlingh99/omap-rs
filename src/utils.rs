@@ -24,7 +24,7 @@ pub struct Code {
 
 impl Code {
     /// Construct a new Code. Trailing zeros are left out when it is displayed.
-    pub fn new(major: u16, minor: u16, patch: u16) -> Self {
+    pub const fn new(major: u16, minor: u16, patch: u16) -> Self {
         Self {
             major,
             minor,
