@@ -264,7 +264,7 @@ impl Template {
                 common,
                 crs_spec: georeferencing.crs_spec,
             }),
-            _ => return Err(Error::TemplateError),
+            _ => return Err(Error::UnknownTemplateType(template_type)),
         };
         Ok(template)
     }
@@ -537,7 +537,13 @@ impl Matrix3x3 {
             }
         }
 
-        Ok(values.try_into().ok().map(Self))
+        if values.is_empty() {
+            return Ok(None);
+        }
+        let values = values
+            .try_into()
+            .map_err(|_not_nine: Vec<f64>| Error::TemplateError)?;
+        Ok(Some(Self(values)))
     }
 
     /// Writes a `<matrix>`, which is empty if there is none.

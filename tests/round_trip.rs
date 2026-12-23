@@ -20,6 +20,7 @@ use std::{
     fmt::Write as _,
 };
 
+use omap::xml::{Error, Section};
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
@@ -323,6 +324,49 @@ fn writing_what_was_written_gives_the_same_bytes() {
         let first = write(file);
         assert!(write(&first) == first);
     }
+}
+
+/// Reading them as defaults would lose them when the map is written.
+#[test]
+fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let read = |file: &str| omap::xml::read(file.as_bytes());
+
+    let unknown = file.replace("OgrTemplate", "NewTemplate");
+    assert!(matches!(
+        read(&unknown),
+        Err(Error::UnknownTemplateType(name)) if name == "NewTemplate"
+    ));
+    let short_matrix = file.replacen("<element ", "<x ", 1);
+    assert!(matches!(read(&short_matrix), Err(Error::TemplateError)));
+    for (cut_at, section) in [
+        ("<templates count=\"5\"", Section::Map),
+        ("<defaults", Section::Templates),
+        ("<grid", Section::View),
+        ("<map opacity", Section::View),
+        ("<ref template", Section::View),
+    ] {
+        let (cut, _) = file.split_once(cut_at).expect("is in the file");
+        assert!(
+            matches!(read(cut), Err(Error::UnexpectedEof(found)) if found == section),
+            "cut at {cut_at}"
+        );
+    }
+
+    let with_notes = |notes: &str| {
+        let (before, rest) = file.split_once("<notes>").expect("has notes");
+        let (_, after) = rest.split_once("</notes>").expect("has notes");
+        read(&format!("{before}<notes>{notes}</notes>{after}")).map(|map| map.notes)
+    };
+    assert_eq!(
+        with_notes("a<!-- not this -->b<![CDATA[<c>]]>&amp;").expect("reads"),
+        "ab<c>&"
+    );
+    assert!(matches!(with_notes("&nope;"), Err(Error::EscapeError(_))));
+    assert!(matches!(with_notes("a<b>c</b>"), Err(Error::ElementInText)));
+
+    let without = file.replace("<notes>", "<x>").replace("</notes>", "</x>");
+    assert!(read(&without).is_ok(), "notes can be left out");
 }
 
 /// Real maps, which cannot be checked in.

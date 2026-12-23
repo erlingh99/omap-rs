@@ -39,7 +39,7 @@ That projection is compiled by `create_transform`, so hold on to the transform i
 
 ## Reading and writing
 
-Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers may be written differently, such as `0.35` for `0.350`. Notes, templates or view settings that cannot be read are replaced by defaults, and paths of a single point are left out.
+Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers may be written differently, such as `0.35` for `0.350`. Paths of a single point are left out. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
 
 To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` files and run `cargo test --test round_trip`.
 

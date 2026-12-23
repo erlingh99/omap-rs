@@ -61,24 +61,19 @@ impl format::Format for Xml {
 
 /// Reads a map in the `OpenOrienteering` Mapper XML format.
 ///
-/// Parsing is intentionally permissive for some sections.
-/// This function falls back to sensible defaults
-/// for `notes`, `templates`, or `view`
-/// if those sections cannot be parsed
-///
 /// The `undo`, `redo` and `print` sections of the file are ignored. So is a
 /// path of a single point, and a line or area object without any other, and the
-/// mark for gaps in a path, which Mapper only uses while it draws. A
-/// value in the templates or the view that cannot be read gets its default.
+/// mark for gaps in a path, which Mapper only uses while it draws. Most
+/// values in the templates or the view that cannot be read get their default.
 /// Everything else is kept when written.
 ///
-/// The core sections `georeferencing`, `colors`, `symbols`, and `parts`
-/// must still parse successfully or else loading fails.
+/// The sections `georeferencing`, `colors`, `symbols` and `parts` are required.
+/// `notes`, `templates` and `view` can be left out.
 ///
 /// # Errors
 ///
-/// Returns an error if `georeferencing`, `colors`, `symbols` or `parts`
-/// cannot be parsed.
+/// Returns an error if a required section is missing, any section cannot be
+/// parsed, or the file ends too early.
 pub fn read(reader: impl Read) -> Result<Omap> {
     let mut reader = Reader::from_reader(BufReader::new(reader));
     reader.config_mut().expand_empty_elements = true;
@@ -98,7 +93,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
             Event::Decl(dec) => XmlDeclaration::parse(dec)?,
             Event::Start(bytes_start) => match bytes_start.local_name().as_ref() {
                 "map" => OmapVersion::parse(&bytes_start)?,
-                "notes" => notes = read_text(&mut reader).unwrap_or_default(),
+                "notes" => notes = read_text(&mut reader)?,
                 "georeferencing" => georef = Some(GeoRef::parse(&mut reader, &bytes_start)?),
                 "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
                 "symbols" => {
@@ -122,11 +117,10 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                     }
                 }
                 "templates" => {
-                    templates = Templates::parse(&mut reader, &bytes_start).unwrap_or_default();
+                    templates = Templates::parse(&mut reader, &bytes_start)?;
                 }
                 "view" => {
-                    view =
-                        View::parse(&mut reader, &bytes_start, &mut templates).unwrap_or_default();
+                    view = View::parse(&mut reader, &bytes_start, &mut templates)?;
                 }
                 _ => (),
             },
@@ -135,7 +129,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                     break;
                 }
             }
-            Event::Eof => break,
+            Event::Eof => return Err(Error::UnexpectedEof(Section::Map)),
             _ => (),
         }
     }

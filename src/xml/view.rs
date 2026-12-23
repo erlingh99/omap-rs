@@ -12,7 +12,7 @@ use crate::utils::UnitF64;
 use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
 use crate::xml::attrs::{parse_attr_raw, try_get_attr_raw};
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{Error, Result};
+use crate::xml::{Error, Result, Section};
 
 impl TemplateVisibility {
     fn parse_map_attrs(bs: &BytesStart<'_>) -> Self {
@@ -209,7 +209,7 @@ impl View {
                     _ => {}
                 },
                 Event::End(be) if be.local_name().as_ref() == "view" => break,
-                Event::Eof => break,
+                Event::Eof => return Err(Error::UnexpectedEof(Section::View)),
                 _ => {}
             }
         }
@@ -262,7 +262,7 @@ impl View {
                     _ => {}
                 },
                 Event::End(be) if be.local_name().as_ref() == "map_view" => break,
-                Event::Eof => break,
+                Event::Eof => return Err(Error::UnexpectedEof(Section::View)),
                 _ => {}
             }
         }
@@ -285,7 +285,7 @@ impl View {
                     }
                 }
                 Event::End(be) if be.local_name().as_ref() == "templates" => break,
-                Event::Eof => break,
+                Event::Eof => return Err(Error::UnexpectedEof(Section::View)),
                 _ => {}
             }
         }
