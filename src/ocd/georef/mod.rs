@@ -92,12 +92,15 @@ fn locate(georef: &mut GeoRef, warnings: &mut Warnings) {
     if matches!(georef.crs_type, CrsType::Local) {
         return;
     }
-    // The declination this finds is today's, and is not used.
+    // Only the declination depends on the date, and it is not used.
+    const DATE: chrono::NaiveDate =
+        chrono::NaiveDate::from_ymd_opt(2025, 1, 1).expect("it is a date");
     match GeoRef::initialize(
         georef.projected_ref_point,
         georef.crs_type.clone(),
         0.,
         georef.scale_denominator,
+        DATE,
     ) {
         Ok(located) => {
             let grivation = georef.grivation_deg();

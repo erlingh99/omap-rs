@@ -307,7 +307,7 @@ impl References for TextSymbol {
         match &self.framing_mode {
             Some(FramingMode::LineFraming(framing)) => framing.color.references(visit),
             Some(FramingMode::ShadowFraming(framing)) => framing.color.references(visit),
-            Some(FramingMode::NoFraming) | None => (),
+            None => (),
         }
     }
 
@@ -319,7 +319,7 @@ impl References for TextSymbol {
         match &mut self.framing_mode {
             Some(FramingMode::LineFraming(framing)) => framing.color.prune(live),
             Some(FramingMode::ShadowFraming(framing)) => framing.color.prune(live),
-            Some(FramingMode::NoFraming) | None => (),
+            None => (),
         }
     }
 }

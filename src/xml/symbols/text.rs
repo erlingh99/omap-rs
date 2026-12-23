@@ -77,15 +77,15 @@ impl TextSymbol {
                         let fc = try_get_attr_raw(&e, "color")?.unwrap_or(-1);
                         let framing_color = SymbolColor::from_index(fc, color_set);
                         let mode = try_get_attr_raw(&e, "mode")?.unwrap_or(0);
-                        framing_mode = Some(match mode {
+                        framing_mode = match mode {
                             1 => {
                                 let half_width = NonNegativeF64::from_file_value(
                                     try_get_attr_raw(&e, "line_half_width")?.unwrap_or(0),
                                 );
-                                FramingMode::LineFraming(LineFraming {
+                                Some(FramingMode::LineFraming(LineFraming {
                                     color: framing_color,
                                     framing_line_half_width: half_width,
-                                })
+                                }))
                             }
                             2 => {
                                 // y down in the file, like the objects' coordinates.
@@ -93,13 +93,13 @@ impl TextSymbol {
                                     x: try_get_attr_raw(&e, "shadow_x_offset")?.unwrap_or(0),
                                     y: try_get_attr_raw(&e, "shadow_y_offset")?.unwrap_or(0),
                                 };
-                                FramingMode::ShadowFraming(ShadowFraming {
+                                Some(FramingMode::ShadowFraming(ShadowFraming {
                                     color: framing_color,
                                     shadow_offset: from_file_coords(offset),
-                                })
+                                }))
                             }
-                            _ => FramingMode::NoFraming,
-                        });
+                            _ => None,
+                        };
                     }
                     "line_below" => {
                         let lc = try_get_attr_raw(&e, "color")?.unwrap_or(-1);
@@ -198,7 +198,6 @@ impl TextSymbol {
 
         if let Some(fm) = &self.framing_mode {
             match fm {
-                FramingMode::NoFraming => {}
                 FramingMode::LineFraming(lf) => {
                     writer.write_event(Event::Empty(
                         BytesStart::new("framing").with_attributes([

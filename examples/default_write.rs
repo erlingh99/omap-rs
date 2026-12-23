@@ -46,6 +46,7 @@ fn main() -> omap::Result<()> {
             proj_center,
             CrsType::Epsg(crs_epsg_code),
             map_center_elevation_meters,
+            chrono::Local::now().date_naive(),
         )?
     };
     #[cfg(not(feature = "geo_ref"))]

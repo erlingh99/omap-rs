@@ -397,7 +397,7 @@ impl Writer<'_> {
                     written.line_width = units_u16(framing.framing_line_half_width.get());
                 }
             }
-            Some(FramingMode::NoFraming) | None => (),
+            None => (),
         }
         written
     }

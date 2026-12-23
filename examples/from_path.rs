@@ -95,6 +95,7 @@ fn main() -> omap::Result<()> {
             map.geo_referencing.crs_type.clone(),
             2_469.,
             map.geo_referencing.scale_denominator,
+            chrono::Local::now().date_naive(),
         )
         .expect("the example map can be georeferenced at the new center");
 

@@ -8,12 +8,9 @@ use crate::{
 };
 
 /// The framing mode for a text symbol.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramingMode {
-    /// No framing.
-    #[default]
-    NoFraming,
     /// An outline framing around each character.
     LineFraming(LineFraming),
     /// A shadow behind the text.
@@ -24,7 +21,6 @@ impl FramingMode {
     /// Get the numeric identifier for this framing mode.
     pub fn id(&self) -> u8 {
         match self {
-            Self::NoFraming => 0,
             Self::LineFraming(_) => 1,
             Self::ShadowFraming(_) => 2,
         }
@@ -89,7 +85,7 @@ pub struct TextSymbol {
     pub font_size: NonNegativeF64,
     /// Spacing between paragraphs in mm.
     pub paragraph_spacing: f64,
-    /// The framing mode (outline, shadow, or none).
+    /// The framing mode (outline or shadow), or `None` for no framing.
     pub framing_mode: Option<FramingMode>,
 
     /// is the text allowed to be rotated

@@ -14,7 +14,7 @@ pub mod objects;
 #[cfg(feature = "ocd")]
 pub mod ocd;
 /// The top-level OMAP document type.
-pub mod omap;
+mod omap;
 /// Map parts (layers) and their contained objects.
 pub mod parts;
 mod references;
@@ -29,8 +29,9 @@ mod warning;
 #[cfg(feature = "xml")]
 pub mod xml;
 
-use std::fmt::Debug;
-
+/// Re-export `chrono` for the dates [`geo_referencing::GeoRef::initialize`] takes
+#[cfg(feature = "geo_ref")]
+pub use chrono;
 pub use format::Format;
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
