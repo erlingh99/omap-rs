@@ -224,8 +224,9 @@ impl Omap {
         Ok(())
     }
 
-    /// Removes references to colors, symbols and parts that are not in the map,
-    /// whether removed or from another map, as Mapper does:
+    /// Removes references to colors, symbols and parts that are not in the
+    /// map, whether removed or from another map, and to those that changed to a
+    /// kind that cannot be used there, as Mapper does:
     ///
     /// - a missing color becomes [`crate::colors::SymbolColor::NoColor`];
     /// - a missing symbol becomes `None`;
@@ -247,7 +248,10 @@ impl Omap {
     /// or object refers into another map's colors or symbols, and no combined
     /// symbol contains itself.
     ///
-    /// A reference to a removed color or symbol passes. It is written as none.
+    /// A reference to a removed color or symbol passes, as does one to a symbol
+    /// that changed to another kind. It is written as none. Clones count as the
+    /// same map, so a reference to what was added to a clone only is one to
+    /// something removed.
     ///
     /// # Errors
     ///
@@ -263,10 +267,10 @@ impl Omap {
         }
         for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
             match symbol.first_foreign(&live) {
-                Some(Reference::Color(_)) => {
+                Some(Reference::Color(..)) => {
                     return Err(ValidationError::ForeignSymbolColor { symbol_index });
                 }
-                Some(Reference::Symbol(_)) => {
+                Some(Reference::Symbol(..)) => {
                     return Err(ValidationError::ForeignSymbolReference { symbol_index });
                 }
                 None => (),

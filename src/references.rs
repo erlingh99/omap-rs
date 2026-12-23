@@ -1,10 +1,11 @@
 //! The references a map value holds to colors and symbols.
 //!
 //! Every value that can name a color or a symbol says which ones through
-//! [`References::references`], and drops the ones that no longer resolve
-//! through [`References::prune`]. Everything else is derived from those two:
-//! [`References::dangles`], [`crate::Omap::prune_dangling_references`] and the
-//! `colors()` methods of the symbols, which [`crate::Omap::validate`] checks.
+//! [`References::references`], and points them elsewhere or drops them through
+//! [`References::rewrite`]. Everything else is derived from those two:
+//! [`References::dangles`], [`References::prune`], [`crate::Omap::validate`],
+//! [`crate::Omap::prune_dangling_references`], importing from another map and
+//! the `colors()` methods of the symbols.
 //!
 //! A value's references are its own fields and those of any symbol embedded in
 //! it (a line's start symbol, a point's elements, a combined symbol's private
@@ -16,10 +17,12 @@
 //! `None`, and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
 //!
-//! A reference that does not resolve is either to a removed value, which is
-//! valid and written as none, or foreign: issued by another map's set, which
-//! is a mistake [`crate::Omap::validate`] reports. Pruning drops both.
+//! A reference that does not resolve is either to a removed value, or one that
+//! changed to a kind the handle cannot name, which is valid and written as
+//! none, or foreign: issued by another map's set, which is a mistake
+//! [`crate::Omap::validate`] reports. Pruning drops both.
 
+use crate::collection::sealed::RawHandle;
 use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
@@ -29,11 +32,26 @@ use crate::symbols::{
     SwitchedOffSymbols, Symbol, SymbolId, SymbolSet, TextSymbol, TextSymbolId,
 };
 
-/// A color or symbol a value refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A color or symbol a value refers to, and whether the handle there can name
+/// one of its kind.
+#[derive(Debug, Clone, Copy)]
 pub enum Reference {
-    Color(ColorId),
-    Symbol(SymbolId),
+    Color(ColorId, fn(&Color) -> bool),
+    Symbol(SymbolId, fn(&Symbol) -> bool),
+}
+
+impl Reference {
+    fn color<I: RawHandle<Item = Color>>(id: I) -> Self {
+        Self::Color(ColorId::from_key(id.key()), |color| {
+            I::narrow(color).is_some()
+        })
+    }
+
+    fn symbol<I: RawHandle<Item = Symbol>>(id: I) -> Self {
+        Self::Symbol(SymbolId::from_key(id.key()), |symbol| {
+            I::narrow(symbol).is_some()
+        })
+    }
 }
 
 /// The handles still present in each set.
@@ -55,8 +73,8 @@ impl Live {
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.contains(id),
-            Reference::Symbol(id) => self.symbols.contains(id),
+            Reference::Color(id, can_name) => self.colors.get(id).is_some_and(can_name),
+            Reference::Symbol(id, can_name) => self.symbols.get(id).is_some_and(can_name),
         }
     }
 
@@ -64,17 +82,26 @@ impl Live {
     /// another map.
     fn issued(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.issued(id),
-            Reference::Symbol(id) => self.symbols.issued(id),
+            Reference::Color(id, _) => self.colors.issued(id),
+            Reference::Symbol(id, _) => self.symbols.issued(id),
         }
     }
+}
 
-    fn holds_color(&self, id: impl Into<ColorId>) -> bool {
-        self.holds(Reference::Color(id.into()))
+/// What each reference becomes in [`References::rewrite`]. `None` drops it.
+pub trait Rewrite {
+    fn color<I: RawHandle<Item = Color>>(&self, id: I) -> Option<I>;
+    fn symbol<I: RawHandle<Item = Symbol>>(&self, id: I) -> Option<I>;
+}
+
+/// Keeps the references that resolve.
+impl Rewrite for Live {
+    fn color<I: RawHandle<Item = Color>>(&self, id: I) -> Option<I> {
+        self.colors.contains(id).then_some(id)
     }
 
-    fn holds_symbol(&self, id: impl Into<SymbolId>) -> bool {
-        self.holds(Reference::Symbol(id.into()))
+    fn symbol<I: RawHandle<Item = Symbol>>(&self, id: I) -> Option<I> {
+        self.symbols.contains(id).then_some(id)
     }
 }
 
@@ -83,11 +110,16 @@ pub trait References {
     /// Call `visit` with every color and symbol this value refers to.
     fn references(&self, visit: &mut impl FnMut(Reference));
 
-    /// Drop every reference `live` does not hold.
+    /// Replace every reference with what `to` makes of it, or drop it.
     ///
     /// Must reach exactly the references [`References::references`] visits:
     /// after a prune, the value no longer [dangles](References::dangles).
-    fn prune(&mut self, live: &Live);
+    fn rewrite(&mut self, to: &impl Rewrite);
+
+    /// Drop every reference `live` does not hold.
+    fn prune(&mut self, live: &Live) {
+        self.rewrite(live);
+    }
 
     /// The first reference that is `wanted`.
     fn find(&self, wanted: impl Fn(Reference) -> bool) -> Option<Reference> {
@@ -116,11 +148,22 @@ pub trait References {
 pub(crate) fn own_colors(value: &impl References) -> Vec<ColorId> {
     let mut colors = Vec::new();
     value.references(&mut |reference| {
-        if let Reference::Color(id) = reference {
+        if let Reference::Color(id, _) = reference {
             colors.push(id);
         }
     });
     colors
+}
+
+/// Every symbol `value` refers to itself, in walk order.
+pub(crate) fn own_symbols(value: &impl References) -> Vec<SymbolId> {
+    let mut symbols = Vec::new();
+    value.references(&mut |reference| {
+        if let Reference::Symbol(id, _) = reference {
+            symbols.push(id);
+        }
+    });
+    symbols
 }
 
 /// Every color `symbol` refers to, following public combined-symbol components
@@ -136,13 +179,13 @@ pub(crate) fn colors_through(symbol: &impl References, symbol_set: &SymbolSet) -
 impl References for SymbolColor {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         if let Some(id) = self.id() {
-            visit(Reference::Color(id));
+            visit(Reference::color(id));
         }
     }
 
-    fn prune(&mut self, live: &Live) {
-        if self.id().is_some_and(|id| !live.holds_color(id)) {
-            *self = Self::NoColor;
+    fn rewrite(&mut self, to: &impl Rewrite) {
+        if let Self::Color(id) = *self {
+            *self = to.color(id).map_or(Self::NoColor, Self::Color);
         }
     }
 }
@@ -154,9 +197,9 @@ impl<T: References> References for Option<T> {
         }
     }
 
-    fn prune(&mut self, live: &Live) {
+    fn rewrite(&mut self, to: &impl Rewrite) {
         if let Some(value) = self {
-            value.prune(live);
+            value.rewrite(to);
         }
     }
 }
@@ -168,9 +211,9 @@ impl<T: References> References for Vec<T> {
         }
     }
 
-    fn prune(&mut self, live: &Live) {
+    fn rewrite(&mut self, to: &impl Rewrite) {
         for value in self {
-            value.prune(live);
+            value.rewrite(to);
         }
     }
 }
@@ -180,8 +223,8 @@ impl<T: References> References for Box<T> {
         (**self).references(visit);
     }
 
-    fn prune(&mut self, live: &Live) {
-        (**self).prune(live);
+    fn rewrite(&mut self, to: &impl Rewrite) {
+        (**self).rewrite(to);
     }
 }
 
@@ -190,13 +233,16 @@ impl<T: References> References for Box<T> {
 impl References for MixedColor {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         for component in &self.components {
-            visit(Reference::Color(component.color.into()));
+            visit(Reference::color(component.color));
         }
     }
 
-    fn prune(&mut self, live: &Live) {
-        self.components
-            .retain(|component| live.holds_color(component.color));
+    fn rewrite(&mut self, to: &impl Rewrite) {
+        self.components.retain_mut(|component| {
+            let color = to.color(component.color);
+            component.color = color.unwrap_or(component.color);
+            color.is_some()
+        });
     }
 }
 
@@ -208,8 +254,8 @@ macro_rules! references_of_fields {
                 $(self.$field.references(visit);)+
             }
 
-            fn prune(&mut self, live: &Live) {
-                $(self.$field.prune(live);)+
+            fn rewrite(&mut self, to: &impl Rewrite) {
+                $(self.$field.rewrite(to);)+
             }
         }
     )+};
@@ -246,9 +292,9 @@ macro_rules! references_of_variants {
                 }
             }
 
-            fn prune(&mut self, live: &Live) {
+            fn rewrite(&mut self, to: &impl Rewrite) {
                 match self {
-                    $(Self::$variant $fields => { $($held.prune(live);)* })+
+                    $(Self::$variant $fields => { $($held.rewrite(to);)* })+
                 }
             }
         }
@@ -302,12 +348,12 @@ macro_rules! references_of_ids {
         impl References for Option<$id> {
             fn references(&self, visit: &mut impl FnMut(Reference)) {
                 if let Some(id) = self {
-                    visit(Reference::Symbol((*id).into()));
+                    visit(Reference::symbol(*id));
                 }
             }
 
-            fn prune(&mut self, live: &Live) {
-                let _gone = self.take_if(|id| !live.holds_symbol(*id));
+            fn rewrite(&mut self, to: &impl Rewrite) {
+                *self = self.and_then(|id| to.symbol(id));
             }
         }
     )+};
@@ -323,24 +369,26 @@ references_of_ids!(
 
 /// A public component whose symbol is gone becomes `None` and keeps its place,
 /// as in Mapper. A private one is walked like any embedded symbol.
-impl<Id: Copy + Into<SymbolId>, S: References> References for CombinedSymbol<Id, S> {
+impl<Id: RawHandle<Item = Symbol> + Into<SymbolId>, S: References> References
+    for CombinedSymbol<Id, S>
+{
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         for component in &self.components {
             match component {
-                Component::Public(Some(id)) => visit(Reference::Symbol((*id).into())),
+                Component::Public(Some(id)) => visit(Reference::symbol(*id)),
                 Component::Public(None) => (),
                 Component::Private(symbol) => symbol.references(visit),
             }
         }
     }
 
-    fn prune(&mut self, live: &Live) {
+    fn rewrite(&mut self, to: &impl Rewrite) {
         for component in &mut self.components {
             match component {
                 Component::Public(id) => {
-                    let _gone = id.take_if(|id| !live.holds_symbol(*id));
+                    *id = id.and_then(|id| to.symbol(id));
                 }
-                Component::Private(symbol) => symbol.prune(live),
+                Component::Private(symbol) => symbol.rewrite(to),
             }
         }
     }
