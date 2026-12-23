@@ -12,9 +12,9 @@ pub(crate) mod sealed {
     /// What makes a type a [`super::Shape`].
     pub trait RawShape: Copy + PartialEq + std::fmt::Debug + 'static {
         /// The handle a public component holds.
-        type Public: Copy + Into<SymbolId> + std::fmt::Debug;
+        type Public: Copy + Into<SymbolId> + PartialEq + std::fmt::Debug;
         /// The symbol a private component is.
-        type Private: References + Clone + std::fmt::Debug;
+        type Private: References + Clone + PartialEq + std::fmt::Debug;
     }
 }
 
@@ -45,7 +45,7 @@ impl sealed::RawShape for AreaShape {
 
 /// A component of a combined symbol: a reference to a symbol in the set, or
 /// a symbol of its own.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
@@ -65,7 +65,7 @@ pub enum Component<S: Shape> {
 }
 
 /// A symbol built from other symbols, public or private.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),

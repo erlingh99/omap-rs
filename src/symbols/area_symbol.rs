@@ -4,7 +4,7 @@ use crate::colors::{ColorId, SymbolColor};
 use crate::{Code, NonNegativeF64};
 
 /// A fill pattern applied to an area.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FillPattern {
     /// A pattern of parallel lines.
@@ -44,7 +44,7 @@ pub enum FillPattern {
 }
 
 /// Clipping option for point patterns at area boundaries.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClippingOption {
     /// Clip elements at the boundary.
@@ -59,7 +59,7 @@ pub enum ClippingOption {
 }
 
 /// An area symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaSymbol {
     /// Common symbol properties.

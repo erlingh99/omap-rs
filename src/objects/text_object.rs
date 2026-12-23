@@ -5,7 +5,7 @@ use geo_types::Coord;
 use std::collections::HashMap;
 
 /// The geometry of a text object, which is either a single anchor or a wrap box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextGeometry {
     /// A single anchor point.
@@ -33,7 +33,7 @@ impl TextGeometry {
 }
 
 /// A rectangular bounding box for wrapped text.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WrapBox {
     /// The anchor (origin) coordinate of the box.
@@ -96,7 +96,7 @@ impl VerticalAlign {
 }
 
 /// A text object placed on the map.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextObject {
     #[cfg_attr(

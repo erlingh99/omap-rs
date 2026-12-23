@@ -5,8 +5,12 @@ use crate::objects::{AreaObject, LineObject, PointObject};
 use crate::symbols::SymbolCommon;
 use crate::{Code, NonNegativeF64};
 
-/// An element within a point symbol definition.
-#[derive(Debug, Clone)]
+/// An element within a point symbol definition: a symbol of its own, and an
+/// object drawn with it, in mm from the point symbol's origin.
+///
+/// The object's `symbol` field is not used, as the element's symbol is not in
+/// the symbol set.
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Element {
     /// A nested point sub-symbol with its object.
@@ -47,7 +51,7 @@ impl Element {
 }
 
 /// A point symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointSymbol {
     /// Common symbol properties.

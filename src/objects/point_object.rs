@@ -5,7 +5,7 @@ use geo_types::{Coord, Point};
 use std::collections::HashMap;
 
 /// A point object placed at a single location on the map.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointObject {
     #[cfg_attr(

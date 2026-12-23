@@ -7,7 +7,7 @@ use super::{BezierPath, FlattenedPath};
 use crate::{NonNegativeF64, Result, symbols::LinePathSymbolId};
 
 /// A line object whose geometry retains straight and cubic segments.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineObject {
     #[cfg_attr(

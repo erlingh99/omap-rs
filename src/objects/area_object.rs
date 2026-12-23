@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 /// A polygon whose exterior and interior rings retain straight and cubic
 /// Bézier segments and dash-point metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BezierPolygon {
     /// The polygon's exterior ring.
@@ -177,7 +177,7 @@ impl From<Polygon> for BezierPolygon {
 }
 
 /// An owned flattened polygon whose rings retain dash-point metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlattenedPolygon {
     /// The flattened exterior ring.
@@ -244,7 +244,7 @@ impl From<FlattenedPolygon> for BezierPolygon {
 }
 
 /// A fill pattern rotation and origin used by area objects.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PatternRotation {
     /// Rotation of the fill pattern in radians.
@@ -254,7 +254,7 @@ pub struct PatternRotation {
 }
 
 /// An area object whose geometry retains straight and cubic rings.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaObject {
     #[cfg_attr(

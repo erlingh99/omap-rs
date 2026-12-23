@@ -30,7 +30,7 @@ pub use symbol_set::SymbolSet;
 pub use text_symbol::{FramingMode, LineBelow, LineFraming, ShadowFraming, TextSymbol};
 
 /// An area or line symbol used in private components of area combined symbols
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AreaOrLineSymbol {
     /// An area sub-symbol.

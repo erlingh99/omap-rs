@@ -4,7 +4,7 @@ use crate::colors::{ColorId, SymbolColor};
 use crate::{Code, NonNegativeF64};
 
 /// A line symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbol {
     /// Common symbol properties.
@@ -144,7 +144,7 @@ impl LineSymbol {
 }
 
 /// A dash symbol placed on dashes of a dashed line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DashSymbol {
     /// Whether to suppress the dash symbol at the line ends.
@@ -156,7 +156,7 @@ pub struct DashSymbol {
 }
 
 /// Point symbols placed at regular positions along a line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MidSymbol {
     /// Number of mid symbols per placement spot.
@@ -217,7 +217,7 @@ pub enum MidSymbolPlacement {
 }
 
 /// Whether the border is symmetric (same on both sides) or asymmetric.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BorderStyle {
     /// Both sides share the same border definition.
@@ -259,7 +259,7 @@ pub struct BorderDash {
 }
 
 /// The dash style of a line symbol.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DashStyle {
     /// The line is dashed.

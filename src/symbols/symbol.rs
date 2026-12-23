@@ -27,7 +27,7 @@ pub struct SymbolCommon {
 }
 
 /// A symbol of any type.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Symbol {
     /// A line symbol.

@@ -38,6 +38,24 @@ pub struct BezierPath {
     pub(crate) vertex_is_dash_point: Vec<bool>,
 }
 
+/// Two paths are equal if their coordinates and dash points are.
+impl PartialEq for BezierPath {
+    fn eq(&self, other: &Self) -> bool {
+        self.vertex_is_dash_point == other.vertex_is_dash_point
+            && self.num_segments() == other.num_segments()
+            && self.geometry.segments().zip(other.geometry.segments()).all(
+                |segments| match segments {
+                    (BezierSegment::Line(a), BezierSegment::Line(b)) => a == b,
+                    (BezierSegment::Bezier(a), BezierSegment::Bezier(b)) => {
+                        (a.start, a.handle1, a.handle2, a.end)
+                            == (b.start, b.handle1, b.handle2, b.end)
+                    }
+                    _ => false,
+                },
+            )
+    }
+}
+
 impl BezierPath {
     /// Build a path from its geometry and per-vertex dash flags.
     ///
@@ -346,7 +364,7 @@ impl PathBuilder {
 /// Coordinates are implicit straight-segment starts except for the last,
 /// which is the final segment end. Thus a flattened path with `n` segments
 /// has `n + 1` flags. A path without coordinates has no flags.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlattenedPath {
     geometry: LineString,

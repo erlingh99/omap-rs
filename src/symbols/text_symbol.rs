@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// The framing mode for a text symbol.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramingMode {
     /// An outline framing around each character.
@@ -28,7 +28,7 @@ impl FramingMode {
 }
 
 /// Line-based framing (halo) around text characters.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineFraming {
     /// Color of the framing line.
@@ -38,7 +38,7 @@ pub struct LineFraming {
 }
 
 /// Shadow framing behind text characters.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ShadowFraming {
     /// Color of the shadow.
@@ -48,7 +48,7 @@ pub struct ShadowFraming {
 }
 
 /// A line drawn below the text (underline).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineBelow {
     /// Color of the line.
@@ -60,7 +60,7 @@ pub struct LineBelow {
 }
 
 /// A text symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextSymbol {
     /// The common symbol fields

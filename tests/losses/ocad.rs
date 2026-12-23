@@ -40,7 +40,7 @@ fn assert_kept(symbol: impl Into<Symbol>, map: &Omap) {
     let (mut read, warnings) = symbol_through("ocd", symbol.clone(), map);
     assert_warns(&warnings, &[]);
     read.common_mut().custom_icon = None;
-    assert_eq!(format!("{read:?}"), format!("{symbol:?}"));
+    assert_eq!(read, symbol);
 }
 
 fn written(map: &Omap) -> Vec<u8> {
