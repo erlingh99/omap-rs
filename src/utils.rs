@@ -1,4 +1,4 @@
-use std::{convert::Infallible, str::FromStr};
+use std::{convert::Infallible, f64::consts::PI, str::FromStr};
 
 use geo_types::Coord;
 
@@ -192,42 +192,90 @@ impl TryFrom<f64> for NonNegativeF64 {
     }
 }
 
-/// Transform a position and estimate the transform's local rotation and scale.
-pub(crate) fn transform_position<F>(position: Coord, transform: F) -> (Coord, f64, f64)
-where
-    F: Fn(Coord) -> Coord,
-{
-    match try_transform_position(position, |coord| Ok::<_, Infallible>(transform(coord))) {
-        Ok(transformed) => transformed,
-        Err(never) => match never {},
-    }
+/// How a mirrored text lies around its anchor compared to before, seen along
+/// the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextMirror {
+    /// What was left of the anchor is right of it.
+    Horizontal,
+    /// What was above the anchor is below it.
+    Vertical,
 }
 
-/// Try to transform a position and estimate the transform's local rotation and scale.
-pub(crate) fn try_transform_position<E, F>(
-    position: Coord,
-    transform: F,
-) -> Result<(Coord, f64, f64), E>
-where
-    F: Fn(Coord) -> Result<Coord, E>,
-{
-    const D: f64 = 1.;
-    let meridian = (
-        position + Coord { x: 0., y: -D / 2. },
-        position + Coord { x: 0., y: D / 2. },
-    );
-    let parallel = (
-        position + Coord { x: -D / 2., y: 0. },
-        position + Coord { x: D / 2., y: 0. },
-    );
+/// A transformed position, and what the transform does around it.
+pub(crate) struct LocalTransform {
+    pub(crate) position: Coord,
+    /// What a step along the x-axis becomes.
+    pub(crate) x_axis: Coord,
+    /// What a step along the y-axis becomes.
+    pub(crate) y_axis: Coord,
+}
 
-    let transformed_position = transform(position)?;
-    let transformed_meridian = (transform(meridian.0)?, transform(meridian.1)?);
-    let transformed_parallel = (transform(parallel.0)?, transform(parallel.1)?);
-    let meridian_delta = (transformed_meridian.1 - transformed_meridian.0) / D;
-    let parallel_delta = (transformed_parallel.1 - transformed_parallel.0) / D;
-    let determinant = parallel_delta.x * meridian_delta.y - parallel_delta.y * meridian_delta.x;
-    let rotation = (parallel_delta.y - meridian_delta.x).atan2(parallel_delta.x + meridian_delta.y);
+impl LocalTransform {
+    fn is_mirrored(&self) -> bool {
+        self.x_axis.x * self.y_axis.y < self.x_axis.y * self.y_axis.x
+    }
 
-    Ok((transformed_position, rotation, determinant.sqrt()))
+    /// The rotation of something that cannot be mirrored, such as a point
+    /// symbol, from its rotation before. If mirrored, the direction it faces
+    /// is mirrored.
+    pub(crate) fn rotate(&self, rotation: f64) -> f64 {
+        let (x, y) = (self.x_axis, self.y_axis);
+        if self.is_mirrored() {
+            (x.y + y.x).atan2(x.x - y.y) - PI - rotation
+        } else {
+            (x.y - y.x).atan2(x.x + y.y) + rotation
+        }
+    }
+
+    /// The rotation of a text, from its rotation before, and which way it is
+    /// mirrored. If mirrored, it runs along the mirrored line, but not upside
+    /// down if it was not before. A vertical text keeps its direction.
+    pub(crate) fn rotate_text(&self, rotation: f64) -> (f64, Option<TextMirror>) {
+        let rotated = self.rotate(rotation);
+        if !self.is_mirrored() {
+            return (rotated, None);
+        }
+        // Which way is up: by the sine if the text is vertical, so that its
+        // cosine is only a rounding error.
+        let is_turned = if rotation.cos().abs() > 1e-9 {
+            rotated.cos() * rotation.cos() < 0.
+        } else {
+            rotated.sin() * rotation.sin() < 0.
+        };
+        if is_turned {
+            (rotated + PI, Some(TextMirror::Vertical))
+        } else {
+            (rotated, Some(TextMirror::Horizontal))
+        }
+    }
+
+    /// Transform `position` and estimate the transform around it.
+    pub(crate) fn at<F>(position: Coord, transform: F) -> Self
+    where
+        F: Fn(Coord) -> Coord,
+    {
+        match Self::try_at(position, |coord| Ok::<_, Infallible>(transform(coord))) {
+            Ok(transformed) => transformed,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Try to transform `position` and estimate the transform around it.
+    pub(crate) fn try_at<E, F>(position: Coord, transform: F) -> Result<Self, E>
+    where
+        F: Fn(Coord) -> Result<Coord, E>,
+    {
+        const D: f64 = 1.;
+        let delta = |half: Coord| -> Result<Coord, E> {
+            Ok((transform(position + half)? - transform(position - half)?) / D)
+        };
+        let x_axis = delta(Coord { x: D / 2., y: 0. })?;
+        let y_axis = delta(Coord { x: 0., y: D / 2. })?;
+        Ok(Self {
+            position: transform(position)?,
+            x_axis,
+            y_axis,
+        })
+    }
 }

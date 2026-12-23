@@ -65,6 +65,10 @@ impl Omap {
     }
 
     /// Transforms every object and non-georeferenced template.
+    ///
+    /// Symbols cannot be mirrored. If `transform` mirrors, the direction a point
+    /// symbol faces and that of a fill pattern's rotation are, and text stays
+    /// readable.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(Coord) -> Coord,

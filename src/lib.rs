@@ -18,6 +18,7 @@ mod omap;
 /// Map parts (layers) and their contained objects.
 pub mod parts;
 mod references;
+mod refused;
 /// Symbol definitions: point, line, area, text, and combined symbols.
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
@@ -37,6 +38,7 @@ pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
 pub use omap::Omap;
+pub use refused::Refused;
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
 #[cfg(feature = "xml")]
 pub use xml::Standard;
@@ -51,6 +53,14 @@ pub enum Error {
     /// A `&str` UTF-8 conversion error.
     #[error(transparent)]
     StrUtf8Error(#[from] std::str::Utf8Error),
+    /// A position is past the end of a collection.
+    #[error("position {position} is out of range for a collection of {len}")]
+    PositionOutOfRange {
+        /// The position asked for.
+        position: usize,
+        /// The number of items in the collection.
+        len: usize,
+    },
     /// Map parts could not be merged (indices out of range or identical).
     #[error("Could not merge map parts. Check that the indices are different and in range")]
     MapPartMergeError,

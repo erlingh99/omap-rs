@@ -666,7 +666,7 @@ fn what_templates_lose_is_reported() {
         }),
     };
     let mut map = empty_map();
-    map.templates.entries.push(TemplateEntry {
+    map.templates.add_in_front(TemplateEntry {
         template: Template::Image(ImageTemplate { common }),
         visibility: Default::default(),
     });

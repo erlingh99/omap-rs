@@ -73,7 +73,7 @@ impl Templates {
         reader: &mut Reader<R>,
         event: &BytesStart<'_>,
     ) -> Result<Self> {
-        let first_front_template = try_get_attr_raw(event, "first_front_template")?.unwrap_or(0);
+        let first_in_front: usize = try_get_attr_raw(event, "first_front_template")?.unwrap_or(0);
 
         let mut templates = Vec::new();
         let mut defaults = TemplateDefaults::default();
@@ -98,7 +98,7 @@ impl Templates {
             }
         }
 
-        let entries = templates
+        let entries: Vec<_> = templates
             .into_iter()
             .map(|t| TemplateEntry {
                 template: t,
@@ -107,28 +107,37 @@ impl Templates {
             .collect();
 
         Ok(Self {
+            first_in_front: first_in_front.min(entries.len()),
             entries,
-            first_front_template,
             defaults,
         })
     }
 
+    /// Writes the templates and returns their visibility in the order written.
+    ///
+    /// Closed templates are written last. Mapper has them in a list of their
+    /// own, and counts only the open ones to find the first in front of the map
+    /// and the one a visibility belongs to.
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
     ) -> Result<Vec<TemplateVisibility>> {
+        let is_open = |entry: &&TemplateEntry| entry.template.common().is_open;
+        let open_behind = self
+            .iter()
+            .take(self.first_in_front)
+            .filter(is_open)
+            .count();
         writer.write_event(Event::Start(BytesStart::new("templates").with_attributes(
             [
-                ("count", self.entries.len().to_string().as_str()),
-                (
-                    "first_front_template",
-                    self.first_front_template.to_string().as_str(),
-                ),
+                ("count", self.len().to_string().as_str()),
+                ("first_front_template", open_behind.to_string().as_str()),
             ],
         )))?;
         writer.get_mut().write_all(b"\n")?;
-        let mut visibilities = Vec::with_capacity(self.entries.len());
-        for entry in &self.entries {
+        let mut visibilities = Vec::with_capacity(self.len());
+        let closed = self.iter().filter(|entry| !is_open(entry));
+        for entry in self.iter().filter(is_open).chain(closed) {
             visibilities.push(entry.write(writer)?);
             writer.get_mut().write_all(b"\n")?;
         }
@@ -386,7 +395,7 @@ impl TemplateTransformations {
                         }
                     }
                     "passpoint" => {
-                        passpoints.push(PassPoint::parse(reader)?);
+                        passpoints.push(PassPoint::parse(reader, &child)?);
                     }
                     "matrix" => {
                         let m = Matrix3x3::parse(reader)?;
@@ -469,7 +478,13 @@ impl TemplateTransform {
 }
 
 impl PassPoint {
-    pub(in crate::xml) fn parse<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<Self> {
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
+        reader: &mut Reader<R>,
+        start: &BytesStart<'_>,
+    ) -> Result<Self> {
+        // Mapper writes a negative error for a point it has not calculated, or
+        // that was dragged since.
+        let error: Option<f64> = try_get_attr_raw(start, "error").ok().flatten();
         let mut src = None;
         let mut dest = None;
         let mut calc = None;
@@ -478,9 +493,9 @@ impl PassPoint {
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(child) => match child.local_name().as_ref() {
-                    "source" => src = parse_inner_coord(reader).ok(),
-                    "destination" => dest = parse_inner_coord(reader).ok(),
-                    "calculated" => calc = parse_inner_coord(reader).ok(),
+                    "source" => src = parse_inner_coord(reader, "source").ok(),
+                    "destination" => dest = parse_inner_coord(reader, "destination").ok(),
+                    "calculated" => calc = parse_inner_coord(reader, "calculated").ok(),
                     _ => {}
                 },
                 Event::End(be) if be.local_name().as_ref() == "passpoint" => {
@@ -497,10 +512,13 @@ impl PassPoint {
             && let Some(dest_coord) = dest
             && let Some(calculated_coord) = calc
         {
+            let is_calculated =
+                error.map_or_else(|| calculated_coord != Coord::zero(), |e| e >= 0.);
             Ok(Self {
                 src_coord,
                 dest_coord,
                 calculated_coord,
+                is_calculated,
             })
         } else {
             Err(Error::TemplateError)
@@ -508,10 +526,12 @@ impl PassPoint {
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer
-            .write_event(Event::Start(BytesStart::new("passpoint").with_attributes(
-                [("error", format!("{:.5}", self.error()).as_str())],
-            )))?;
+        writer.write_event(Event::Start(BytesStart::new("passpoint").with_attributes(
+            [(
+                "error",
+                format!("{:.5}", self.error().unwrap_or(-1.)).as_str(),
+            )],
+        )))?;
         write_coord_wrapper(writer, "source", &self.src_coord)?;
         write_coord_wrapper(writer, "destination", &self.dest_coord)?;
         write_coord_wrapper(writer, "calculated", &self.calculated_coord)?;
@@ -578,7 +598,7 @@ fn write_coord_wrapper<W: std::io::Write>(
     Ok(())
 }
 
-fn parse_inner_coord<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<Coord> {
+fn parse_inner_coord<R: std::io::BufRead>(reader: &mut Reader<R>, wrapper: &str) -> Result<Coord> {
     let mut coord = Coord::<i32>::zero();
     let mut buf = Vec::new();
     loop {
@@ -589,7 +609,7 @@ fn parse_inner_coord<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<Coor
                     y: try_get_attr_raw(&bs, "y")?.unwrap_or(0),
                 };
             }
-            Event::End(_) => break,
+            Event::End(end) if end.local_name().as_ref() == wrapper => break,
             Event::Eof => {
                 return Err(Error::UnexpectedEof(Section::CoordinateWrapper));
             }

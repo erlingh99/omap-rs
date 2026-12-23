@@ -24,7 +24,7 @@ pub fn read_templates(strings: &[ParameterString], warnings: &mut Warnings) -> T
         .collect();
     entries.reverse();
     Templates {
-        first_front_template: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+        first_in_front: entries.len(),
         entries,
         defaults: Default::default(),
     }
@@ -109,13 +109,13 @@ fn template_of_kind(path: &Path, common: TemplateCommon) -> Template {
 /// The background map strings for `templates`, in the order reading gives
 /// back.
 pub fn write_templates(templates: &Templates, warnings: &mut Warnings) -> Vec<ParameterString> {
-    if (templates.first_front_template as usize) < templates.entries.len() {
+    let mut in_front = templates.iter().skip(templates.first_in_front());
+    if in_front.any(|entry| entry.template.common().is_open) {
         warnings.map(
             "OCAD draws every background map behind the map; templates in front were moved behind",
         );
     }
     templates
-        .entries
         .iter()
         .rev()
         .map(|entry| write_template(entry, warnings))
@@ -186,14 +186,9 @@ mod tests {
         );
         assert!(warnings.into_vec().is_empty());
         assert_eq!(templates.entries.len(), 2);
-        assert_eq!(templates.first_front_template, 2);
+        assert_eq!(templates.first_in_front(), 2);
         // Mapper loses the visibility of a closed template.
-        assert!(
-            templates
-                .entries
-                .iter()
-                .all(|t| t.template.common().is_open)
-        );
+        assert!(templates.iter().all(|t| t.template.common().is_open));
 
         let photo = &templates.entries[0];
         assert!(matches!(photo.template, Template::Image(_)));
