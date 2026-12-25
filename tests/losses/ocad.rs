@@ -1,13 +1,14 @@
 use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
-    AreaObject, BezierPath, BezierPaths, BezierPolygon, HorizontalAlign, LineObject, MapObject,
-    PointObject, TextGeometry, TextObject, VertexMarks, VerticalAlign, WrapBox,
+    AreaObject, BezierPath, BezierPaths, BezierPolygon, BezierSegment, BezierString,
+    HorizontalAlign, LineObject, MapObject, PointObject, TextGeometry, TextObject, VertexMarks,
+    VerticalAlign, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
-    FramingMode, Irregularity, JoinStyle, LineShape, LineSymbol, LineSymbolBorder,
+    FramingMode, Irregularity, JoinStyle, LineBelow, LineShape, LineSymbol, LineSymbolBorder,
     MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, ShrinkTowards, Shrinking,
     SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
 };
@@ -532,6 +533,93 @@ fn what_text_symbols_lose_is_reported() {
     let (read, warnings) = symbol_through("ocd", text(Code::default()), &map);
     assert_warns(&warnings, &["no symbol number 0"]);
     assert_ne!(read.common().code, Code::default());
+}
+
+#[test]
+fn text_along_a_path_is_kept() {
+    let (mut map, black) = map();
+    let mut text = TextSymbol::new(code(), "text").with_color(black);
+    text.kerning = false;
+    text.follows_path = true;
+    text.framing = Some(Framing {
+        color: black,
+        line_half_width: mm(0.1),
+        ..Framing::default()
+    });
+    let symbol = map.symbol_set.add_text_symbol(text);
+    let curve = BezierSegment::new(
+        coord! { x: 0., y: 0. },
+        Some((coord! { x: 0., y: 1. }, coord! { x: 2., y: 1. })),
+        coord! { x: 2., y: 0. },
+    );
+    let straight = BezierSegment::new(curve.end(), None, coord! { x: 9., y: 0. });
+    let path = BezierPath::new(
+        BezierString::new(vec![curve, straight]),
+        vec![VertexMarks::NONE; 3],
+    )
+    .expect("is a path");
+    let mut texts = Vec::new();
+    for (h_align, v_align) in [
+        (HorizontalAlign::Left, VerticalAlign::Baseline),
+        (HorizontalAlign::Justified, VerticalAlign::Top),
+    ] {
+        let path = TextGeometry::Path(Box::new(path.clone()));
+        let mut object = TextObject::new(Some(symbol), path, "a stream");
+        object.h_align = h_align;
+        object.v_align = v_align;
+        texts.push((
+            object.geometry.clone(),
+            object.text.clone(),
+            h_align,
+            v_align,
+        ));
+        add(&mut map, object);
+    }
+
+    let (map, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    // OCAD aligns text by symbol, so there is one for each.
+    assert_eq!(map.symbol_set.len(), 2);
+    for (_, symbol) in map.symbol_set.iter_text_symbols() {
+        assert!(symbol.follows_path && !symbol.is_hidden());
+        assert!(symbol.framing.is_some());
+    }
+    let read: Vec<_> = map
+        .iter_all_objects()
+        .map(|object| match object {
+            MapObject::Text(text) => (
+                text.geometry.clone(),
+                text.text.clone(),
+                text.h_align,
+                text.v_align,
+            ),
+            other => panic!("not a text: {other:?}"),
+        })
+        .collect();
+    assert_eq!(read, texts);
+}
+
+#[test]
+fn what_only_ordinary_text_has_is_reported_along_a_path() {
+    let (mut map, black) = map();
+    let frame = map.symbol_set.add_point_symbol(dot(black, 2.));
+    let mut text = TextSymbol::new(Code::new(900, 0, 0), "text").with_color(black);
+    text.kerning = false;
+    text.follows_path = true;
+    text.framing_symbol = Some(frame);
+    text.line_below = Some(LineBelow {
+        color: black,
+        width: mm(0.1),
+        distance: mm(0.1),
+    });
+    map.symbol_set.add_text_symbol(text);
+    let warnings = ocd::write(&map, Vec::new()).expect("writes");
+    let warnings: Vec<_> = warnings
+        .iter()
+        .map(ToString::to_string)
+        .filter(|warning| warning.contains("900"))
+        .collect();
+    assert_warns(&warnings, &["framed by", "no line below"]);
 }
 
 /// For ordinary text, OCAD can only justify what is aligned to its bottom.

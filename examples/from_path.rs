@@ -77,10 +77,11 @@ fn main() -> omap::Result<()> {
                     num_coords += exterior.0.len();
                 }
                 MapObject::Text(object) => {
-                    match &object.geometry {
-                        TextGeometry::SingleAnchor(coord) => mean_pos = mean_pos + *coord,
-                        TextGeometry::WrapBox(wrap_box) => mean_pos = mean_pos + wrap_box.anchor,
-                    }
+                    // Text along a path has no anchor.
+                    let Some(anchor) = object.geometry.anchor_coord() else {
+                        continue;
+                    };
+                    mean_pos = mean_pos + *anchor;
                     num_coords += 1;
                 }
             }

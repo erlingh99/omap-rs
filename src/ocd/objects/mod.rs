@@ -240,6 +240,7 @@ impl<'a> ObjectReader<'a> {
             }
             Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => object_type::LINE,
             Some(Symbol::Area(_) | Symbol::CombinedArea(_)) => object_type::AREA,
+            Some(Symbol::Text(text)) if text.follows_path => object_type::LINE_TEXT,
             Some(Symbol::Text(_)) => object_type::FORMATTED_TEXT,
             None => object.header.object_type,
         };
@@ -287,7 +288,10 @@ impl<'a> ObjectReader<'a> {
                 .collect(),
             object_type::UNFORMATTED_TEXT
             | object_type::FORMATTED_TEXT
-            | object_type::LINE_TEXT => self.text(object, symbol).into_iter().collect(),
+            | object_type::LINE_TEXT => self
+                .text(object, symbol, object_type == object_type::LINE_TEXT)
+                .into_iter()
+                .collect(),
             _ => {
                 self.warnings.object(
                     self.index,
@@ -303,13 +307,22 @@ impl<'a> ObjectReader<'a> {
         objects
     }
 
-    /// A text object. Four coordinates are a box, counter-clockwise from the
-    /// bottom left; otherwise the first is the anchor.
-    fn text(&mut self, object: FileObject, symbol: Option<SymbolRef<'_>>) -> Option<MapObject> {
+    /// A text object, along its first path or at a place. There, four
+    /// coordinates are a box, counter-clockwise from the bottom left; otherwise
+    /// the first is the anchor.
+    fn text(
+        &mut self,
+        object: FileObject,
+        symbol: Option<SymbolRef<'_>>,
+        along_path: bool,
+    ) -> Option<MapObject> {
         let (h_align, mut v_align) = symbol
             .and_then(|symbol| self.numbers.text_alignment.get(&symbol.id()).copied())
             .unwrap_or_default();
         let geometry = match object.coords.as_slice() {
+            coords if along_path => {
+                TextGeometry::Path(Box::new(read_rings(coords).into_iter().next()?))
+            }
             [] => return None,
             [bottom_left, _, top_right, top_left] => {
                 let bottom_left = bottom_left.coord();
@@ -337,7 +350,9 @@ impl<'a> ObjectReader<'a> {
         let mut text = TextObject::new(symbol, geometry, object.text);
         text.h_align = h_align;
         text.v_align = v_align;
-        text.rotation = radians(object.header.angle);
+        if !along_path {
+            text.rotation = radians(object.header.angle);
+        }
         Some(text.into())
     }
 }

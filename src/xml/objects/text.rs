@@ -9,7 +9,7 @@ use quick_xml::{Reader, Writer};
 use super::{parse_tags, write_tags};
 use crate::NonNegativeF64;
 use crate::objects::{
-    HorizontalAlign, ObjectExtras, TextGeometry, TextObject, VerticalAlign, WrapBox,
+    BezierPath, HorizontalAlign, ObjectExtras, TextGeometry, TextObject, VerticalAlign, WrapBox,
 };
 use crate::symbols::{SymbolSet, TextSymbolId};
 use crate::xml::attrs::try_get_attr_raw;
@@ -52,6 +52,9 @@ impl TextObject {
     ) -> Result<()> {
         let index = symbol_set.file_index(self.symbol);
 
+        if let TextGeometry::Path(path) = &self.geometry {
+            return self.beside(path)?.write(writer, symbol_set);
+        }
         let h_align = match self.h_align {
             // Mapper cannot justify text. Its last lines are to the left.
             HorizontalAlign::Justified => HorizontalAlign::Left,
@@ -79,6 +82,8 @@ impl TextObject {
                 writer.write_event(Event::Text(BytesText::new(&format!("{} {};", fc.x, fc.y))))?;
                 writer.write_event(Event::End(BytesEnd::new("coords")))?;
             }
+            // Replaced above.
+            TextGeometry::Path(_) => (),
             TextGeometry::WrapBox(wb) => {
                 writer.write_event(Event::Start(
                     BytesStart::new("coords").with_attributes([("count", "2")]),
@@ -102,6 +107,39 @@ impl TextObject {
         writer.write_event(Event::End(BytesEnd::new("text")))?;
         writer.write_event(Event::End(BytesEnd::new("object")))?;
         Ok(())
+    }
+
+    /// This text, which runs along `path`, as a straight one beside it: at the
+    /// start, middle or end, as it is aligned. Mapper has no text along a path.
+    fn beside(&self, path: &BezierPath) -> Result<Self> {
+        let (share, h_align) = match self.h_align {
+            HorizontalAlign::Left => (0., HorizontalAlign::Left),
+            HorizontalAlign::HCenter | HorizontalAlign::Justified => {
+                (0.5, HorizontalAlign::HCenter)
+            }
+            HorizontalAlign::Right => (1., HorizontalAlign::Right),
+        };
+        let flat = path.flatten(NonNegativeF64::clamped_from(0.05))?;
+        let steps: Vec<_> = flat.geometry().lines().collect();
+        let length = |step: &geo_types::Line| step.delta().x.hypot(step.delta().y);
+        let mut left = share * steps.iter().map(length).sum::<f64>();
+        let mut anchor = flat.geometry().0.first().copied().unwrap_or_default();
+        let mut rotation = 0.;
+        for step in steps.iter().filter(|step| length(step) > 0.) {
+            let along = (left / length(step)).min(1.);
+            anchor = step.start + step.delta() * along;
+            rotation = step.delta().y.atan2(step.delta().x);
+            left -= length(step);
+            if left <= 0. {
+                break;
+            }
+        }
+        Ok(Self {
+            geometry: TextGeometry::SingleAnchor(anchor),
+            h_align,
+            rotation,
+            ..self.clone()
+        })
     }
 
     /// Parse a text object. The reader should be positioned right after
@@ -181,6 +219,8 @@ impl TextObject {
 
                         match &mut text_geo {
                             TextGeometry::SingleAnchor(point) => *point = coord,
+                            // Never read.
+                            TextGeometry::Path(_) => (),
                             TextGeometry::WrapBox(wrap_box) => {
                                 wrap_box.anchor = coord;
                                 if let Some((w, h)) = box_size {

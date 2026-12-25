@@ -146,6 +146,17 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_text_along_a_path_stays_on_the_mirrored_side() {
+        let path = |sign: f64| LineString::from(vec![(0., sign), (5., 2. * sign)]);
+        let geometry = |sign| TextGeometry::Path(Box::new(path(sign).into()));
+        let mut text = TextObject::new(None, geometry(1.), "text");
+        text.v_align = crate::objects::VerticalAlign::Top;
+        text.transform(|coord| coord! { x: coord.x, y: -coord.y });
+        assert_eq!(text.geometry, geometry(-1.));
+        assert_eq!(text.v_align, crate::objects::VerticalAlign::Bottom);
+    }
+
+    #[test]
     fn rotatable_objects_follow_transform_rotation() -> Result<()> {
         let transform = |coord: geo_types::Coord| coord! { x: -coord.y + 10., y: coord.x - 5. };
 

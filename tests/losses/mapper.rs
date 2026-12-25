@@ -26,10 +26,14 @@ fn the_layout_of_text_that_mapper_lacks_is_left_out() {
     let text = TextSymbol::new(code(), "text").with_bold(true);
     let mut changed = text.clone();
     changed.weight = 600;
+    changed.follows_path = true;
     changed.word_spacing = mm(1.5);
     changed.other_lines_indent = mm(1.);
     let (read, warnings) = symbol_through("omap", changed, &empty_map());
-    assert_warns(&warnings, &["weight", "word spacing", "indents"]);
+    assert_warns(
+        &warnings,
+        &["along a path", "weight", "word spacing", "indents"],
+    );
     assert_eq!(read, text.into());
 
     let anchor = TextGeometry::SingleAnchor(Coord::zero());
@@ -99,6 +103,40 @@ fn an_irregular_pattern_becomes_regular() {
     );
     assert_warns(&warnings, &["irregular pattern"]);
     assert_eq!(read, area(Irregularity::default()).into());
+}
+
+/// It is put where it is aligned to, in the direction of the path there.
+#[test]
+fn text_along_a_path_becomes_straight() {
+    use std::f64::consts::FRAC_PI_2;
+    let corner = LineString::from(vec![(0., 0.), (10., 0.), (10., 30.)]);
+    for (h_align, written, anchor, rotation) in [
+        (HorizontalAlign::Left, HorizontalAlign::Left, (0., 0.), 0.),
+        (
+            HorizontalAlign::Justified,
+            HorizontalAlign::HCenter,
+            (10., 10.),
+            FRAC_PI_2,
+        ),
+        (
+            HorizontalAlign::Right,
+            HorizontalAlign::Right,
+            (10., 30.),
+            FRAC_PI_2,
+        ),
+    ] {
+        let path = TextGeometry::Path(Box::new(corner.clone().into()));
+        let mut object = TextObject::new(None, path, "text");
+        object.h_align = h_align;
+        let (map, warnings) = through("omap", &map_with(object));
+        assert_warns(&warnings, &["text along a path"]);
+        let Some(MapObject::Text(text)) = map.iter_all_objects().next() else {
+            panic!("no text");
+        };
+        assert_eq!(text.geometry, TextGeometry::SingleAnchor(anchor.into()));
+        assert_eq!(text.h_align, written);
+        assert!((text.rotation - rotation).abs() < 1e-9);
+    }
 }
 
 #[test]

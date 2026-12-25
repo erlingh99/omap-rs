@@ -57,7 +57,8 @@ pub(in crate::xml) fn geometry_is_empty(object: &MapObject) -> bool {
     match object {
         MapObject::Line(object) => object.geometry.is_empty(),
         MapObject::Area(object) => object.geometry.is_empty(),
-        MapObject::Point(_) | MapObject::Text(_) => false,
+        MapObject::Text(object) => object.geometry.is_empty(),
+        MapObject::Point(_) => false,
     }
 }
 

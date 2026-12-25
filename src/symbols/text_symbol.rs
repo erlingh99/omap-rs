@@ -116,6 +116,9 @@ pub struct TextSymbol {
     /// of a road.
     pub framing_symbol: Option<PointSymbolId>,
 
+    /// Whether the symbol is meant for text along a path, see
+    /// [`crate::objects::TextGeometry::Path`]. OCAD has a kind of symbol for it.
+    pub follows_path: bool,
     /// is the text allowed to be rotated
     pub is_rotatable: bool,
     /// How heavy the font is: [`Self::NORMAL`], [`Self::BOLD`] or another
@@ -163,6 +166,7 @@ impl TextSymbol {
             paragraph_spacing: 0.0,
             framing: None,
             framing_symbol: None,
+            follows_path: false,
             is_rotatable: false,
             weight: Self::NORMAL,
             italic: false,

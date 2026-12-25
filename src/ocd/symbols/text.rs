@@ -1,4 +1,4 @@
-//! Text symbols, and line text symbols read as hidden text symbols.
+//! Text symbols, and line text symbols for text along a path.
 //!
 //! OCAD aligns text by symbol, the map model by object, so a text symbol's
 //! alignment is kept beside it for its objects.
@@ -68,7 +68,7 @@ impl Reader<'_> {
         Ok(read)
     }
 
-    /// A line text symbol, read as a hidden text symbol, as Mapper does.
+    /// A line text symbol: a text symbol for text along a path.
     pub(super) fn line_text_symbol(
         &mut self,
         common: SymbolCommon,
@@ -76,12 +76,8 @@ impl Reader<'_> {
         cursor: &mut Cursor<&[u8]>,
     ) -> Result<ReadSymbol> {
         let tail = LineTextTail::read_le(cursor)?;
-        self.warnings.symbol(
-            common.code,
-            "line text is read as hidden text along no line",
-        );
         let (mut symbol, alignment) = self.basic_text(common, base, &tail.basic, &tail.framing);
-        symbol.common.is_hidden = true;
+        symbol.follows_path = true;
         let mut read = ReadSymbol::new(symbol);
         read.text_alignment = Some(alignment);
         Ok(read)
@@ -183,6 +179,7 @@ pub(super) struct TextVariant {
     horizontal: HorizontalAlign,
     /// `None` for box text, whose vertical alignment the file does not keep.
     vertical: Option<VerticalAlign>,
+    along_path: bool,
 }
 
 impl TextVariant {
@@ -191,15 +188,17 @@ impl TextVariant {
         Self {
             horizontal: text.h_align,
             vertical: match &text.geometry {
-                TextGeometry::SingleAnchor(_) => Some(text.v_align),
+                TextGeometry::SingleAnchor(_) | TextGeometry::Path(_) => Some(text.v_align),
                 TextGeometry::WrapBox(_) => None,
             },
+            along_path: matches!(text.geometry, TextGeometry::Path(_)),
         }
     }
 
     /// Whether an object that needs `needed` can use this one.
     pub(super) fn suits(self, needed: Self) -> bool {
         self.horizontal == needed.horizontal
+            && self.along_path == needed.along_path
             && (needed.vertical.is_none() || needed.vertical == self.vertical)
     }
 }
@@ -258,6 +257,7 @@ impl Writer<'_> {
             resolved.push(TextVariant {
                 horizontal: HorizontalAlign::HCenter,
                 vertical: Some(VerticalAlign::Baseline),
+                along_path: text.follows_path,
             });
         }
         let mut written = Vec::new();
@@ -267,7 +267,11 @@ impl Writer<'_> {
             } else {
                 self.numbers.claim(number)
             };
-            let item = self.ordinary_text_symbol(variant_number, common, text, variant)?;
+            let item = if variant.along_path {
+                self.line_text_symbol(variant_number, common, text, variant)?
+            } else {
+                self.ordinary_text_symbol(variant_number, common, text, variant)?
+            };
             written.push((variant, item));
         }
         Ok(written)
@@ -290,7 +294,8 @@ impl Writer<'_> {
         }
     }
 
-    /// Font, color and alignment.
+    /// What ordinary text and line text have in common: font, color and
+    /// alignment.
     fn basic_text(
         &mut self,
         bytes: &mut SymbolBytes,
@@ -308,7 +313,8 @@ impl Writer<'_> {
             HorizontalAlign::HCenter => BasicText::CENTER,
             HorizontalAlign::Right => BasicText::RIGHT,
             HorizontalAlign::Justified
-                if matches!(vertical, VerticalAlign::Baseline | VerticalAlign::Bottom) =>
+                if variant.along_path
+                    || matches!(vertical, VerticalAlign::Baseline | VerticalAlign::Bottom) =>
             {
                 BasicText::JUSTIFIED
             }
@@ -351,6 +357,39 @@ impl Writer<'_> {
             alignment: horizontal | vertical,
             ..BasicText::default()
         }
+    }
+
+    /// An OCAD line text symbol, which has less than one for ordinary text.
+    fn line_text_symbol(
+        &mut self,
+        number: i32,
+        common: &SymbolCommon,
+        text: &TextSymbol,
+        variant: TextVariant,
+    ) -> Result<usize> {
+        let code = common.code;
+        let mut bytes = self.start(number, symbol_type::LINE_TEXT, common);
+        let basic = self.basic_text(&mut bytes, code, text, variant);
+        let mut plain = text.clone();
+        if plain
+            .framing
+            .take_if(|framing| framing.mode == FramingMode::Rectangle)
+            .is_some()
+            || plain.framing_symbol.take().is_some()
+        {
+            self.warnings.symbol(
+                code,
+                "text along a path cannot be framed by a rectangle or a point symbol in OCAD",
+            );
+        }
+        if plain.line_below.is_some() {
+            self.warnings
+                .symbol(code, "text along a path has no line below it in OCAD");
+        }
+        let framing = self.text_framing(&mut bytes, &plain);
+        let picture = Picture::letter(basic.color);
+        bytes.append(&LineTextTail { basic, framing })?;
+        self.finish(bytes, 0, picture)
     }
 
     /// An OCAD symbol for ordinary text.

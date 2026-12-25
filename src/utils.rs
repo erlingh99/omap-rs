@@ -243,7 +243,7 @@ pub(crate) struct LocalTransform {
 }
 
 impl LocalTransform {
-    fn is_mirrored(&self) -> bool {
+    pub(crate) fn is_mirrored(&self) -> bool {
         self.x_axis.x * self.y_axis.y < self.x_axis.y * self.y_axis.x
     }
 

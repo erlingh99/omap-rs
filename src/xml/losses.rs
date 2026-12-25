@@ -3,7 +3,7 @@
 //! The rest of the writer approximates these or leaves them out without a word.
 //! They are reported here, in one place for the whole map.
 
-use crate::objects::{BezierPath, HorizontalAlign, MapObject};
+use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, FillPattern, FramingMode, JoinStyle, LineSymbol, OuterDashes,
     Symbol, TextSymbol,
@@ -28,6 +28,10 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
             warnings.map("Mapper cannot hide a single object; those hidden were written visible");
         }
         if let MapObject::Text(text) = object
+            && matches!(text.geometry, TextGeometry::Path(_))
+        {
+            warnings.map("Mapper cannot draw text along a path; it was written straight");
+        } else if let MapObject::Text(text) = object
             && text.h_align == HorizontalAlign::Justified
         {
             warnings.map("Mapper cannot justify text; it was aligned to the left");
@@ -77,6 +81,9 @@ fn area_issues(area: &AreaSymbol) -> Vec<&'static str> {
 
 fn text_issues(text: &TextSymbol) -> Vec<&'static str> {
     let mut issues = Vec::new();
+    if text.follows_path {
+        issues.push("text along a path has no symbols of its own; it became one for ordinary text");
+    }
     if text.weight != TextSymbol::NORMAL && text.weight != TextSymbol::BOLD {
         issues.push("the font can only be normal or bold; its weight was rounded");
     }

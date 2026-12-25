@@ -1,6 +1,6 @@
 use crate::{
-    NonNegativeF64, Result,
-    objects::ObjectExtras,
+    NonNegativeF64, Result, Transformable as _,
+    objects::{BezierPath, BezierSegment, ObjectExtras},
     symbols::TextSymbolId,
     utils::{LocalTransform, TextMirror},
 };
@@ -14,23 +14,35 @@ pub enum TextGeometry {
     SingleAnchor(Coord),
     /// A rectangular bounding box for wrapped text.
     WrapBox(WrapBox),
+    /// A path the text runs along, from its start to its end. Boxed to keep the
+    /// others small.
+    Path(Box<BezierPath>),
 }
 
 impl TextGeometry {
-    /// Get a shared reference to the anchor coordinate.
-    pub fn anchor_coord(&self) -> &Coord {
+    /// Get a shared reference to the anchor coordinate. Text along a path has
+    /// none.
+    pub fn anchor_coord(&self) -> Option<&Coord> {
         match self {
-            Self::SingleAnchor(coord) => coord,
-            Self::WrapBox(wrap_box) => &wrap_box.anchor,
+            Self::SingleAnchor(coord) => Some(coord),
+            Self::WrapBox(wrap_box) => Some(&wrap_box.anchor),
+            Self::Path(_) => None,
         }
     }
 
-    /// Get a mutable reference to the anchor coordinate.
-    pub fn anchor_coord_mut(&mut self) -> &mut Coord {
+    /// Get a mutable reference to the anchor coordinate. Text along a path has
+    /// none.
+    pub fn anchor_coord_mut(&mut self) -> Option<&mut Coord> {
         match self {
-            Self::SingleAnchor(coord) => coord,
-            Self::WrapBox(wrap_box) => &mut wrap_box.anchor,
+            Self::SingleAnchor(coord) => Some(coord),
+            Self::WrapBox(wrap_box) => Some(&mut wrap_box.anchor),
+            Self::Path(_) => None,
         }
+    }
+
+    /// Whether this is a path without any segments.
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Path(path) if path.is_empty())
     }
 }
 
@@ -58,7 +70,7 @@ pub enum HorizontalAlign {
     /// Align to the right.
     Right = 2,
     /// Stretch the spaces so that every line but the last of a paragraph fills
-    /// the width of the box.
+    /// the width of the box. Text along a path fills all of it.
     Justified = 3,
 }
 
@@ -120,7 +132,7 @@ pub struct TextObject {
     pub h_align: HorizontalAlign,
     /// Vertical alignment.
     pub v_align: VerticalAlign,
-    /// Rotation of the text in radians.
+    /// Rotation of the text in radians. Has no effect on text along a path.
     pub rotation: f64,
 }
 
@@ -162,10 +174,10 @@ impl TextObject {
     where
         F: Fn(Coord) -> Coord,
     {
-        let anchor = self.geometry.anchor_coord_mut();
-        let local = LocalTransform::at(*anchor, transform);
-        *anchor = local.position;
-        self.turn(&local);
+        match self.try_transform(|coord| Ok::<_, std::convert::Infallible>(transform(coord))) {
+            Ok(()) => (),
+            Err(never) => match never {},
+        }
     }
 
     /// Try to transform the text anchor and rotation.
@@ -178,10 +190,26 @@ impl TextObject {
     where
         F: Fn(Coord) -> Result<Coord, E>,
     {
-        let anchor = self.geometry.anchor_coord_mut();
-        let local = LocalTransform::try_at(*anchor, transform)?;
-        *anchor = local.position;
-        self.turn(&local);
+        match &mut self.geometry {
+            TextGeometry::SingleAnchor(anchor) | TextGeometry::WrapBox(WrapBox { anchor, .. }) => {
+                let local = LocalTransform::try_at(*anchor, transform)?;
+                *anchor = local.position;
+                self.turn(&local);
+            }
+            TextGeometry::Path(path) => {
+                let Some(start) = path.geometry().segments().next().map(BezierSegment::start)
+                else {
+                    return Ok(());
+                };
+                let local = LocalTransform::try_at(start, &transform)?;
+                **path = (**path).clone().try_transform(transform)?;
+                // The text still runs from start to end, with its other side to
+                // the path.
+                if local.is_mirrored() {
+                    self.v_align = self.v_align.mirrored();
+                }
+            }
+        }
         Ok(())
     }
 }

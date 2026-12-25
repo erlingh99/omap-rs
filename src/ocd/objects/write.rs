@@ -242,7 +242,9 @@ fn write_object(
             vec![write_rings(area.geometry.rings(), both)?]
         }
         MapObject::Text(object) => {
-            header.angle = to_tenths_of_degree(object.rotation);
+            if !matches!(object.geometry, TextGeometry::Path(_)) {
+                header.angle = to_tenths_of_degree(object.rotation);
+            }
             text = text_units(&object.text, index, warnings);
             let (object_type, coords) = text_coords(object, font_size)?;
             header.object_type = object_type;
@@ -333,7 +335,8 @@ fn text_units(text: &str, index: usize, warnings: &mut Warnings) -> Vec<u16> {
 }
 
 /// The object type and coordinates of a text object. Box text is its four
-/// corners counter-clockwise from the bottom left. Point text is its anchor
+/// corners counter-clockwise from the bottom left, text along a path is that
+/// path. Point text is its anchor
 /// followed by the corners of a box around it, which is only estimated from
 /// the font size: the map model knows nothing of font metrics.
 fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)> {
@@ -354,6 +357,10 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)
         })
     };
     match &text.geometry {
+        TextGeometry::Path(path) => Ok((
+            object_type::LINE_TEXT,
+            write_rings([&**path], FileCoord::CORNER_POINT)?,
+        )),
         TextGeometry::WrapBox(wrap) => {
             let coords = corners(wrap.anchor, wrap.width.get(), wrap.height.get())
                 .into_iter()
