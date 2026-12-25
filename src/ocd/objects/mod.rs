@@ -72,6 +72,10 @@ impl IndexEntry for ObjectIndexEntry {
             && self.status != Self::DELETED_FOR_UNDO
             && !Self::NOT_MAP_VIEW_TYPES.contains(&self.view_type)
     }
+
+    fn set_position(&mut self, position: u32) {
+        self.position = position;
+    }
 }
 
 /// An object's header; its coordinates, then its text, follow it.

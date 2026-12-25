@@ -106,6 +106,48 @@ fn template_of_kind(path: &Path, common: TemplateCommon) -> Template {
     }
 }
 
+/// The background map strings for `templates`, in the order reading gives
+/// back.
+pub fn write_templates(templates: &Templates, warnings: &mut Warnings) -> Vec<ParameterString> {
+    if (templates.first_front_template as usize) < templates.entries.len() {
+        warnings.map(
+            "OCAD draws every background map behind the map; templates in front were moved behind",
+        );
+    }
+    templates
+        .entries
+        .iter()
+        .rev()
+        .map(|entry| write_template(entry, warnings))
+        .collect()
+}
+
+fn write_template(entry: &TemplateEntry, warnings: &mut Warnings) -> ParameterString {
+    let common = entry.template.common();
+    if common.is_georeferenced {
+        warnings.map("a georeferenced template is placed by the map's georeferencing in OCAD");
+    }
+    let mut string = ParameterString::new(kind::TEMPLATE, &common.path.to_string_lossy());
+    string.push('s', i32::from(entry.visibility.visible));
+    string.push('r', 1);
+    if let Some(transformations) = &common.transformations {
+        let transform = &transformations.active_transform;
+        if transform.template_shear != 0. || !transformations.passpoints.is_empty() {
+            warnings.map("a template's shear and pass points are not supported");
+        }
+        let degrees = transform.template_rotation.to_degrees();
+        string.push('u', transform.template_scale.x);
+        string.push('v', transform.template_scale.y);
+        string.push('x', transform.template_pos.x);
+        string.push('y', transform.template_pos.y);
+        string.push('a', degrees);
+        string.push('b', degrees);
+    }
+    let dimming = ((1. - entry.visibility.opacity.get()) * 100.).round();
+    string.push('d', dimming);
+    string
+}
+
 #[cfg(test)]
 mod tests {
     use geo_types::Coord;

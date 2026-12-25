@@ -45,6 +45,10 @@ impl IndexEntry for SymbolIndexEntry {
     fn position(&self) -> u32 {
         self.position
     }
+
+    fn set_position(&mut self, position: u32) {
+        self.position = position;
+    }
 }
 
 /// The largest symbol number a [`Code`] can hold.

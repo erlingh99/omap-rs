@@ -6,8 +6,8 @@
 
 use binrw::binrw;
 
-use crate::ocd::Result;
 use crate::ocd::file::{IndexEntry, OcdFile};
+use crate::ocd::{Error, Result};
 use crate::warning::Warnings;
 
 /// The record types this crate reads or writes.
@@ -48,6 +48,10 @@ impl IndexEntry for StringIndexEntry {
     fn is_live(&self) -> bool {
         self.kind >= 0
     }
+
+    fn set_position(&mut self, position: u32) {
+        self.position = position;
+    }
 }
 
 /// One parameter string.
@@ -58,6 +62,36 @@ pub struct ParameterString {
 }
 
 impl ParameterString {
+    /// A record of `kind` with `first` as its first field and nothing else.
+    ///
+    /// A tab in `first` would end the field and a NUL the record, so each is
+    /// written as a space; so are they in the values of [`Self::push`]. A
+    /// record of free text is made with [`Self::free_text`] instead.
+    pub fn new(kind: i32, first: &str) -> Self {
+        Self {
+            kind,
+            text: without_separators(first),
+        }
+    }
+
+    /// A record of `kind` that is all free text, with no fields: a tab in
+    /// it is kept, and only a NUL, which would end the record, is written as
+    /// a space.
+    pub fn free_text(kind: i32, text: &str) -> Self {
+        Self {
+            kind,
+            text: text.replace('\0', " "),
+        }
+    }
+
+    /// Append a field with `code` and `value`.
+    pub fn push(&mut self, code: char, value: impl std::fmt::Display) {
+        use std::fmt::Write as _;
+        // Writing to a `String` cannot fail.
+        let value = without_separators(&value.to_string());
+        let _infallible = write!(self.text, "\t{code}{value}");
+    }
+
     /// The first field, up to the first tab.
     pub fn first(&self) -> &str {
         self.text.split('\t').next().unwrap_or_default()
@@ -71,6 +105,11 @@ impl ParameterString {
             Some((code, chars.as_str()))
         })
     }
+}
+
+/// `text` with the tabs and NULs that end fields and records as spaces.
+fn without_separators(text: &str) -> String {
+    text.replace(['\t', '\0'], " ")
 }
 
 /// Every parameter string in `file` that is not deleted, in file order.
@@ -96,6 +135,24 @@ pub fn read_strings(file: &OcdFile, warnings: &mut Warnings) -> Result<Vec<Param
     Ok(strings)
 }
 
+/// The index items for `strings`: each zero-terminated, as OCAD stores them.
+pub fn string_items(strings: &[ParameterString]) -> Result<Vec<(StringIndexEntry, Vec<u8>)>> {
+    strings
+        .iter()
+        .map(|string| {
+            let mut bytes = string.text.as_bytes().to_vec();
+            bytes.push(0);
+            let size = u32::try_from(bytes.len()).map_err(|_too_long| Error::TooMany("text"))?;
+            let entry = StringIndexEntry {
+                size,
+                kind: string.kind,
+                ..StringIndexEntry::default()
+            };
+            Ok((entry, bytes))
+        })
+        .collect()
+}
+
 /// The value of a field as a number, if it is one.
 pub fn number(value: &str) -> Option<f64> {
     value.trim().parse().ok().filter(|v: &f64| v.is_finite())
@@ -104,6 +161,20 @@ pub fn number(value: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::ParameterString;
+
+    #[test]
+    fn tabs_and_nuls_in_written_text_do_not_start_fields_or_end_the_record() {
+        let mut string = ParameterString::new(9, "Purple\tsZZZ");
+        string.push('n', "1\0after");
+        assert_eq!(string.first(), "Purple sZZZ");
+        assert_eq!(string.fields().collect::<Vec<_>>(), [('n', "1 after")]);
+    }
+
+    #[test]
+    fn free_text_keeps_its_tabs_and_only_a_nul_becomes_a_space() {
+        let string = ParameterString::free_text(1061, "a\tb\0c");
+        assert_eq!(string.text, "a\tb c");
+    }
 
     #[test]
     fn fields_follow_the_first_field_and_skip_empty_ones() {
@@ -115,6 +186,19 @@ mod tests {
         assert_eq!(
             string.fields().collect::<Vec<_>>(),
             [('n', "0"), ('c', "0"), ('k', "100")]
+        );
+    }
+
+    #[test]
+    fn a_record_without_a_first_field_starts_with_a_tab() {
+        let mut string = ParameterString::new(1039, "");
+        string.push('m', 15000);
+        string.push('a', 1.5);
+        assert_eq!(string.text, "\tm15000\ta1.5");
+        assert_eq!(string.first(), "");
+        assert_eq!(
+            string.fields().collect::<Vec<_>>(),
+            [('m', "15000"), ('a', "1.5")]
         );
     }
 }

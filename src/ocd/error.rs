@@ -1,4 +1,4 @@
-//! What can go wrong reading the OCAD format.
+//! What can go wrong reading or writing the OCAD format.
 
 use thiserror::Error;
 
@@ -39,4 +39,10 @@ pub enum Error {
     /// share the same bytes.
     #[error("the file's records overlap")]
     OverlappingRecords,
+    /// The map is too large to be written in this format.
+    #[error("the map holds more {0} than the format can store")]
+    TooMany(&'static str),
+    /// A map coordinate is outside the range the format can store.
+    #[error("a map coordinate is outside the range the format can store")]
+    CoordinateOutOfRange,
 }
