@@ -214,6 +214,22 @@ impl Color {
         }
     }
 
+    /// The name, to change.
+    pub fn name_mut(&mut self) -> &mut String {
+        match self {
+            Self::Spot(color) => &mut color.name,
+            Self::Mixed(color) => &mut color.name,
+        }
+    }
+
+    /// Sets whether this color knocks out colors below it.
+    pub fn set_knockout(&mut self, knockout: bool) {
+        match self {
+            Self::Spot(color) => color.knockout = knockout,
+            Self::Mixed(color) => color.knockout = knockout,
+        }
+    }
+
     /// How much this color covers those below it.
     pub fn opacity(&self) -> UnitF64 {
         match self {
@@ -285,7 +301,6 @@ impl SymbolColor {
 
 #[cfg(test)]
 mod tests {
-
     use super::{ColorComponent, MixedColor, SpotColor};
     use crate::{
         Result,

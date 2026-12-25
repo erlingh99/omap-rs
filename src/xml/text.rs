@@ -29,6 +29,7 @@ pub(in crate::xml) fn read_text<R: std::io::BufRead>(reader: &mut Reader<R>) -> 
     Ok(notes)
 }
 
+/// A `<notes>` element holding `notes`.
 pub(in crate::xml) fn write_notes<W: std::io::Write>(
     notes: &str,
     writer: &mut Writer<W>,

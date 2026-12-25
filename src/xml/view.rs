@@ -223,6 +223,9 @@ impl View {
         bs: &BytesStart<'_>,
         templates: &mut Templates,
     ) -> Result<()> {
+        let flag = |name| try_get_attr_raw(bs, name).ok().flatten().unwrap_or(false);
+        self.grid_visible = flag("grid");
+        self.overprinting_simulation_enabled = flag("overprinting_simulation_enabled");
         self.zoom = NonNegativeF64::clamped_from(
             try_get_attr_raw(bs, "zoom").ok().flatten().unwrap_or(1.0),
         );
@@ -249,7 +252,11 @@ impl View {
                     "map" => {
                         self.map_visibility = TemplateVisibility::parse_map_attrs(&bs);
                     }
-                    "templates" if !templates.is_empty() => {
+                    "templates" => {
+                        self.all_templates_hidden = try_get_attr_raw(&bs, "hidden")
+                            .ok()
+                            .flatten()
+                            .unwrap_or(false);
                         Self::parse_template_visibilities(reader, templates)?;
                     }
                     _ => {}
@@ -304,13 +311,20 @@ impl View {
         let position = to_file_coords(self.view_centre)?;
         let (position_x, position_y) = (position.x, position.y);
         let mut mv = BytesStart::new("map_view").with_attributes([
-            ("zoom", format!("{:.4}", self.zoom.get()).as_str()),
+            ("zoom", self.zoom.get().to_string().as_str()),
             ("position_x", position_x.to_string().as_str()),
             ("position_y", position_y.to_string().as_str()),
         ]);
 
         if self.rotation != 0.0 {
-            mv.push_attribute(("rotation", format!("{:.4}", self.rotation).as_str()));
+            mv.push_attribute(("rotation", self.rotation.to_string().as_str()));
+        }
+
+        if self.grid_visible {
+            mv.push_attribute(("grid", "true"));
+        }
+        if self.overprinting_simulation_enabled {
+            mv.push_attribute(("overprinting_simulation_enabled", "true"));
         }
 
         writer.write_event(Event::Start(mv))?;
@@ -318,30 +332,25 @@ impl View {
         writer.write_event(Event::Empty(BytesStart::new("map").with_attributes([
             (
                 "opacity",
-                format!("{:.2}", self.map_visibility.opacity.get()).as_str(),
+                self.map_visibility.opacity.get().to_string().as_str(),
             ),
             ("visible", self.map_visibility.visible.to_string().as_str()),
         ])))?;
 
-        if visibilities.is_empty() {
-            writer.write_event(Event::Empty(
-                BytesStart::new("templates").with_attributes([("count", "0")]),
-            ))?;
-        } else {
-            writer
-                .write_event(Event::Start(BytesStart::new("templates").with_attributes(
-                    [("count", visibilities.len().to_string().as_str())],
-                )))?;
-
-            for (index, vis) in visibilities.into_iter().enumerate() {
-                writer.write_event(Event::Empty(BytesStart::new("ref").with_attributes([
-                    ("template", index.to_string().as_str()),
-                    ("opacity", format!("{:.2}", vis.opacity.get()).as_str()),
-                    ("visible", vis.visible.to_string().as_str()),
-                ])))?;
-            }
-            writer.write_event(Event::End(BytesEnd::new("templates")))?;
+        let mut element = BytesStart::new("templates")
+            .with_attributes([("count", visibilities.len().to_string().as_str())]);
+        if self.all_templates_hidden {
+            element.push_attribute(("hidden", "true"));
         }
+        writer.write_event(Event::Start(element))?;
+        for (index, vis) in visibilities.into_iter().enumerate() {
+            writer.write_event(Event::Empty(BytesStart::new("ref").with_attributes([
+                ("template", index.to_string().as_str()),
+                ("opacity", vis.opacity.get().to_string().as_str()),
+                ("visible", vis.visible.to_string().as_str()),
+            ])))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new("templates")))?;
 
         writer.write_event(Event::End(BytesEnd::new("map_view")))?;
 

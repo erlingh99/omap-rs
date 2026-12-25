@@ -1,15 +1,13 @@
-use crate::Error;
 mod template;
 mod template_transform;
 
-use crate::view::TemplateVisibility;
-use crate::{NonNegativeF64, Refused, Result};
 pub use template::{
     GdalTemplate, ImageTemplate, MapTemplate, OgrTemplate, Template, TemplateCommon, TrackTemplate,
+    VectorGeoreferencing,
 };
-pub use template_transform::{
-    AdjustmentState, Matrix3x3, PassPoint, TemplateTransform, TemplateTransformations,
-};
+pub use template_transform::{Matrix3x3, PassPoint, TemplateTransform, TemplateTransformations};
+
+use crate::{Error, NonNegativeF64, Refused, Result, view::TemplateVisibility};
 
 impl<'a> IntoIterator for &'a Templates {
     type Item = &'a TemplateEntry;

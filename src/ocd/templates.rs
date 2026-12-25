@@ -10,7 +10,7 @@ use crate::UnitF64;
 use crate::ocd::strings::{ParameterString, kind, number};
 use crate::templates::{
     ImageTemplate, MapTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
-    TemplateTransformations, Templates, TrackTemplate,
+    TemplateTransformations, Templates, TrackTemplate, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
 use crate::warning::Warnings;
@@ -99,10 +99,12 @@ fn template_of_kind(path: &Path, common: TemplateCommon) -> Template {
         Some("ocd" | "omap" | "xmap") => Template::Map(MapTemplate { common }),
         Some("gpx") => Template::Track(TrackTemplate {
             common,
-            track_crs_spec: String::new(),
-            projected_crs_spec: String::new(),
+            georeferencing: VectorGeoreferencing::default(),
         }),
-        _ => Template::Image(ImageTemplate { common }),
+        _ => Template::Image(ImageTemplate {
+            common,
+            crs_spec: None,
+        }),
     }
 }
 

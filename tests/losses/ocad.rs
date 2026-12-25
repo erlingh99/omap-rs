@@ -11,7 +11,7 @@ use omap::symbols::{
     MidSymbolPlacement, PointSymbol, ShadowFraming, Symbol, TextSymbol,
 };
 use omap::templates::{
-    AdjustmentState, ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
+    ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
     TemplateTransformations,
 };
 use omap::view::GridUnit;
@@ -653,7 +653,8 @@ fn what_templates_lose_is_reported() {
         is_georeferenced: true,
         group: None,
         transformations: Some(TemplateTransformations {
-            adjustment: AdjustmentState::NoAdjustment,
+            is_adjusted: false,
+            is_adjustment_dirty: false,
             active_transform: TemplateTransform {
                 template_shear: 0.1,
                 ..TemplateTransform::default()
@@ -667,7 +668,10 @@ fn what_templates_lose_is_reported() {
     };
     let mut map = empty_map();
     map.templates.add_in_front(TemplateEntry {
-        template: Template::Image(ImageTemplate { common }),
+        template: Template::Image(ImageTemplate {
+            common,
+            crs_spec: None,
+        }),
         visibility: Default::default(),
     });
     let expected = ["behind the map", "georeferenced template", "shear"];

@@ -1,6 +1,6 @@
-use crate::Result;
-use crate::utils::LocalTransform;
 use geo_types::Coord;
+
+use crate::{Result, utils::LocalTransform};
 
 /// A 3×3 matrix stored in row-major order.
 #[derive(Debug, Clone)]
@@ -11,8 +11,11 @@ pub struct Matrix3x3(pub [f64; 9]);
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransformations {
-    /// Adjustment state.
-    pub adjustment: AdjustmentState,
+    /// Whether the active transform was calculated from the pass points.
+    pub is_adjusted: bool,
+    /// Whether the pass points have changed, so that the adjustment must be
+    /// calculated again.
+    pub is_adjustment_dirty: bool,
     /// The currently active transform (role="active").
     pub active_transform: TemplateTransform,
     /// The other (inactive) transform (role="other").
@@ -25,19 +28,6 @@ pub struct TemplateTransformations {
     pub template_to_map: Option<Matrix3x3>,
     /// The 3×3 template-to-map matrix for the "other" transform, row-major.
     pub template_to_map_other: Option<Matrix3x3>,
-}
-
-/// Whether the adjustment is applied, dirty, or neither.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum AdjustmentState {
-    /// No adjustment has been applied.
-    #[default]
-    NoAdjustment,
-    /// Adjustment successfully applied (`adjusted="true"`).
-    Adjusted,
-    /// Adjustment needs recalculation (`adjustment_dirty="true"`).
-    AdjustmentDirty,
 }
 
 /// Parameters for a single `<transformation>` element.
@@ -103,7 +93,8 @@ impl TemplateTransformations {
         self.map_to_template = None;
         self.template_to_map = None;
         self.template_to_map_other = None;
-        self.adjustment = AdjustmentState::AdjustmentDirty;
+        self.is_adjusted = false;
+        self.is_adjustment_dirty = true;
     }
 
     pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
@@ -120,7 +111,8 @@ impl TemplateTransformations {
         transformed.map_to_template = None;
         transformed.template_to_map = None;
         transformed.template_to_map_other = None;
-        transformed.adjustment = AdjustmentState::AdjustmentDirty;
+        transformed.is_adjusted = false;
+        transformed.is_adjustment_dirty = true;
         *self = transformed;
         Ok(())
     }
