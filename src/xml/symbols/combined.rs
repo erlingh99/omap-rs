@@ -142,7 +142,7 @@ fn parse_private<R: std::io::BufRead>(
             symbol = Some(match Symbol::parse(reader, element, colors)?.0 {
                 Symbol::Line(line) => AreaOrLineSymbol::Line(*line),
                 Symbol::Area(area) => AreaOrLineSymbol::Area(*area),
-                other => return Err(Error::PrivateComponentKind(other.kind())),
+                other => return Err(Error::ComponentKind(other.kind())),
             });
         }
         Ok(())

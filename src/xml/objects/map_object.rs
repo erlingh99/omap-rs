@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::xml::reader::{XmlReader, attr, attr_or, kind};
+use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, kind, required};
 use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
@@ -42,62 +42,53 @@ impl MapObject {
         symbols: &SymbolSet,
         objects: &mut Vec<Self>,
     ) -> Result<()> {
-        // An inline element symbol, or the format's -1, both mean `None`.
-        let symbol = match attr::<i32>(element, "symbol")? {
-            Some(index) if index >= 0 => Some(
-                symbols
-                    .find_at(usize::try_from(index)?)
-                    .ok_or(Error::UnknownObjectSymbolId(index))?,
-            ),
-            _ => None,
-        };
+        // Mapper writes -1 for an object without a symbol.
+        let index = attr::<i32>(element, "symbol")?.and_then(|index| usize::try_from(index).ok());
+        let symbol = index
+            .map(|index| symbols.find_at(index).ok_or(Error::UnknownSymbol(index)))
+            .transpose()?;
         let rotation = attr_or(element, "rotation", 0.);
 
-        match attr(element, "type")?.unwrap_or(u8::MAX) {
-            0 => objects.push(
-                PointObject::parse(reader, narrow::<PointSymbolId>(symbol)?, rotation)?.into(),
-            ),
+        let object = match required::<u8>(element, "type")? {
+            0 => PointObject::parse(reader, narrow::<PointSymbolId>(symbol)?, rotation)?.into(),
             // Mapper does not distinguish area from line objects; the symbol does.
             1 if symbol.is_some_and(|symbol| LinePathSymbolId::try_from(symbol).is_ok()) => {
                 let lines = LineObject::parse(reader, narrow(symbol)?)?;
                 objects.extend(lines.into_iter().map(Self::Line));
+                return Ok(());
             }
             // The rotation is also given in the pattern rotation.
-            1 => {
-                objects
-                    .push(AreaObject::parse(reader, narrow::<AreaPathSymbolId>(symbol)?)?.into());
-            }
-            4 => objects.push(
-                TextObject::parse(
-                    reader,
-                    narrow::<TextSymbolId>(symbol)?,
-                    kind(
-                        element,
-                        "h_align",
-                        &[
-                            HorizontalAlign::Left,
-                            HorizontalAlign::HCenter,
-                            HorizontalAlign::Right,
-                        ],
-                    )
-                    .unwrap_or_default(),
-                    kind(
-                        element,
-                        "v_align",
-                        &[
-                            VerticalAlign::Baseline,
-                            VerticalAlign::Top,
-                            VerticalAlign::VCenter,
-                            VerticalAlign::Bottom,
-                        ],
-                    )
-                    .unwrap_or_default(),
-                    rotation,
-                )?
-                .into(),
-            ),
-            _ => return Err(Error::MissingObjectType),
-        }
+            1 => AreaObject::parse(reader, narrow::<AreaPathSymbolId>(symbol)?)?.into(),
+            4 => TextObject::parse(
+                reader,
+                narrow::<TextSymbolId>(symbol)?,
+                kind(
+                    element,
+                    "h_align",
+                    &[
+                        HorizontalAlign::Left,
+                        HorizontalAlign::HCenter,
+                        HorizontalAlign::Right,
+                    ],
+                )
+                .unwrap_or_default(),
+                kind(
+                    element,
+                    "v_align",
+                    &[
+                        VerticalAlign::Baseline,
+                        VerticalAlign::Top,
+                        VerticalAlign::VCenter,
+                        VerticalAlign::Bottom,
+                    ],
+                )
+                .unwrap_or_default(),
+                rotation,
+            )?
+            .into(),
+            unknown => return Err(bad_attribute(element, "type", unknown)),
+        };
+        objects.push(object);
         Ok(())
     }
 }
