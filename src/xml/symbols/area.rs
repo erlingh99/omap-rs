@@ -1,7 +1,5 @@
 //! Area symbols and their fill patterns.
 
-use std::str::FromStr;
-
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 
@@ -11,22 +9,8 @@ use crate::symbols::{
     AreaSymbol, ClippingOption, FillPattern, Irregularity, PointSymbol, SymbolCommon, SymbolKind,
 };
 use crate::xml::colors::FileColors;
-use crate::xml::reader::{XmlReader, attr, color, length};
+use crate::xml::reader::{XmlReader, attr, color, kind, length};
 use crate::xml::{Error, Result};
-
-impl FromStr for ClippingOption {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        match s {
-            "0" => Ok(Self::ClipElementsAtBoundary),
-            "1" => Ok(Self::NoClippingIfCompletelyInside),
-            "2" => Ok(Self::NoClippingIfCenterInside),
-            "3" => Ok(Self::NoClippingIfPartiallyInside),
-            _ => Err(Error::UnknownClippingOption),
-        }
-    }
-}
 
 impl FillPattern {
     fn parse<R: std::io::BufRead>(
@@ -35,7 +19,16 @@ impl FillPattern {
         colors: &FileColors,
     ) -> Result<Self> {
         let angle = attr(element, "angle")?.unwrap_or(0.);
-        let clip_options = attr(element, "no_clipping")?.unwrap_or_default();
+        let clip_options = kind(
+            element,
+            "no_clipping",
+            &[
+                ClippingOption::ClipElementsAtBoundary,
+                ClippingOption::NoClippingIfCompletelyInside,
+                ClippingOption::NoClippingIfCenterInside,
+                ClippingOption::NoClippingIfPartiallyInside,
+            ],
+        )?;
         let rotatable = attr(element, "rotatable")?.unwrap_or(false);
         let line_spacing = length(element, "line_spacing", 0)?;
         let line_offset = length(element, "line_offset", 0)?;

@@ -1,7 +1,5 @@
 //! The `<view>` section.
 
-use std::str::FromStr;
-
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 
@@ -9,9 +7,9 @@ use crate::NonNegativeF64;
 use crate::templates::Templates;
 use crate::utils::UnitF64;
 use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
-use crate::xml::reader::{XmlReader, attr_or, coord};
+use crate::xml::Result;
+use crate::xml::reader::{XmlReader, attr_or, coord, kind};
 use crate::xml::units::to_file_coords;
-use crate::xml::{Error, Result};
 
 impl TemplateVisibility {
     fn parse_attrs(element: &BytesStart<'_>) -> Self {
@@ -22,117 +20,31 @@ impl TemplateVisibility {
     }
 }
 
-impl FromStr for GridDisplay {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "0" => Ok(Self::Hidden),
-            "1" => Ok(Self::AllLines),
-            "2" => Ok(Self::HorizontalLines),
-            "3" => Ok(Self::VerticalLines),
-            _ => Err(Error::ViewError),
-        }
-    }
-}
-
-impl From<u8> for GridDisplay {
-    fn from(value: u8) -> Self {
-        match value {
-            1 => Self::AllLines,
-            2 => Self::HorizontalLines,
-            3 => Self::VerticalLines,
-            _ => Self::Hidden,
-        }
-    }
-}
-
-impl AsRef<str> for GridDisplay {
-    fn as_ref(&self) -> &str {
-        match self {
-            Self::Hidden => "0",
-            Self::AllLines => "1",
-            Self::HorizontalLines => "2",
-            Self::VerticalLines => "3",
-        }
-    }
-}
-
-impl FromStr for GridAlignment {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "0" => Ok(Self::MagneticNorth),
-            "1" => Ok(Self::GridNorth),
-            "2" => Ok(Self::TrueNorth),
-            _ => Err(Error::ViewError),
-        }
-    }
-}
-
-impl From<u8> for GridAlignment {
-    fn from(value: u8) -> Self {
-        match value {
-            1 => Self::GridNorth,
-            2 => Self::TrueNorth,
-            _ => Self::MagneticNorth,
-        }
-    }
-}
-
-impl AsRef<str> for GridAlignment {
-    fn as_ref(&self) -> &str {
-        match self {
-            Self::MagneticNorth => "0",
-            Self::GridNorth => "1",
-            Self::TrueNorth => "2",
-        }
-    }
-}
-
-impl FromStr for GridUnit {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "0" => Ok(Self::MetersOnGround),
-            "1" => Ok(Self::MillimetresOnMap),
-            "2" => Ok(Self::PixelsOnScreen),
-            _ => Err(Error::ViewError),
-        }
-    }
-}
-
-impl From<u8> for GridUnit {
-    fn from(value: u8) -> Self {
-        match value {
-            1 => Self::MillimetresOnMap,
-            2 => Self::PixelsOnScreen,
-            _ => Self::MetersOnGround,
-        }
-    }
-}
-
-impl AsRef<str> for GridUnit {
-    fn as_ref(&self) -> &str {
-        match self {
-            Self::MetersOnGround => "0",
-            Self::MillimetresOnMap => "1",
-            Self::PixelsOnScreen => "2",
-        }
-    }
-}
-
 impl Grid {
     fn parse_attrs(element: &BytesStart<'_>) -> Self {
         let default = Self::default();
+        let displays = [
+            GridDisplay::Hidden,
+            GridDisplay::AllLines,
+            GridDisplay::HorizontalLines,
+            GridDisplay::VerticalLines,
+        ];
+        let alignments = [
+            GridAlignment::MagneticNorth,
+            GridAlignment::GridNorth,
+            GridAlignment::TrueNorth,
+        ];
+        let units = [
+            GridUnit::MetersOnGround,
+            GridUnit::MillimetresOnMap,
+            GridUnit::PixelsOnScreen,
+        ];
         Self {
             color: attr_or(element, "color", default.color),
-            display: attr_or(element, "display", default.display),
-            alignment: attr_or(element, "alignment", default.alignment),
+            display: kind(element, "display", &displays).unwrap_or_default(),
+            alignment: kind(element, "alignment", &alignments).unwrap_or_default(),
             additional_rotation: attr_or(element, "additional_rotation", 0.),
-            unit: attr_or(element, "unit", default.unit),
+            unit: kind(element, "unit", &units).unwrap_or_default(),
             h_spacing: attr_or(element, "h_spacing", default.h_spacing),
             v_spacing: attr_or(element, "v_spacing", default.v_spacing),
             h_offset: attr_or(element, "h_offset", 0.),
@@ -144,13 +56,13 @@ impl Grid {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         writer.write_event(Event::Empty(BytesStart::new("grid").with_attributes([
             ("color", self.color.to_string().as_str()),
-            ("display", self.display.as_ref()),
-            ("alignment", self.alignment.as_ref()),
+            ("display", (self.display as u8).to_string().as_str()),
+            ("alignment", (self.alignment as u8).to_string().as_str()),
             (
                 "additional_rotation",
                 self.additional_rotation.to_string().as_str(),
             ),
-            ("unit", self.unit.as_ref()),
+            ("unit", (self.unit as u8).to_string().as_str()),
             ("h_spacing", self.h_spacing.to_string().as_str()),
             ("v_spacing", self.v_spacing.to_string().as_str()),
             ("h_offset", self.h_offset.to_string().as_str()),

@@ -110,11 +110,31 @@ pub(in crate::xml) fn attr<T: FromStr>(element: &BytesStart<'_>, name: &str) -> 
     });
     match parsed {
         Ok(value) => Ok(Some(value)),
-        Err(_) => Err(Error::BadAttribute {
-            element: element.local_name().as_ref().to_owned(),
-            attribute: name.to_owned(),
-            value: value.into_owned(),
-        }),
+        Err(_) => Err(bad_attribute(element, name, &value)),
+    }
+}
+
+fn bad_attribute(element: &BytesStart<'_>, name: &str, value: &str) -> Error {
+    Error::BadAttribute {
+        element: element.local_name().as_ref().to_owned(),
+        attribute: name.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
+/// The one of `kinds` at the place that an attribute gives, or the default if
+/// the attribute is missing.
+pub(in crate::xml) fn kind<T: Copy + Default>(
+    element: &BytesStart<'_>,
+    name: &str,
+    kinds: &[T],
+) -> Result<T> {
+    match attr::<usize>(element, name)? {
+        None => Ok(T::default()),
+        Some(index) => kinds
+            .get(index)
+            .copied()
+            .ok_or_else(|| bad_attribute(element, name, &index.to_string())),
     }
 }
 

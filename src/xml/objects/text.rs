@@ -1,7 +1,5 @@
 //! Text objects.
 
-use std::str::FromStr;
-
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
@@ -14,33 +12,6 @@ use crate::symbols::{SymbolSet, TextSymbolId};
 use crate::xml::reader::{XmlReader, length};
 use crate::xml::units::{from_file_coords, from_file_value, to_file_coords};
 use crate::xml::{Error, Result};
-
-impl FromStr for HorizontalAlign {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "0" => Ok(Self::Left),
-            "1" => Ok(Self::HCenter),
-            "2" => Ok(Self::Right),
-            _ => Err(Error::ObjectError),
-        }
-    }
-}
-
-impl FromStr for VerticalAlign {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "0" => Ok(Self::Baseline),
-            "1" => Ok(Self::Top),
-            "2" => Ok(Self::VCenter),
-            "3" => Ok(Self::Bottom),
-            _ => Err(Error::ObjectError),
-        }
-    }
-}
 
 impl TextObject {
     pub(in crate::xml) fn write<W: std::io::Write>(

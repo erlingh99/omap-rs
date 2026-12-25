@@ -132,18 +132,6 @@ pub enum Error {
     /// A combined line symbol references a non-line symbol.
     #[error("a combined line symbol cannot contain {0:?} symbols")]
     CombinedLineSymbolContainsNonLine(crate::symbols::SymbolKind),
-    /// A clipping option value is unknown.
-    #[error("unknown clipping option")]
-    UnknownClippingOption,
-    /// A line cap style value is unknown.
-    #[error("unknown line cap style")]
-    UnknownCapStyle,
-    /// A line join style value is unknown.
-    #[error("unknown line join style")]
-    UnknownJoinStyle,
-    /// A mid-symbol placement value is unknown.
-    #[error("unknown mid-symbol placement")]
-    UnknownMidSymbolPlacement,
     /// An element that should have only text in it has another element.
     #[error("found an element where there should be only text")]
     ElementInText,
@@ -156,9 +144,6 @@ pub enum Error {
     /// Could not convert signed integer to unsigned integer
     #[error(transparent)]
     TryFromIntError(#[from] std::num::TryFromIntError),
-    /// A view-related error.
-    #[error("View error")]
-    ViewError,
     /// An object-related error.
     #[error("Object error")]
     ObjectError,

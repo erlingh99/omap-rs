@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::reader::{XmlReader, attr, attr_or, kind};
 use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
@@ -67,8 +67,27 @@ impl MapObject {
             4 => TextObject::parse(
                 reader,
                 narrow::<TextSymbolId>(symbol)?,
-                attr_or(element, "h_align", HorizontalAlign::default()),
-                attr_or(element, "v_align", VerticalAlign::default()),
+                kind(
+                    element,
+                    "h_align",
+                    &[
+                        HorizontalAlign::Left,
+                        HorizontalAlign::HCenter,
+                        HorizontalAlign::Right,
+                    ],
+                )
+                .unwrap_or_default(),
+                kind(
+                    element,
+                    "v_align",
+                    &[
+                        VerticalAlign::Baseline,
+                        VerticalAlign::Top,
+                        VerticalAlign::VCenter,
+                        VerticalAlign::Bottom,
+                    ],
+                )
+                .unwrap_or_default(),
                 rotation,
             )?
             .into(),
