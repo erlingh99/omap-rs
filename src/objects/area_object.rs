@@ -1,13 +1,15 @@
-use super::{BezierPath, FlattenedPath};
-use crate::geo_referencing::try_transform_all;
-use crate::symbols::AreaPathSymbolId;
-use crate::utils::LocalTransform;
-use crate::{Error, NonNegativeF64, Result, Transformable};
+use crate::{Transformable, geo_referencing::try_transform_all};
+
 use geo_types::{Coord, Polygon};
-use std::collections::HashMap;
+
+use super::{BezierPath, FlattenedPath, ObjectTags, Tags};
+use crate::{Error, NonNegativeF64, Result, symbols::AreaPathSymbolId, utils::LocalTransform};
 
 /// A polygon whose exterior and interior rings retain straight and cubic
 /// Bézier segments and dash-point metadata.
+///
+/// A ring in a file can be open. The area is filled as if it was closed, but
+/// the outline of a combined symbol is not drawn between its ends.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BezierPolygon {
@@ -43,11 +45,6 @@ impl BezierPolygon {
             exterior: BezierPath::empty(),
             interiors: Vec::new(),
         }
-    }
-
-    /// Every ring, the exterior first.
-    pub fn rings(&self) -> impl Iterator<Item = &BezierPath> {
-        std::iter::once(&self.exterior).chain(&self.interiors)
     }
 
     /// Fit smooth Bézier paths to every ring within `allowed_error`.
@@ -109,19 +106,26 @@ impl BezierPolygon {
         self.exterior.is_empty()
     }
 
-    /// Flatten every ring while retaining dash-point metadata.
+    /// Flatten every ring while retaining dash-point metadata. Open rings are
+    /// closed, as they are filled as if they were.
     ///
     /// # Errors
     ///
     /// Returns an error when a tolerance is too small or a ring is invalid.
     pub fn flatten(&self, allowed_error: NonNegativeF64) -> Result<FlattenedPolygon> {
-        self.validate()?;
-        let exterior = self.exterior.flatten(allowed_error)?;
+        let flatten = |ring: &BezierPath| {
+            let mut ring = std::borrow::Cow::Borrowed(ring);
+            if !ring.is_closed() {
+                ring.to_mut().close();
+            }
+            ring.flatten(allowed_error)
+        };
+        let exterior = flatten(&self.exterior)?;
         let interiors = self
             .interiors
             .iter()
             .filter(|ring| !ring.is_empty())
-            .map(|ring| ring.flatten(allowed_error))
+            .map(flatten)
             .collect::<Result<Vec<_>>>()?;
         FlattenedPolygon::new(exterior, interiors)
     }
@@ -134,23 +138,18 @@ impl BezierPolygon {
         }
     }
 
-    /// Validate ring topology and path metadata.
+    /// Every ring, the exterior first.
+    pub fn rings(&self) -> impl Iterator<Item = &BezierPath> {
+        std::iter::once(&self.exterior).chain(&self.interiors)
+    }
+
+    /// Validate the metadata of every ring.
     ///
     /// # Errors
     ///
-    /// Returns an error when a path is invalid or a nonempty ring is open.
+    /// Returns an error when a path is invalid.
     pub fn validate(&self) -> Result<()> {
-        self.exterior.validate()?;
-        if !self.exterior.is_empty() && !self.exterior.is_closed() {
-            return Err(Error::OpenPolygonRing);
-        }
-        for ring in &self.interiors {
-            ring.validate()?;
-            if !ring.is_empty() && !ring.is_closed() {
-                return Err(Error::OpenPolygonRing);
-            }
-        }
-        Ok(())
+        self.rings().try_for_each(BezierPath::validate)
     }
 }
 
@@ -243,8 +242,9 @@ impl From<FlattenedPolygon> for BezierPolygon {
     }
 }
 
-/// A fill pattern rotation and origin used by area objects.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// A fill pattern rotation and origin. The format also has one on line
+/// objects, where it has no effect.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PatternRotation {
     /// Rotation of the fill pattern in radians.
@@ -253,19 +253,23 @@ pub struct PatternRotation {
     pub coord: Coord,
 }
 
+impl PatternRotation {
+    /// Moves the origin and turns the pattern with a transform around it.
+    pub(super) fn apply(&mut self, local: &LocalTransform) {
+        self.coord = local.position;
+        self.rotation = local.rotate(self.rotation);
+    }
+}
+
 /// An area object whose geometry retains straight and cubic rings.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
+        serde(default, skip_serializing_if = "ObjectTags::is_empty")
     )]
-    #[expect(
-        clippy::box_collection,
-        reason = "the map header is 48 bytes inline and most objects carry no tags"
-    )]
-    pub(crate) tags: Option<Box<HashMap<String, String>>>,
+    pub(crate) tags: ObjectTags,
     /// The fill-pattern rotation and origin.
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
@@ -278,7 +282,7 @@ impl AreaObject {
     /// Create an area object from a Bézier or `geo_types` polygon.
     pub fn new(symbol: Option<AreaPathSymbolId>, geometry: impl Into<BezierPolygon>) -> Self {
         Self {
-            tags: None,
+            tags: ObjectTags::default(),
             pattern_rotation: PatternRotation::default(),
             symbol,
             geometry: geometry.into(),
@@ -286,16 +290,13 @@ impl AreaObject {
     }
 
     /// The tags associated with the object.
-    pub fn tags(&self) -> &HashMap<String, String> {
-        match &self.tags {
-            Some(tags) => tags,
-            None => super::empty_tags(),
-        }
+    pub fn tags(&self) -> &Tags {
+        self.tags.get()
     }
 
     /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
-        self.tags.get_or_insert_with(Box::default)
+    pub fn tags_mut(&mut self) -> &mut Tags {
+        self.tags.get_mut()
     }
 
     /// The geometry flattened into straight segments.
@@ -312,19 +313,24 @@ impl AreaObject {
         self.geometry = geometry.into();
     }
 
-    /// Permanently replace curves with their flattened straight segments.
+    /// Permanently replace curves with their flattened straight segments. Open
+    /// rings stay open.
     ///
     /// # Errors
     ///
-    /// Returns an error when flattening fails.
+    /// Returns an error when flattening fails. The object is then unchanged.
     pub fn flatten_in_place(&mut self, allowed_error: NonNegativeF64) -> Result<()> {
-        self.geometry = self.flatten(allowed_error)?.into();
+        let flatten = |ring: &BezierPath| Ok(ring.flatten(allowed_error)?.into());
+        self.geometry = BezierPolygon {
+            exterior: flatten(&self.geometry.exterior)?,
+            interiors: self
+                .geometry
+                .interiors
+                .iter()
+                .map(flatten)
+                .collect::<Result<_>>()?,
+        };
         Ok(())
-    }
-
-    #[cfg(feature = "xml")]
-    pub(crate) fn geometry_is_empty(&self) -> bool {
-        self.geometry.is_empty()
     }
 
     /// Transform the polygon and pattern orientation.
@@ -337,8 +343,7 @@ impl AreaObject {
         let pattern = LocalTransform::at(self.pattern_rotation.coord, &transform);
 
         self.geometry = geometry;
-        self.pattern_rotation.coord = pattern.position;
-        self.pattern_rotation.rotation = pattern.rotate(self.pattern_rotation.rotation);
+        self.pattern_rotation.apply(&pattern);
     }
 
     /// Try to transform the polygon and pattern orientation.
@@ -355,8 +360,7 @@ impl AreaObject {
         let pattern = LocalTransform::try_at(self.pattern_rotation.coord, &transform)?;
 
         self.geometry = geometry;
-        self.pattern_rotation.coord = pattern.position;
-        self.pattern_rotation.rotation = pattern.rotate(self.pattern_rotation.rotation);
+        self.pattern_rotation.apply(&pattern);
         Ok(())
     }
 

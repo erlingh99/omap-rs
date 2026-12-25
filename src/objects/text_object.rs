@@ -1,8 +1,10 @@
-use crate::symbols::TextSymbolId;
-use crate::utils::{LocalTransform, TextMirror};
-use crate::{NonNegativeF64, Result};
+use crate::{
+    NonNegativeF64, Result,
+    objects::{ObjectTags, Tags},
+    symbols::TextSymbolId,
+    utils::{LocalTransform, TextMirror},
+};
 use geo_types::Coord;
-use std::collections::HashMap;
 
 /// The geometry of a text object, which is either a single anchor or a wrap box.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,13 +103,9 @@ impl VerticalAlign {
 pub struct TextObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
+        serde(default, skip_serializing_if = "ObjectTags::is_empty")
     )]
-    #[expect(
-        clippy::box_collection,
-        reason = "the map header is 48 bytes inline and most objects carry no tags"
-    )]
-    pub(crate) tags: Option<Box<HashMap<String, String>>>,
+    pub(crate) tags: ObjectTags,
     /// Weak reference to the text symbol used to render this object.
     pub symbol: Option<TextSymbolId>,
     /// Where the object is, in mm of paper.
@@ -130,7 +128,7 @@ impl TextObject {
         text: impl Into<String>,
     ) -> Self {
         Self {
-            tags: None,
+            tags: ObjectTags::default(),
             symbol,
             geometry,
             text: text.into(),
@@ -141,16 +139,13 @@ impl TextObject {
     }
 
     /// The tags associated with the object.
-    pub fn tags(&self) -> &HashMap<String, String> {
-        match &self.tags {
-            Some(tags) => tags,
-            None => super::empty_tags(),
-        }
+    pub fn tags(&self) -> &Tags {
+        self.tags.get()
     }
 
     /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
-        self.tags.get_or_insert_with(Box::default)
+    pub fn tags_mut(&mut self) -> &mut Tags {
+        self.tags.get_mut()
     }
 
     /// Turns the text with a transform around its anchor. If mirrored, it stays

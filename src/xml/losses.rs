@@ -5,12 +5,13 @@
 
 use crate::Omap;
 use crate::warning::{Warning, Warnings};
+use crate::xml::objects::geometry_is_empty;
 
 /// What writing `map` loses.
 pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
     let mut warnings = Warnings::default();
     for object in map.iter_all_objects() {
-        if object.geometry_is_empty() {
+        if geometry_is_empty(object) {
             warnings.map("lines, areas and texts without any geometry were left out");
         }
     }

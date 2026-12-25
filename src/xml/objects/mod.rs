@@ -6,35 +6,50 @@ mod map_object;
 mod point;
 mod text;
 
-use std::collections::HashMap;
-
 use geo_types::Coord;
-use linestring2bezier::{BezierSegment, BezierString};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
-use crate::objects::BezierPath;
-use crate::xml::CoordinateComponent;
+use crate::objects::{BezierPath, BezierSegment, BezierString, MapObject, ObjectTags, Tags};
 use crate::xml::attrs::try_get_attr;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{Error, Result, Section};
+use crate::xml::{CoordinateComponent, Error, Result, Section};
 
 type FileCoord = (Coord<i32>, u8);
 
 /// A coordinate starts a cubic Bézier segment.
 const COORD_FLAG_CURVE_START: u8 = 1;
 
-/// A coordinate closes the current path.
+/// A coordinate ends a path that is closed.
 const COORD_FLAG_CLOSE_POINT: u8 = 2;
 
-/// A coordinate closes a polygon ring.
+/// A coordinate ends a path. Files often leave it out for the last path.
 const COORD_FLAG_HOLE_POINT: u8 = 16;
 
 /// A coordinate is a forced dash point.
 const COORD_FLAG_DASH_POINT: u8 = 32;
 
-const COORD_FLAGS_RING_END: u8 = COORD_FLAG_CLOSE_POINT | COORD_FLAG_HOLE_POINT;
+const COORD_FLAGS_PATH_END: u8 = COORD_FLAG_CLOSE_POINT | COORD_FLAG_HOLE_POINT;
+
+/// Whether `object` has no geometry, so is not written.
+pub(in crate::xml) fn geometry_is_empty(object: &MapObject) -> bool {
+    match object {
+        MapObject::Line(object) => object.geometry.is_empty(),
+        MapObject::Area(object) => object.geometry.is_empty(),
+        MapObject::Point(_) | MapObject::Text(_) => false,
+    }
+}
+
+/// The paths of a line or area object in the file. Paths of a single point are
+/// left out.
+fn paths_from_file_coords(coords: &[FileCoord]) -> Vec<BezierPath> {
+    coords
+        .split_inclusive(|(_, flags)| flags & COORD_FLAGS_PATH_END != 0)
+        .filter_map(bezier_from_file_coords)
+        .filter(|path| !path.is_empty())
+        .collect()
+}
 
 /// Build the exact mixed line/Bézier representation encoded by Mapper's raw
 /// coordinate flags.
@@ -83,20 +98,27 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
         }
     }
 
-    let geometry = BezierString::new(segments);
-    if geometry.is_closed() && vertex_is_dash_point.len() > 1 {
-        let seam_is_dash_point = vertex_is_dash_point.first().copied().unwrap_or(false)
-            || vertex_is_dash_point.last().copied().unwrap_or(false);
-        let last = vertex_is_dash_point.len() - 1;
-        vertex_is_dash_point[0] = seam_is_dash_point;
-        vertex_is_dash_point[last] = seam_is_dash_point;
+    let mut path = BezierPath {
+        geometry: BezierString::new(segments),
+        vertex_is_dash_point: vertex_is_dash_point.into(),
+        is_closed: false,
+        end_marks: 0,
+    };
+    path.validate().ok()?;
+    let end_flags = coords.last().map_or(0, |(_, flags)| *flags);
+    if end_flags & COORD_FLAG_CLOSE_POINT != 0 {
+        path.close();
     }
-
-    BezierPath::new(geometry, vertex_is_dash_point).ok()
+    path.end_marks = end_flags & (COORD_FLAG_HOLE_POINT | COORD_FLAG_CURVE_START);
+    Some(path)
 }
 
-fn file_coords_from_bezier(path: &BezierPath, final_vertex_flags: u8) -> Result<Vec<FileCoord>> {
+/// Adds `path` to the coordinates of an object, unless it is empty.
+fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()> {
     path.validate()?;
+    if path.is_empty() {
+        return Ok(());
+    }
     let final_vertex = path
         .geometry
         .segments()
@@ -104,7 +126,11 @@ fn file_coords_from_bezier(path: &BezierPath, final_vertex_flags: u8) -> Result<
         .map(BezierSegment::end)
         .ok_or(Error::ObjectError)?;
 
-    let mut coords = Vec::with_capacity(path.geometry.num_points());
+    // With a path after it, the end of the one before must be marked.
+    if let Some((_, flags)) = coords.last_mut() {
+        *flags = *flags & !COORD_FLAG_CURVE_START | COORD_FLAG_HOLE_POINT;
+    }
+    coords.reserve(path.geometry.num_points());
     for (index, segment) in path.geometry.segments().enumerate() {
         let dash_flag = if path.vertex_is_dash_point[index] {
             COORD_FLAG_DASH_POINT
@@ -130,11 +156,16 @@ fn file_coords_from_bezier(path: &BezierPath, final_vertex_flags: u8) -> Result<
     } else {
         0
     };
+    let close_flag = if path.is_closed {
+        COORD_FLAG_CLOSE_POINT
+    } else {
+        0
+    };
     coords.push((
         to_file_coords(final_vertex)?,
-        final_vertex_flags | final_dash_flag,
+        path.end_marks | close_flag | final_dash_flag,
     ));
-    Ok(coords)
+    Ok(())
 }
 
 fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
@@ -154,25 +185,17 @@ fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::box_collection,
-    reason = "the map header is 48 bytes inline and most objects carry no tags"
-)]
-fn parse_tags<R: std::io::BufRead>(
-    reader: &mut Reader<R>,
-) -> Result<Option<Box<HashMap<String, String>>>> {
+fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<ObjectTags> {
     let mut buf = Vec::new();
 
-    let mut tags = HashMap::new();
+    let mut tags = Tags::default();
     loop {
         match reader.read_event_into(&mut buf)? {
             Event::Start(bytes_start) => {
                 if matches!(bytes_start.local_name().as_ref(), "t") {
                     let key = try_get_attr(&bytes_start, "k")?.unwrap_or(String::new());
                     let value = read_text(reader)?;
-                    if !key.is_empty() && !value.is_empty() {
-                        let _old_value = tags.insert(key, value);
-                    }
+                    let _old_value = tags.insert(key, value);
                 }
             }
             Event::End(bytes_end) if bytes_end.local_name().as_ref() == "tags" => {
@@ -184,20 +207,15 @@ fn parse_tags<R: std::io::BufRead>(
             _ => (),
         }
     }
-    Ok((!tags.is_empty()).then(|| Box::new(tags)))
+    Ok(ObjectTags((!tags.is_empty()).then(|| Box::new(tags))))
 }
 
-fn write_tags<W: std::io::Write>(
-    writer: &mut Writer<W>,
-    tags: &HashMap<String, String>,
-) -> Result<()> {
+fn write_tags<W: std::io::Write>(writer: &mut Writer<W>, tags: &Tags) -> Result<()> {
+    if tags.is_empty() {
+        return Ok(());
+    }
     writer.write_event(Event::Start(BytesStart::new("tags")))?;
-    // Sorted, because `HashMap` iteration order is arbitrary and writing the
-    // same map twice must produce the same bytes.
-    let mut keys: Vec<&String> = tags.keys().collect();
-    keys.sort_unstable();
-    for key in keys {
-        let Some(value) = tags.get(key) else { continue };
+    for (key, value) in tags {
         writer.write_event(Event::Start(
             BytesStart::new("t").with_attributes([("k", key.as_str())]),
         ))?;
@@ -235,14 +253,14 @@ fn write_file_coords<W: std::io::Write>(
 #[cfg(test)]
 mod tests {
     use geo_types::Coord;
-    use linestring2bezier::{BezierSegment, BezierString};
 
     use super::{
-        COORD_FLAG_CURVE_START, COORD_FLAG_DASH_POINT, bezier_from_file_coords,
-        file_coords_from_bezier,
+        COORD_FLAG_CURVE_START, COORD_FLAG_DASH_POINT, COORD_FLAG_HOLE_POINT, add_file_coords,
+        bezier_from_file_coords,
     };
     use crate::NonNegativeF64;
-    use crate::objects::BezierPath;
+    use crate::objects::{BezierPath, BezierSegment, BezierString};
+
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -303,6 +321,72 @@ mod tests {
     }
 
     #[test]
+    fn paths_that_differ_are_not_equal() {
+        let read = |coords: &[(i32, i32, u8)]| {
+            let coords: Vec<_> = coords
+                .iter()
+                .map(|&(x, y, flags)| (Coord { x, y }, flags))
+                .collect();
+            bezier_from_file_coords(&coords).expect("is a path")
+        };
+        let curve = [(0, 0, 1), (0, 1, 0), (1, 1, 0), (1, 0, 0)];
+        let with = |index: usize, coord| {
+            let mut changed = curve;
+            changed[index] = coord;
+            read(&changed)
+        };
+
+        assert_eq!(read(&curve), read(&curve));
+        assert_ne!(read(&curve), with(0, (0, 0, 0)), "lines, not a curve");
+        assert_ne!(read(&curve), with(1, (0, 2, 0)), "another handle");
+        assert_ne!(read(&curve), with(3, (1, 0, 32)), "a dash point");
+        assert_ne!(read(&curve), read(&curve[..2]), "shorter");
+    }
+
+    #[test]
+    fn the_last_path_is_marked_as_it_was_and_others_always() -> TestResult {
+        let read = |flags| {
+            bezier_from_file_coords(&[(Coord { x: 0, y: 0 }, 0), (Coord { x: 9, y: 9 }, flags)])
+                .expect("is a path")
+        };
+        for flags in [0, 1, 16] {
+            let mut coords = Vec::new();
+            add_file_coords(&read(flags), &mut coords)?;
+            assert_eq!(coords[1].1, flags);
+            add_file_coords(&read(flags), &mut coords)?;
+            assert_eq!((coords[1].1, coords[3].1), (16, flags));
+        }
+        assert_eq!(read(0), read(16), "the paths are the same");
+        Ok(())
+    }
+
+    #[test]
+    fn a_path_ending_where_it_started_is_closed_only_if_marked_so() {
+        let read = |end_flags| {
+            bezier_from_file_coords(&[
+                (Coord { x: 0, y: 0 }, 0),
+                (Coord { x: 1_000, y: 0 }, 0),
+                (Coord { x: 0, y: 0 }, end_flags),
+            ])
+            .expect("is a path")
+        };
+        assert!(read(2).is_closed());
+        assert!(read(18).is_closed());
+
+        let mut open = read(16);
+        assert!(!open.is_closed());
+        assert_ne!(open, read(2));
+        assert_eq!(
+            BezierPath::from(open.flatten(NonNegativeF64::one()).expect("flattens")),
+            open
+        );
+        open.close();
+        assert_eq!(open, read(2), "closing adds no segment");
+        open.open();
+        assert_eq!(open, read(0));
+    }
+
+    #[test]
     fn open_path_preserves_both_endpoint_dash_flags() {
         let path = bezier_from_file_coords(&[
             (Coord { x: 0, y: 0 }, COORD_FLAG_DASH_POINT),
@@ -341,11 +425,12 @@ mod tests {
                 .all(|flag| !flag)
         );
 
-        let coords = file_coords_from_bezier(&path, 0)?;
+        let mut coords = Vec::new();
+        add_file_coords(&path, &mut coords)?;
         assert_eq!(coords[0].1, COORD_FLAG_CURVE_START | COORD_FLAG_DASH_POINT);
         assert_eq!(
             coords.last().map(|coord| coord.1),
-            Some(COORD_FLAG_DASH_POINT)
+            Some(COORD_FLAG_HOLE_POINT | COORD_FLAG_DASH_POINT)
         );
         Ok(())
     }

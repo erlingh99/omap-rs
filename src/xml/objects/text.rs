@@ -6,14 +6,16 @@ use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
+use super::{parse_tags, write_tags};
 use crate::NonNegativeF64;
-use crate::objects::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
+use crate::objects::{
+    HorizontalAlign, ObjectTags, TextGeometry, TextObject, VerticalAlign, WrapBox,
+};
 use crate::symbols::{SymbolSet, TextSymbolId};
-use crate::xml::CoordinateComponent;
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{Error, Result, Section};
+use crate::xml::{CoordinateComponent, Error, Result, Section};
 
 impl FromStr for HorizontalAlign {
     type Err = Error;
@@ -48,10 +50,6 @@ impl TextObject {
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
     ) -> Result<()> {
-        let is_rotatable = self
-            .symbol
-            .and_then(|id| symbol_set.text_symbol(id))
-            .is_some_and(|symbol| symbol.is_rotatable);
         let index = symbol_set.file_index(self.symbol);
 
         let mut bs = BytesStart::new("object").with_attributes([
@@ -61,17 +59,11 @@ impl TextObject {
             ("v_align", (self.v_align as u8).to_string().as_str()),
         ]);
 
-        if self.rotation.abs() > f64::EPSILON && is_rotatable {
-            // Map the rotation onto [-PI, PI].
-            let rot = (self.rotation + self.rotation.signum() * std::f64::consts::PI)
-                % std::f64::consts::TAU
-                - self.rotation.signum() * std::f64::consts::PI;
-            bs.push_attribute(("rotation", rot.to_string().as_str()));
+        if self.rotation != 0. {
+            bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
         }
         writer.write_event(Event::Start(bs))?;
-        if !self.tags().is_empty() {
-            super::write_tags(writer, self.tags())?;
-        }
+        write_tags(writer, self.tags())?;
 
         match &self.geometry {
             TextGeometry::SingleAnchor(coord) => {
@@ -117,14 +109,14 @@ impl TextObject {
         rotation: f64,
     ) -> Result<Self> {
         let mut text_geo = TextGeometry::SingleAnchor(Coord::default());
-        let mut tags = None;
+        let mut tags = ObjectTags::default();
         let mut text = String::new();
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => {
                     match bytes_start.local_name().as_ref() {
-                        "tags" => tags = super::parse_tags(reader)?,
+                        "tags" => tags = parse_tags(reader)?,
                         "size" => {
                             // Override box size from <size> element (takes precedence)
                             let w = try_get_attr_raw(&bytes_start, "width")?.unwrap_or(0);

@@ -262,7 +262,7 @@ impl Writer<'_> {
                     let flags = self.element_line_style(code, symbol);
                     let shifted = object.geometry.clone().transform(|c| c + offset);
                     // OCAD knows holes only in areas, so one line per path.
-                    for path in [&shifted] {
+                    for path in shifted.iter() {
                         let coords = write_rings([path], FileCoord::CORNER_POINT)?;
                         if coords.is_empty() {
                             continue;

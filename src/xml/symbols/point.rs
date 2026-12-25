@@ -32,7 +32,7 @@ impl Element {
         match self {
             Self::Point { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer, symbol.is_rotatable)?;
+                object.write_as_element(writer)?;
             }
             Self::Line { symbol, object } => {
                 symbol.write(writer, color_set)?;
@@ -263,39 +263,79 @@ impl PointSymbol {
 
 #[cfg(test)]
 mod tests {
-    use geo_types::Point;
+    use geo_types::{LineString, Point, Polygon};
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::{Element, PointSymbol};
-    use crate::{Code, colors::ColorSet, objects::PointObject};
+    use crate::{
+        Code,
+        colors::ColorSet,
+        objects::{AreaObject, BezierPath, BezierPolygon, LineObject, PointObject},
+        symbols::{AreaSymbol, LineSymbol, SymbolCommon},
+    };
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    #[test]
-    fn an_element_keeps_its_rotation_and_tags() -> TestResult {
-        let mut object = PointObject::new(None, Point::new(1., 2.));
-        object.rotation = 0.5;
-        let _old = object
-            .tags_mut()
-            .insert("key".to_owned(), "a < b".to_owned());
-        let element = Element::Point {
-            symbol: Box::new(
-                PointSymbol::new(Code::default(), "")
-                    .with_inner_color(crate::colors::SymbolColor::RegistrationBlack),
-            ),
-            object: Box::new(object),
-        };
+    /// `value` written and read again.
+    fn round_trip(symbol: &PointSymbol) -> TestResult<PointSymbol> {
         let mut writer = Writer::new(Vec::new());
-        element.write(&mut writer, &ColorSet::default())?;
+        symbol.write(&mut writer, &ColorSet::default())?;
         let xml = String::from_utf8(writer.into_inner())?;
 
         let mut reader = Reader::from_str(&xml);
         reader.config_mut().expand_empty_elements = true;
-        assert!(matches!(reader.read_event()?, Event::Start(_)));
-        let read = Element::parse_element(&mut reader, &Default::default())?;
+        let Event::Start(start) = reader.read_event()? else {
+            panic!("starts with the symbol");
+        };
+        Ok(PointSymbol::parse(
+            &mut reader,
+            &Default::default(),
+            SymbolCommon::parse(&start),
+        )?)
+    }
 
-        assert_eq!(read, element);
+    /// Even one that draws nothing, as Mapper does.
+    #[test]
+    fn elements_are_read_as_they_were_written() -> TestResult {
+        let mut point = PointObject::new(None, Point::new(1., 2.));
+        point.rotation = 0.5;
+        let path = LineString::from(vec![(0., 0.), (1., 0.), (1., 1.), (0., 0.)]);
+        let mut line = LineObject::new(None, path.clone());
+        let mut area = AreaObject::new(None, Polygon::new(path, Vec::new()));
+        for tags in [point.tags_mut(), line.tags_mut(), area.tags_mut()] {
+            let _old = tags.insert("key".to_owned(), "a < b".to_owned());
+        }
+        let line_symbol = || Box::new(LineSymbol::new(Code::new(2, 0, 0), "line"));
+        let area_symbol = || Box::new(AreaSymbol::new(Code::new(3, 0, 0), "area"));
+        let elements = [
+            Element::Point {
+                symbol: Box::new(PointSymbol::new(Code::new(1, 2, 0), "without color")),
+                object: Box::new(point),
+            },
+            Element::Line {
+                symbol: line_symbol(),
+                object: Box::new(line),
+            },
+            Element::Line {
+                symbol: line_symbol(),
+                object: Box::new(LineObject::new(None, BezierPath::empty())),
+            },
+            Element::Area {
+                symbol: area_symbol(),
+                object: Box::new(area),
+            },
+            Element::Area {
+                symbol: area_symbol(),
+                object: Box::new(AreaObject::new(None, BezierPolygon::empty())),
+            },
+        ];
+        let symbol = elements.into_iter().fold(
+            PointSymbol::new(Code::new(1, 0, 0), "point"),
+            PointSymbol::with_element,
+        );
+
+        assert_eq!(round_trip(&symbol)?, symbol);
         Ok(())
     }
 }

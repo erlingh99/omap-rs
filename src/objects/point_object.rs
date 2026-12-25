@@ -1,8 +1,11 @@
-use crate::Result;
-use crate::symbols::PointSymbolId;
-use crate::utils::LocalTransform;
 use geo_types::{Coord, Point};
-use std::collections::HashMap;
+
+use crate::{
+    Result,
+    objects::{ObjectTags, Tags},
+    symbols::PointSymbolId,
+    utils::LocalTransform,
+};
 
 /// A point object placed at a single location on the map.
 #[derive(Debug, Clone, PartialEq)]
@@ -10,13 +13,9 @@ use std::collections::HashMap;
 pub struct PointObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
+        serde(default, skip_serializing_if = "ObjectTags::is_empty")
     )]
-    #[expect(
-        clippy::box_collection,
-        reason = "the map header is 48 bytes inline and most objects carry no tags"
-    )]
-    pub(crate) tags: Option<Box<HashMap<String, String>>>,
+    pub(crate) tags: ObjectTags,
     /// Rotation of the symbol in radians.
     pub rotation: f64,
     /// The point symbol used to render this object, or `None` for the
@@ -30,7 +29,7 @@ impl PointObject {
     /// Create a new point object with the given symbol and position.
     pub fn new(symbol: Option<PointSymbolId>, geometry: Point) -> Self {
         Self {
-            tags: None,
+            tags: ObjectTags::default(),
             rotation: 0.0,
             symbol,
             geometry,
@@ -38,16 +37,13 @@ impl PointObject {
     }
 
     /// The tags associated with the object.
-    pub fn tags(&self) -> &HashMap<String, String> {
-        match &self.tags {
-            Some(tags) => tags,
-            None => super::empty_tags(),
-        }
+    pub fn tags(&self) -> &Tags {
+        self.tags.get()
     }
 
     /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
-        self.tags.get_or_insert_with(Box::default)
+    pub fn tags_mut(&mut self) -> &mut Tags {
+        self.tags.get_mut()
     }
 
     /// Transform the point position and symbol rotation.

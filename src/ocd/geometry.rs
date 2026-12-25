@@ -35,6 +35,11 @@ pub fn read_rings(coords: &[FileCoord]) -> Vec<BezierPath> {
         };
     }
     rings.extend(ring.finish());
+    for ring in &mut rings {
+        if ring.geometry().is_closed() {
+            ring.close();
+        }
+    }
     rings
 }
 

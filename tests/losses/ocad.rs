@@ -1,8 +1,8 @@
 use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
-    AreaObject, BezierPath, BezierPolygon, LineObject, MapObject, PointObject, TextGeometry,
-    TextObject, VerticalAlign, WrapBox,
+    AreaObject, BezierPath, BezierPaths, BezierPolygon, LineObject, MapObject, PointObject,
+    TextGeometry, TextObject, VerticalAlign, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
@@ -723,7 +723,7 @@ fn a_point_symbol_that_is_switched_off_is_left_out() {
 /// The dash points of the first object, a line.
 fn dash_points_of_first_line(map: &Omap) -> Vec<bool> {
     match map.iter_all_objects().next() {
-        Some(MapObject::Line(line)) => line.geometry.vertex_is_dash_point().to_vec(),
+        Some(MapObject::Line(line)) => line.geometry.first().vertex_is_dash_point().to_vec(),
         other => panic!("not a line: {other:?}"),
     }
 }
@@ -760,6 +760,25 @@ fn borders_and_gaps_along_a_part_of_a_line_are_reported() {
         let (_, warnings) = read_warnings(&file.bytes);
         assert_warns(&warnings, &[expected]);
     }
+}
+
+/// OCAD knows holes only in areas, so each path of a line is an object.
+#[test]
+fn every_path_of_a_line_is_written() {
+    let mut map = empty_map();
+    let paths: BezierPaths = [0., 2.]
+        .map(|y| LineString::from(vec![(0., y), (1., y)]))
+        .into_iter()
+        .collect();
+    add(&mut map, LineObject::new(None, paths.clone()));
+
+    let (map, warnings) = through("ocd", &map);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let read = map.iter_all_objects().map(|object| match object {
+        MapObject::Line(line) => line.geometry.first(),
+        other => panic!("not a line: {other:?}"),
+    });
+    assert!(read.eq(paths.iter()));
 }
 
 #[test]

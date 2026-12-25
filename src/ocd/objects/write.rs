@@ -62,6 +62,11 @@ pub fn write_objects(
                 warnings
                     .map("OCAD aligns box text to the top of its box; other box text moved there");
             }
+            MapObject::Line(line) if line.geometry.iter().nth(1).is_some() => {
+                warnings.map(
+                    "a line has one path in OCAD; lines of several were written as a line for each",
+                );
+            }
             MapObject::Area(area) if area.pattern_rotation.coord != Coord::zero() => {
                 warnings.map("the origins of area patterns are not supported");
             }
@@ -175,7 +180,10 @@ fn write_object(
         }
         MapObject::Line(line) => {
             header.object_type = object_type::LINE;
-            vec![write_rings([&line.geometry], dash_flag)?]
+            let paths = line.geometry.iter();
+            paths
+                .map(|path| write_rings([path], dash_flag))
+                .collect::<Result<_>>()?
         }
         MapObject::Area(area) if symbol.symbol_type == symbol_type::LINE => {
             header.object_type = object_type::LINE;

@@ -28,7 +28,7 @@ use std::io::{BufReader, Read, Write};
 
 use quick_xml::{
     Reader, Writer,
-    events::{BytesEnd, Event},
+    events::{BytesEnd, BytesStart, Event},
 };
 
 use crate::{
@@ -66,7 +66,11 @@ impl format::Format for Xml {
 /// for `notes`, `templates`, or `view`
 /// if those sections cannot be parsed
 ///
-/// `barrier`s, `undo` and `redo` sections of the file are ignored
+/// The `undo`, `redo` and `print` sections of the file are ignored. So is a
+/// path of a single point, and a line or area object without any other, and the
+/// mark for gaps in a path, which Mapper only uses while it draws. A
+/// value in the templates or the view that cannot be read gets its default.
+/// Everything else is kept when written.
 ///
 /// The core sections `georeferencing`, `colors`, `symbols`, and `parts`
 /// must still parse successfully or else loading fails.
@@ -176,7 +180,11 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
     // write colors
     map.color_set.write(&mut writer)?;
     writer.get_mut().write_all(b"\n".as_slice())?;
-    // write symbols
+    // Keeps versions of Mapper before 0.6 from reading what they cannot.
+    writer.write_event(Event::Start(
+        BytesStart::new("barrier").with_attributes([("version", "6"), ("required", "0.6.0")]),
+    ))?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
     map.symbol_set.write(&mut writer, &map.color_set)?;
     writer.get_mut().write_all(b"\n".as_slice())?;
     // write objects
@@ -188,7 +196,8 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
     // write view
     map.view.write(&mut writer, vis)?;
     writer.get_mut().write_all(b"\n".as_slice())?;
-    // write eof
+    writer.write_event(Event::End(BytesEnd::new("barrier")))?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
     writer.write_event(Event::End(BytesEnd::new("map")))?;
     writer.get_mut().flush()?;
     Ok(losses::of(map))
@@ -201,6 +210,7 @@ mod file_tests {
     use geo_types::Point;
 
     use crate::{Error, Omap, Standard, objects::PointObject};
+
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

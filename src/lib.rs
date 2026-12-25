@@ -19,7 +19,6 @@ mod omap;
 pub mod parts;
 mod references;
 mod refused;
-/// Symbol definitions: point, line, area, text, and combined symbols.
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
 pub mod templates;
@@ -29,6 +28,11 @@ pub mod view;
 mod warning;
 #[cfg(feature = "xml")]
 pub mod xml;
+
+/// Compiles the code in the README.
+#[cfg(all(doctest, feature = "geo_ref", feature = "xml"))]
+#[doc = include_str!("../README.md")]
+mod readme {}
 
 /// Re-export `chrono` for the dates [`geo_referencing::GeoRef::initialize`] takes
 #[cfg(feature = "geo_ref")]
@@ -70,12 +74,12 @@ pub enum Error {
     /// The georeferencing section could not be parsed.
     #[error("invalid georeferencing")]
     InvalidGeoreferencing,
-    /// A color definition is missing its id.
-    #[error("missing color id")]
-    MissingColorId,
     /// A Bézier-curve conversion error.
     #[error(transparent)]
     BezierConversionError(#[from] linestring2bezier::Error),
+    /// A color definition is missing its id.
+    #[error("missing color id")]
+    MissingColorId,
     /// An invalid color definition.
     #[error("Color definition error")]
     ColorError,

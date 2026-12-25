@@ -1,7 +1,5 @@
-use super::{AreaObject, LineObject, PointObject, TextObject};
-use crate::symbols::SymbolId;
-
-use std::collections::HashMap;
+use super::{AreaObject, LineObject, PointObject, Tags, TextObject};
+use crate::{Result, symbols::SymbolId};
 
 /// A map object that can be a point, line, area, or text.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,7 +28,7 @@ impl MapObject {
     }
 
     /// Get the tags of the object
-    pub fn tags(&self) -> &HashMap<String, String> {
+    pub fn tags(&self) -> &Tags {
         match self {
             Self::Point(o) => o.tags(),
             Self::Line(o) => o.tags(),
@@ -40,7 +38,7 @@ impl MapObject {
     }
 
     /// Get mutable tags of the object
-    pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
+    pub fn tags_mut(&mut self) -> &mut Tags {
         match self {
             Self::Point(o) => o.tags_mut(),
             Self::Line(o) => o.tags_mut(),
@@ -118,6 +116,13 @@ mod tests {
         Result,
         objects::{AreaObject, PointObject, TextGeometry, TextObject},
     };
+
+    /// A map can have very many objects.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn an_object_is_no_larger_than_an_area() {
+        assert_eq!(size_of::<MapObject>(), 112);
+    }
 
     #[test]
     fn rotatable_objects_follow_transform_rotation() -> Result<()> {
