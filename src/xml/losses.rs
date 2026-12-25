@@ -5,7 +5,7 @@
 
 use crate::Omap;
 use crate::objects::{BezierPath, MapObject};
-use crate::symbols::{AreaOrLineSymbol, LineSymbol, Symbol};
+use crate::symbols::{AreaOrLineSymbol, LineSymbol, OuterDashes, Symbol};
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
 
@@ -57,6 +57,10 @@ fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
     let mut issues = Vec::new();
     if line.second_mid_symbol.is_some() {
         issues.push("the second mid symbol was left out");
+    }
+    if line.is_dashed && matches!(line.dash_style.outer_dashes, OuterDashes::Custom { .. }) {
+        issues
+            .push("the first and last dashes can only be full or half ones; their length changed");
     }
     if line
         .switched_off

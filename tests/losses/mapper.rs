@@ -2,10 +2,10 @@
 
 use omap::geo_types::{LineString, Point};
 use omap::objects::{BezierPath, LineObject, MapObject, PointObject, VertexMarks};
-use omap::symbols::{LineSymbol, PointSymbol, SwitchedOffSymbols};
+use omap::symbols::{DashStyle, LineSymbol, OuterDashes, PointSymbol, SwitchedOffSymbols};
 use omap::{Code, Omap};
 
-use crate::{add, assert_warns, code, empty_map, symbol_through, through};
+use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
 
 /// A map with `object` in it.
 fn map_with(object: impl Into<MapObject>) -> Omap {
@@ -38,6 +38,25 @@ fn a_second_mid_symbol_is_left_out() {
     );
     assert_warns(&warnings, &["the second mid symbol was left out"]);
     assert_eq!(read, line.into());
+}
+
+#[test]
+fn outer_dashes_of_their_own_length_become_full_or_half() {
+    let line = |outer_dashes| {
+        LineSymbol::new(code(), "line").with_dash_style(DashStyle {
+            outer_dashes,
+            ..DashStyle::default()
+        })
+    };
+    for (length, nearest) in [(2.5, OuterDashes::Half), (6., OuterDashes::Full)] {
+        let custom = OuterDashes::Custom {
+            length: mm(length),
+            break_length: mm(0.),
+        };
+        let (read, warnings) = symbol_through("omap", line(custom), &empty_map());
+        assert_warns(&warnings, &["first and last dashes"]);
+        assert_eq!(read, line(nearest).into());
+    }
 }
 
 #[test]

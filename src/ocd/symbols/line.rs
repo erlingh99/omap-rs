@@ -21,7 +21,7 @@ use crate::ocd::Result;
 use crate::ocd::units::length;
 use crate::symbols::{
     BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, JoinStyle,
-    LineSymbol, LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, PointSymbol,
+    LineSymbol, LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol,
     SwitchedOffSymbols, Symbol, SymbolCommon,
 };
 
@@ -128,29 +128,43 @@ impl Reader<'_> {
         let main_length = i32::from(tail.main_length);
         let end_length = i32::from(tail.end_length);
         let end_length_is_half = (main_length - 2 * end_length).abs() <= 1;
+        let custom = |end_length: f64, end_gap: i16| OuterDashes::Custom {
+            length: length(end_length),
+            break_length: length(end_gap),
+        };
         if tail.main_gap == 0 {
-            // Only the secondary gap: one dash per group, the gap swapped.
-            if end_length != 0 && (tail.end_gap != 0 || !end_length_is_half) {
-                self.approximated_ends(code);
+            // Only the secondary gap: one dash per group, the gap swapped. Half
+            // a main length at the ends is what Mapper writes for full dashes.
+            if end_length != 0 && tail.end_gap != 0 {
+                self.warnings
+                    .symbol(code, "the dash pattern's end gap was approximated");
             }
+            let dash_length = f64::from(main_length - i32::from(tail.secondary_gap));
             return DashStyle {
-                dash_length: length(main_length - i32::from(tail.secondary_gap)),
+                dash_length: length(dash_length),
                 break_length: length(tail.secondary_gap),
+                outer_dashes: if end_length == 0 || end_length_is_half {
+                    OuterDashes::Full
+                } else {
+                    // The first dash goes on until the gap in the next length.
+                    custom(f64::from(end_length) + dash_length / 2., 0)
+                },
                 ..DashStyle::default()
             };
         }
-        let distinct_end = end_length != 0 && end_length != main_length;
-        if (distinct_end && !end_length_is_half)
-            || (end_length != 0 && tail.end_gap != tail.secondary_gap)
-        {
-            self.approximated_ends(code);
-        }
+        let is_full =
+            end_length == 0 || (end_length == main_length && tail.end_gap == tail.secondary_gap);
         if tail.secondary_gap == 0 {
             return DashStyle {
                 dash_length: length(tail.main_length),
                 break_length: length(tail.main_gap),
-                half_outer_dashes: distinct_end
-                    && f64::from(end_length) / f64::from(main_length) <= 0.75,
+                outer_dashes: if is_full {
+                    OuterDashes::Full
+                } else if end_length_is_half && tail.end_gap == 0 {
+                    OuterDashes::Half
+                } else {
+                    custom(f64::from(end_length), tail.end_gap)
+                },
                 ..DashStyle::default()
             };
         }
@@ -160,15 +174,12 @@ impl Reader<'_> {
             break_length: length(tail.main_gap),
             dashes_in_group: 2,
             in_group_break_length: length(in_group_break),
-            half_outer_dashes: false,
+            outer_dashes: if is_full {
+                OuterDashes::Full
+            } else {
+                custom(f64::from(end_length), tail.end_gap)
+            },
         }
-    }
-
-    fn approximated_ends(&mut self, code: Code) {
-        self.warnings.symbol(
-            code,
-            "the length or gap of the first and last dashes was approximated",
-        );
     }
 
     /// The point symbols along the line, at its corners and at its ends,
@@ -443,24 +454,45 @@ impl Writer<'_> {
             tail.main_length = units_i16(2. * dashes.dash_length.get() + in_group_break);
             tail.main_gap = units_i16(dashes.break_length.get());
             tail.secondary_gap = units_i16(in_group_break);
-            tail.end_length = tail.main_length;
-            tail.end_gap = tail.secondary_gap;
+            (tail.end_length, tail.end_gap) = match dashes.outer_dashes {
+                OuterDashes::Full | OuterDashes::Half => (tail.main_length, tail.secondary_gap),
+                OuterDashes::Custom {
+                    length,
+                    break_length,
+                } => (units_i16(length.get()), units_i16(break_length.get())),
+            };
         } else {
             if centered_in_dashes {
                 // Only a secondary gap, as Mapper writes a dashed line with mid
                 // symbols: they are centered in the dashes then.
-                if dashes.half_outer_dashes {
-                    self.warnings.symbol(code, "half outer dashes were dropped");
-                }
-                tail.main_length = units_i16(dashes.dash_length.get() + dashes.break_length.get());
-                tail.end_length = tail.main_length / 2;
+                let dash_length = dashes.dash_length.get();
+                tail.main_length = units_i16(dash_length + dashes.break_length.get());
+                tail.end_length = match dashes.outer_dashes {
+                    OuterDashes::Full => tail.main_length / 2,
+                    OuterDashes::Custom {
+                        length,
+                        break_length,
+                    } if break_length.get() == 0. && 2. * length.get() > dash_length => {
+                        units_i16(length.get() - dash_length / 2.)
+                    }
+                    OuterDashes::Half | OuterDashes::Custom { .. } => {
+                        self.warnings.symbol(
+                            code,
+                            "the length of the first and last dashes was dropped, as mid symbols are centered in the dashes",
+                        );
+                        tail.main_length / 2
+                    }
+                };
                 tail.secondary_gap = units_i16(dashes.break_length.get());
             } else {
                 tail.main_length = units_i16(dashes.dash_length.get());
-                tail.end_length = if dashes.half_outer_dashes {
-                    tail.main_length / 2
-                } else {
-                    tail.main_length
+                (tail.end_length, tail.end_gap) = match dashes.outer_dashes {
+                    OuterDashes::Full => (tail.main_length, 0),
+                    OuterDashes::Half => (tail.main_length / 2, 0),
+                    OuterDashes::Custom {
+                        length,
+                        break_length,
+                    } => (units_i16(length.get()), units_i16(break_length.get())),
                 };
                 tail.main_gap = units_i16(dashes.break_length.get());
             }
@@ -560,10 +592,10 @@ impl Writer<'_> {
             return None;
         }
         let dashes = &double.dash_style;
-        if dashes.dashes_in_group > 1 || dashes.half_outer_dashes {
+        if dashes.dashes_in_group > 1 || dashes.outer_dashes != OuterDashes::Full {
             self.warnings.symbol(
                 code,
-                "groups of dashes and half outer dashes were dropped from a line with borders",
+                "groups of dashes and shorter outer dashes were dropped from a line with borders",
             );
         }
         if double.mid_symbol.as_ref().is_some_and(|mid| !is_empty(mid)) {

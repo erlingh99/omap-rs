@@ -8,7 +8,7 @@ use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbolPlacement,
-    MidSymbolStyle, PointSymbol, SwitchedOffSymbols, Symbol, TextSymbol,
+    MidSymbolStyle, OuterDashes, PointSymbol, SwitchedOffSymbols, Symbol, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -265,6 +265,43 @@ fn a_second_mid_symbol_is_kept() {
     let radii = [read.mid_symbol, read.second_mid_symbol]
         .map(|symbol| symbol.expect("is kept").inner_radius.get());
     assert_eq!(radii, [0.4, 0.2]);
+}
+
+#[test]
+fn the_first_and_last_dashes_keep_their_length() {
+    let (map, black) = map();
+    let custom = |length, break_length| OuterDashes::Custom {
+        length: mm(length),
+        break_length: mm(break_length),
+    };
+    let line = |outer_dashes, dashes| {
+        LineSymbol::new(code(), "line")
+            .with_color(black)
+            .with_line_width(mm(0.3))
+            .with_dash_style(DashStyle {
+                outer_dashes,
+                ..dashes
+            })
+    };
+    let (full, half) = (OuterDashes::Full, OuterDashes::Half);
+    for outer in [full, half, custom(2., 0.), custom(3., 1.)] {
+        assert_kept(line(outer, dashes(3., 1.)), &map);
+    }
+    for outer in [full, custom(7., 0.5), custom(4., 0.)] {
+        assert_kept(line(outer, pairs()), &map);
+    }
+    // Mid symbols in the dashes need another pattern.
+    let with_mid = |outer| {
+        let style = MidSymbolStyle {
+            placement: MidSymbolPlacement::CenterOfDashGroup,
+            ..MidSymbolStyle::default()
+        };
+        line(outer, dashes(3., 1.)).with_mid_symbol(dot(black, 0.2), style)
+    };
+    assert_kept(with_mid(full), &map);
+    assert_kept(with_mid(custom(4., 0.)), &map);
+    let (_, warnings) = line_through_ocad(with_mid(half), &map);
+    assert_warns(&warnings, &["length of the first and last dashes"]);
 }
 
 #[test]

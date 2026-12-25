@@ -8,7 +8,7 @@ use quick_xml::{Reader, Writer};
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
     BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
-    MidSymbolPlacement, MidSymbolStyle, PointSymbol, SymbolCommon, SymbolKind,
+    MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, SymbolCommon, SymbolKind,
 };
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::colors::FileColors;
@@ -185,7 +185,11 @@ impl LineSymbol {
             break_length: length("break_length", 1000)?,
             dashes_in_group: try_get_attr_raw(e, "dashes_in_group")?.unwrap_or(1),
             in_group_break_length: length("in_group_break_length", 500)?,
-            half_outer_dashes: flag("half_outer_dashes", false)?,
+            outer_dashes: if flag("half_outer_dashes", false)? {
+                OuterDashes::Half
+            } else {
+                OuterDashes::Full
+            },
         };
         self.segment_length = length("segment_length", 4000)?;
         self.end_length = length("end_length", 0)?;
@@ -334,7 +338,7 @@ impl LineSymbol {
             "in_group_break_length",
             &dashes.in_group_break_length.to_file_value()?,
         );
-        if dashes.half_outer_dashes {
+        if has_half_outer_dashes(dashes) {
             push("half_outer_dashes", &true);
         }
 
@@ -383,5 +387,17 @@ impl LineSymbol {
         writer.write_event(Event::End(BytesEnd::new("line_symbol")))?;
 
         Ok(())
+    }
+}
+
+/// Whether the outer dashes are written as half ones: if they are, or are
+/// closer to it than to full ones.
+fn has_half_outer_dashes(dashes: &DashStyle) -> bool {
+    match dashes.outer_dashes {
+        OuterDashes::Full => false,
+        OuterDashes::Half => true,
+        OuterDashes::Custom { length, .. } => {
+            dashes.dashes_in_group == 1 && length.get() <= 0.75 * dashes.dash_length.get()
+        }
     }
 }

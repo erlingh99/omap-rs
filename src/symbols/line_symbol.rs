@@ -329,9 +329,26 @@ pub struct DashStyle {
     pub dashes_in_group: u8,
     /// Length of the gap between dashes within a group in mm.
     pub in_group_break_length: NonNegativeF64,
-    /// Whether the first and last dashes use half their normal length. Has no
-    /// effect on grouped dashes.
-    pub half_outer_dashes: bool,
+    /// The first and last dashes of a line, or groups of dashes.
+    pub outer_dashes: OuterDashes,
+}
+
+/// How long the first and last dashes of a line are, or groups of dashes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum OuterDashes {
+    /// As long as the others.
+    #[default]
+    Full,
+    /// Half as long as the others. Has no effect on grouped dashes.
+    Half,
+    /// Of a length of their own.
+    Custom {
+        /// Length of the dash, or of the group with the gap in it, in mm.
+        length: NonNegativeF64,
+        /// Length of the gap in the middle of it in mm, or 0 for a single dash.
+        break_length: NonNegativeF64,
+    },
 }
 
 /// Mapper's defaults: single dashes of 4 mm with 1 mm between.
@@ -342,7 +359,7 @@ impl Default for DashStyle {
             break_length: NonNegativeF64::one(),
             dashes_in_group: 1,
             in_group_break_length: NonNegativeF64::clamped_from(0.5),
-            half_outer_dashes: false,
+            outer_dashes: OuterDashes::Full,
         }
     }
 }
