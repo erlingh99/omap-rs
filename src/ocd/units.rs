@@ -50,6 +50,14 @@ impl FileCoord {
     /// Flag on y: a dash point.
     pub const DASH_POINT: i32 = 0x08;
 
+    /// Flag on x: a double line has no left border up to the next point.
+    const NO_LEFT_BORDER: i32 = 0x04;
+    /// Flag on y: a double line has no right border up to the next point.
+    const NO_RIGHT_BORDER: i32 = 0x04;
+
+    /// Flag on x: the border of an area, or a line, has a gap here.
+    const VIRTUAL_GAP: i32 = 0x08;
+
     /// The point in map millimetres.
     pub fn coord(self) -> Coord {
         Coord {
@@ -64,6 +72,17 @@ impl FileCoord {
 
     pub fn is_hole_start(self) -> bool {
         self.y & Self::HOLE_START != 0
+    }
+
+    /// Whether a double line lacks a border from this point to the next.
+    pub fn lacks_border(self) -> bool {
+        self.x & Self::NO_LEFT_BORDER != 0 || self.y & Self::NO_RIGHT_BORDER != 0
+    }
+
+    /// Whether a line, or the border of an area, has a gap here that its symbol
+    /// does not make.
+    pub fn has_virtual_gap(self) -> bool {
+        self.x & Self::VIRTUAL_GAP != 0
     }
 
     /// The flags that make this a corner point or a dash point, if any.

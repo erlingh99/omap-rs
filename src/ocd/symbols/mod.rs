@@ -27,6 +27,8 @@ use crate::symbols::{
     CapStyle, JoinStyle, PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolId, SymbolSet,
 };
 use crate::warning::{Warning, Warnings};
+pub use line::is_dashed;
+pub use point::is_empty;
 use raw::{BaseSymbol, symbol_type};
 
 /// A symbol index entry: the symbol's file position.

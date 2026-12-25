@@ -1,0 +1,361 @@
+//! Objects: the object index and the objects it lists.
+//!
+//! The file has no map parts, so every object goes into the map's one part,
+//! as Mapper reads it. An object's symbol decides what kind of object it
+//! becomes; an object without a symbol is placed by the file's object type.
+
+use std::io::Cursor;
+
+use binrw::{BinRead as _, binrw};
+use geo_types::{Coord, LineString, Point};
+
+use crate::NonNegativeF64;
+use crate::objects::{
+    AreaObject, LineObject, MapObject, PointObject, TextGeometry, TextObject, VerticalAlign,
+    WrapBox,
+};
+use crate::ocd::Result;
+use crate::ocd::file::{IndexEntry, OcdFile};
+use crate::ocd::geometry::{read_polygon, read_rings};
+use crate::ocd::symbols::{SymbolNumbers, is_dashed, is_empty};
+use crate::ocd::units::{FileCoord, radians};
+use crate::symbols::{Symbol, SymbolRef, SymbolSet};
+use crate::warning::{Warning, Warnings};
+
+/// An object index entry.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct ObjectIndexEntry {
+    pub bottom_left: FileCoord,
+    pub top_right: FileCoord,
+    pub position: u32,
+    /// The room the object has in the file. OCAD's documentation gives it as
+    /// a number of coordinates, but Mapper writes bytes and OCAD reads that;
+    /// the reader does not rely on it.
+    pub size: u32,
+    pub symbol: i32,
+    pub object_type: u8,
+    pub encryption: u8,
+    pub status: u8,
+    pub view_type: u8,
+    pub color: i16,
+    pub group: i16,
+    pub layer: i16,
+    pub dataset_hash: u8,
+    pub key_hash: u8,
+}
+
+impl ObjectIndexEntry {
+    /// Status: deleted.
+    pub const DELETED: u8 = 0;
+    /// Status: hidden.
+    pub const HIDDEN: u8 = 2;
+    /// Status: deleted, kept for undo.
+    pub const DELETED_FOR_UNDO: u8 = 3;
+
+    /// View type: a course setting preview, modified or not, or a temporary
+    /// object; none of them is part of the map.
+    pub const NOT_MAP_VIEW_TYPES: std::ops::RangeInclusive<u8> = 2..=4;
+}
+
+impl IndexEntry for ObjectIndexEntry {
+    const SIZE: usize = 40;
+
+    fn position(&self) -> u32 {
+        self.position
+    }
+
+    fn is_live(&self) -> bool {
+        self.symbol != 0
+            && self.status != Self::DELETED
+            && self.status != Self::DELETED_FOR_UNDO
+            && !Self::NOT_MAP_VIEW_TYPES.contains(&self.view_type)
+    }
+}
+
+/// An object's header; its coordinates, then its text, follow it.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct ObjectHeader {
+    pub symbol: i32,
+    pub object_type: u8,
+    pub customer: u8,
+    /// Tenths of a degree, counter-clockwise.
+    pub angle: i16,
+    pub color: i32,
+    pub line_width: u16,
+    pub flags: u16,
+    pub server_object_id: u32,
+    /// 1/256 mm.
+    pub height: u32,
+    pub creation_date: f64,
+    pub multi_representation_id: u32,
+    pub modification_date: f64,
+    pub coord_count: u32,
+    /// The text's length, in 8-byte units.
+    pub text_length: u16,
+    pub object_string_length: u16,
+    pub database_link_length: u16,
+    pub object_string_type: u8,
+    pub reserved: u8,
+}
+
+/// The object type values.
+pub mod object_type {
+    pub const POINT: u8 = 1;
+    pub const LINE: u8 = 2;
+    pub const AREA: u8 = 3;
+    pub const UNFORMATTED_TEXT: u8 = 4;
+    pub const FORMATTED_TEXT: u8 = 5;
+    pub const LINE_TEXT: u8 = 6;
+    pub const RECTANGLE: u8 = 7;
+}
+
+/// An object as the file stores it.
+struct FileObject {
+    header: ObjectHeader,
+    coords: Vec<FileCoord>,
+    text: String,
+}
+
+/// Read every object in `file` that is not deleted, in file order.
+pub fn read_objects(
+    file: &OcdFile,
+    symbols: &SymbolSet,
+    numbers: &SymbolNumbers,
+    warnings: &mut Warnings,
+) -> Result<Vec<MapObject>> {
+    let entries: Vec<ObjectIndexEntry> = file.index(file.header().first_object_block, warnings)?;
+    let mut objects = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.encryption != 0 {
+            warnings.object(index, "the object is encrypted and was skipped");
+            continue;
+        }
+        let object = read_object(file, entry.position)?;
+        if object.header.object_string_length != 0 {
+            warnings.map("the course setting data attached to objects is not supported");
+        }
+        if object.header.database_link_length != 0 {
+            warnings.map("the database links of objects are not supported");
+        }
+        if object.coords.iter().any(|coord| coord.lacks_border()) {
+            warnings.map("a double line cannot lack a border along a part of it; the borders left out are drawn");
+        }
+        if object.coords.iter().any(|coord| coord.has_virtual_gap()) {
+            warnings.map("gaps made in single lines and borders of areas are not supported; they are drawn closed");
+        }
+        if entry.status == ObjectIndexEntry::HIDDEN {
+            warnings.map("hidden objects are read as visible");
+        }
+        if entry.layer > 0 {
+            warnings.map("the layers that objects were imported from are not supported");
+        }
+        let mut reader = ObjectReader {
+            symbols,
+            numbers,
+            warnings,
+            index,
+        };
+        objects.extend(reader.map_objects(object));
+    }
+    Ok(objects)
+}
+
+/// The flag dash points of an object with `symbol` are written with, as Mapper
+/// writes them: a dash point on a dashed line without a dash symbol, a corner
+/// point otherwise. Reading takes both as dash points.
+fn dash_flag(symbol: Option<&Symbol>) -> i32 {
+    match symbol {
+        Some(Symbol::Line(line))
+            if line
+                .dash_symbol
+                .as_deref()
+                .is_none_or(|dash| is_empty(&dash.dash_symbol))
+                && is_dashed(line) =>
+        {
+            FileCoord::DASH_POINT
+        }
+        _ => FileCoord::CORNER_POINT,
+    }
+}
+
+fn read_object(file: &OcdFile, position: u32) -> Result<FileObject> {
+    let mut cursor = Cursor::new(file.bytes_from(position)?);
+    let header = ObjectHeader::read_le(&mut cursor)?;
+    // Both the coordinates and the text's units are 8 bytes.
+    let size = u64::from(header.coord_count) + u64::from(header.text_length);
+    file.count_read(usize::try_from(size.saturating_mul(8)).unwrap_or(usize::MAX))?;
+    let coords = (0..header.coord_count)
+        .map(|_| FileCoord::read_le(&mut cursor))
+        .collect::<binrw::BinResult<Vec<_>>>()?;
+    let units = (0..usize::from(header.text_length) * 4)
+        .map(|_| u16::read_le(&mut cursor))
+        .collect::<binrw::BinResult<Vec<_>>>()?;
+    Ok(FileObject {
+        header,
+        coords,
+        text: read_text(&units),
+    })
+}
+
+/// Zero-terminated UTF-16 text, with OCAD's line breaks as `\n` and the
+/// leading line break Mapper drops dropped too.
+fn read_text(units: &[u16]) -> String {
+    let end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
+    let text = String::from_utf16_lossy(&units[..end]);
+    let text = text.strip_prefix("\r\n").unwrap_or(&text);
+    text.replace("\r\n", "\n")
+}
+
+struct ObjectReader<'a> {
+    symbols: &'a SymbolSet,
+    numbers: &'a SymbolNumbers,
+    warnings: &'a mut Warnings,
+    index: usize,
+}
+
+impl<'a> ObjectReader<'a> {
+    /// The object's symbol, if it has one the file defines.
+    fn symbol(&mut self, number: i32) -> Option<SymbolRef<'a>> {
+        match number {
+            1.. => {
+                let id = self.numbers.get(number);
+                if id.is_none() {
+                    self.warnings.add(Warning::UnknownSymbol(number));
+                }
+                self.symbols.get(id?)
+            }
+            -1 => None,
+            _ => {
+                self.warnings.map("graphic, image and layout objects are read without a symbol; their own colors and line widths are lost");
+                None
+            }
+        }
+    }
+
+    /// The map objects `object` becomes: usually one, one per part for a
+    /// line of several parts, none if it has no geometry.
+    fn map_objects(&mut self, object: FileObject) -> Vec<MapObject> {
+        let symbol = self.symbol(object.header.symbol);
+        let object_type = match symbol.map(|symbol| symbol.symbol()) {
+            Some(Symbol::Point(_)) => object_type::POINT,
+            // A rectangle symbol was read as a line symbol.
+            Some(Symbol::Line(_)) if object.header.object_type == object_type::RECTANGLE => {
+                object_type::RECTANGLE
+            }
+            Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => object_type::LINE,
+            Some(Symbol::Area(_) | Symbol::CombinedArea(_)) => object_type::AREA,
+            Some(Symbol::Text(_)) => object_type::FORMATTED_TEXT,
+            None => object.header.object_type,
+        };
+        let written = dash_flag(symbol.map(|symbol| symbol.symbol()));
+        let is_other = |coord: &FileCoord| coord.dash_flags() & !written != 0;
+        if [object_type::LINE, object_type::AREA].contains(&object_type)
+            && object.coords.iter().any(is_other)
+        {
+            self.warnings.map("corner points and dash points are both read as dash points; written again, some become the other kind");
+        }
+        let angle = radians(object.header.angle);
+        let objects: Vec<MapObject> = match object_type {
+            object_type::POINT => object
+                .coords
+                .first()
+                .map(|coord| {
+                    let symbol = symbol.and_then(SymbolRef::as_point);
+                    let mut point = PointObject::new(symbol, Point(coord.coord()));
+                    point.rotation = angle;
+                    point.into()
+                })
+                .into_iter()
+                .collect(),
+            object_type::LINE => {
+                let symbol = symbol.and_then(SymbolRef::as_line_path);
+                read_rings(&object.coords)
+                    .into_iter()
+                    .map(|ring| LineObject::new(symbol, ring).into())
+                    .collect()
+            }
+            object_type::AREA => read_polygon(&object.coords)
+                .map(|polygon| {
+                    let symbol = symbol.and_then(SymbolRef::as_area_path);
+                    let mut area = AreaObject::new(symbol, polygon);
+                    area.pattern_rotation.rotation = angle;
+                    area.into()
+                })
+                .into_iter()
+                .collect(),
+            // The corners are stored counter-clockwise from the bottom left.
+            object_type::RECTANGLE => object
+                .coords
+                .first_chunk::<4>()
+                .map(|corners| {
+                    let symbol = symbol.and_then(SymbolRef::as_line_path);
+                    let corners = corners.iter().rev().map(|coord| coord.coord());
+                    let mut outline: LineString = corners.collect();
+                    outline.close();
+                    LineObject::new(symbol, outline).into()
+                })
+                .into_iter()
+                .collect(),
+            object_type::UNFORMATTED_TEXT
+            | object_type::FORMATTED_TEXT
+            | object_type::LINE_TEXT => self.text(object, symbol).into_iter().collect(),
+            _ => {
+                self.warnings.object(
+                    self.index,
+                    "the object is of an unknown type and was skipped",
+                );
+                return Vec::new();
+            }
+        };
+        if objects.is_empty() {
+            self.warnings
+                .object(self.index, "the object has no geometry and was skipped");
+        }
+        objects
+    }
+
+    /// A text object. Four coordinates are a box, counter-clockwise from the
+    /// bottom left; otherwise the first is the anchor.
+    fn text(&mut self, object: FileObject, symbol: Option<SymbolRef<'_>>) -> Option<MapObject> {
+        let (h_align, mut v_align) = symbol
+            .and_then(|symbol| self.numbers.text_alignment.get(&symbol.id()).copied())
+            .unwrap_or_default();
+        let geometry = match object.coords.as_slice() {
+            [] => return None,
+            [bottom_left, _, top_right, top_left] => {
+                let bottom_left = bottom_left.coord();
+                let top_right = top_right.coord();
+                let top_left = top_left.coord();
+                let distance = |a: Coord, b: Coord| (a - b).x.hypot((a - b).y);
+                v_align = VerticalAlign::Top;
+                TextGeometry::WrapBox(WrapBox {
+                    anchor: (bottom_left + top_right) / 2.,
+                    width: NonNegativeF64::clamped_from(distance(top_left, top_right)),
+                    height: NonNegativeF64::clamped_from(distance(top_left, bottom_left)),
+                })
+            }
+            coords => {
+                if coords.len() != 5 {
+                    self.warnings.object(
+                        self.index,
+                        "the text's coordinates are not a known layout; using the first",
+                    );
+                }
+                TextGeometry::SingleAnchor(coords[0].coord())
+            }
+        };
+        let symbol = symbol.and_then(SymbolRef::as_text);
+        let mut text = TextObject::new(symbol, geometry, object.text);
+        text.h_align = h_align;
+        text.v_align = v_align;
+        text.rotation = radians(object.header.angle);
+        Some(text.into())
+    }
+}

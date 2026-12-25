@@ -73,4 +73,8 @@ impl Warnings {
     pub(crate) fn symbol(&mut self, code: Code, issue: &'static str) {
         self.add(Warning::Symbol { code, issue });
     }
+
+    pub(crate) fn object(&mut self, index: usize, issue: &'static str) {
+        self.add(Warning::Object { index, issue });
+    }
 }

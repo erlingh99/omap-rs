@@ -1,4 +1,4 @@
-//! Reading the OCAD format.
+//! Reading and writing the OCAD format.
 
 #![cfg(feature = "ocd")]
 
@@ -61,5 +61,50 @@ fn a_file_without_the_ocad_mark_is_not_ocad() {
     assert!(matches!(
         ocd::read(b"<?xml version=\"1.0\"?>".as_slice()),
         Err(ocd::Error::NotOcad)
+    ));
+}
+
+const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.ocd");
+
+/// Cut anywhere, the file is refused or what is missing is reported.
+#[test]
+fn a_file_that_is_cut_short_is_never_read_as_whole() {
+    let whole = ocd::read(FROM_PATH).expect("reads").map;
+    let whole = format!("{whole:?}");
+    for cut in (0..FROM_PATH.len()).step_by(499) {
+        if let Ok(reading) = ocd::read(&FROM_PATH[..cut]) {
+            assert!(
+                !reading.warnings.is_empty() || format!("{:?}", reading.map) == whole,
+                "cut at {cut}"
+            );
+        }
+    }
+}
+
+/// Every object index entry names the same object, so a small file would hold a
+/// huge map.
+#[test]
+fn records_that_share_their_bytes_are_refused() {
+    const COORDS: u32 = 10_000;
+    let mut bytes = header(12);
+    let block = 64_u32;
+    bytes[12..16].copy_from_slice(&block.to_le_bytes());
+    let object = block + 4 + 256 * 40;
+    bytes.resize(object as usize, 0);
+    for entry in 0..256 {
+        let at = block as usize + 4 + entry * 40;
+        bytes[at + 16..at + 20].copy_from_slice(&object.to_le_bytes());
+        bytes[at + 24..at + 28].copy_from_slice(&(-1_i32).to_le_bytes());
+        bytes[at + 28] = 2;
+        bytes[at + 30] = 1;
+    }
+    let mut record = [0; 56];
+    record[44..48].copy_from_slice(&COORDS.to_le_bytes());
+    bytes.extend(record);
+    bytes.resize(bytes.len() + 8 * COORDS as usize, 0);
+
+    assert!(matches!(
+        ocd::read(bytes.as_slice()),
+        Err(ocd::Error::OverlappingRecords)
     ));
 }
