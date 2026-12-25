@@ -440,9 +440,9 @@ mod tests {
         objects::{LineObject, MapObject, PointObject},
         symbols::{
             AreaOrLineSymbol, AreaSymbol, BorderStyle, ClippingOption, CombinedAreaSymbol,
-            Component, Element, FillPattern, Framing, FramingMode, LineBelow, LineSymbol,
-            LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId, SwitchedOffSymbols, Symbol,
-            SymbolSet, TextSymbol,
+            Component, Element, FillPattern, Framing, FramingMode, Irregularity, LineBelow,
+            LineSymbol, LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId,
+            SwitchedOffSymbols, Symbol, SymbolSet, TextSymbol,
         },
     };
 
@@ -559,6 +559,7 @@ mod tests {
                 offset_along_line: NonNegativeF64::default(),
                 point_distance: NonNegativeF64::default(),
                 point: point(gone),
+                irregularity: Irregularity::default(),
                 rotatable: false,
             },
         ];

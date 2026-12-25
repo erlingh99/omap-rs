@@ -10,7 +10,7 @@ mod symbol_ref;
 mod symbol_set;
 mod text_symbol;
 
-pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern};
+pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern, Irregularity};
 pub use combined_symbol::{
     AreaShape, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component, LineShape, Shape,
 };

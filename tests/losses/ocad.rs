@@ -7,8 +7,9 @@ use omap::objects::{
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
-    FramingMode, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbolPlacement,
-    MidSymbolStyle, OuterDashes, PointSymbol, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
+    FramingMode, Irregularity, JoinStyle, LineShape, LineSymbol, LineSymbolBorder,
+    MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, SwitchedOffSymbols, Symbol,
+    TextMargins, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -438,6 +439,7 @@ fn dots(point: PointSymbol, offset: f64) -> FillPattern {
         offset_along_line: mm(offset),
         point_distance: mm(2.),
         point,
+        irregularity: Irregularity::default(),
         rotatable: true,
     }
 }
@@ -461,6 +463,26 @@ fn rows_of_different_dots_are_not_taken_for_shifted_rows() {
     let (read, warnings) = area_through_ocad(area(0.5), &map);
     assert_warns(&warnings, &["structures beyond the first"]);
     assert_eq!(read.patterns.len(), 1);
+}
+
+#[test]
+fn an_irregular_pattern_stays_irregular() {
+    let (map, black) = map();
+    let pattern = |offset| {
+        let mut pattern = dots(dot(black, 0.1), offset);
+        if let FillPattern::PointPattern { irregularity, .. } = &mut pattern {
+            *irregularity = Irregularity {
+                along_rows: mm(0.3),
+                across_rows: mm(0.2),
+                minimum_distance: mm(0.5),
+            };
+        }
+        pattern
+    };
+    // Shifted rows too, which are two patterns.
+    let area = AreaSymbol::new(code(), "area").with_pattern(pattern(0.));
+    assert_kept(area.clone(), &map);
+    assert_kept(area.with_pattern(pattern(1.)), &map);
 }
 
 #[test]

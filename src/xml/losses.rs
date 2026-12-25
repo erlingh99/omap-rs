@@ -5,7 +5,8 @@
 
 use crate::objects::{BezierPath, HorizontalAlign, MapObject};
 use crate::symbols::{
-    AreaOrLineSymbol, FramingMode, JoinStyle, LineSymbol, OuterDashes, Symbol, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, FillPattern, FramingMode, JoinStyle, LineSymbol, OuterDashes,
+    Symbol, TextSymbol,
 };
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
@@ -53,11 +54,24 @@ fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
             .private_components()
             .flat_map(|part| match part {
                 AreaOrLineSymbol::Line(line) => line_issues(line),
-                AreaOrLineSymbol::Area(_) => Vec::new(),
+                AreaOrLineSymbol::Area(area) => area_issues(area),
             })
             .collect(),
         Symbol::Text(text) => text_issues(text),
-        Symbol::Point(_) | Symbol::Area(_) => Vec::new(),
+        Symbol::Area(area) => area_issues(area),
+        Symbol::Point(_) => Vec::new(),
+    }
+}
+
+fn area_issues(area: &AreaSymbol) -> Vec<&'static str> {
+    let is_irregular = |pattern: &FillPattern| match pattern {
+        FillPattern::PointPattern { irregularity, .. } => !irregularity.is_regular(),
+        FillPattern::LinePattern { .. } => false,
+    };
+    if area.patterns.iter().any(is_irregular) {
+        vec!["an irregular pattern was made regular"]
+    } else {
+        Vec::new()
     }
 }
 

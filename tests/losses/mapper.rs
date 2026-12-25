@@ -6,8 +6,8 @@ use omap::objects::{
     VertexMarks,
 };
 use omap::symbols::{
-    DashStyle, Framing, FramingMode, JoinStyle, LineSymbol, OuterDashes, PointSymbol,
-    SwitchedOffSymbols, TextSymbol,
+    AreaSymbol, ClippingOption, DashStyle, FillPattern, Framing, FramingMode, Irregularity,
+    JoinStyle, LineSymbol, OuterDashes, PointSymbol, SwitchedOffSymbols, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -71,6 +71,33 @@ fn framing_that_mapper_lacks_is_left_out() {
     text.framing_symbol = Some(map.symbol_set.add_point_symbol(point()));
     map.symbol_set.add_text_symbol(text);
     assert_warns(&through("omap", &map).1, &["point symbol that frames"]);
+}
+
+#[test]
+fn an_irregular_pattern_becomes_regular() {
+    let area = |irregularity| {
+        AreaSymbol::new(code(), "area").with_pattern(FillPattern::PointPattern {
+            clip_options: ClippingOption::default(),
+            angle: 0.,
+            line_spacing: mm(1.),
+            line_offset: mm(0.),
+            offset_along_line: mm(0.),
+            point_distance: mm(1.),
+            point: point(),
+            irregularity,
+            rotatable: true,
+        })
+    };
+    let (read, warnings) = symbol_through(
+        "omap",
+        area(Irregularity {
+            along_rows: mm(1.),
+            ..Irregularity::default()
+        }),
+        &empty_map(),
+    );
+    assert_warns(&warnings, &["irregular pattern"]);
+    assert_eq!(read, area(Irregularity::default()).into());
 }
 
 #[test]

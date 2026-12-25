@@ -19,7 +19,7 @@ use crate::ocd::Result;
 use crate::ocd::units::{length, radians, to_tenths_of_degree};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, ClippingOption, CombinedAreaSymbol, Component, FillPattern,
-    SymbolCommon,
+    Irregularity, SymbolCommon,
 };
 use crate::{Code, NonNegativeF64};
 
@@ -99,14 +99,19 @@ impl Reader<'_> {
             3 => ClippingOption::NoClippingIfPartiallyInside,
             _ => ClippingOption::ClipElementsAtBoundary,
         };
-        if tail.structure_variation_x != 0 || tail.structure_variation_y != 0 {
-            self.warnings
-                .symbol(code, "the structure's irregular variation is not supported");
-        }
         let point = self.point_pattern(code, elements);
         let shifted = tail.structure_mode == AreaTail::STRUCTURE_SHIFTED;
         let rows = if shifted { 2. } else { 1. };
         let line_spacing = length(f64::from(tail.structure_height) * rows);
+        // The variation is in percent.
+        let irregularity = Irregularity {
+            along_rows: NonNegativeF64::clamped_from(f64::from(tail.structure_variation_x) / 100.),
+            // Of each of the two patterns, every other row is missing.
+            across_rows: NonNegativeF64::clamped_from(
+                f64::from(tail.structure_variation_y) / 100. / rows,
+            ),
+            minimum_distance: length(tail.structure_minimum_distance),
+        };
         let pattern = |line_offset, offset_along_line| FillPattern::PointPattern {
             clip_options,
             angle: radians(tail.structure_angle),
@@ -115,6 +120,7 @@ impl Reader<'_> {
             offset_along_line,
             point_distance: length(tail.structure_width),
             point: point.clone(),
+            irregularity,
             rotatable: true,
         };
         area.patterns
@@ -251,6 +257,7 @@ impl Writer<'_> {
                     line_offset,
                     offset_along_line,
                     point_distance,
+                    irregularity,
                     point,
                     ..
                 } => Some((
@@ -260,6 +267,7 @@ impl Writer<'_> {
                     *line_offset,
                     *offset_along_line,
                     *point_distance,
+                    *irregularity,
                     point,
                 )),
                 FillPattern::LinePattern { .. } => None,
@@ -267,7 +275,9 @@ impl Writer<'_> {
             .collect();
         // One that draws nothing does not take the place of one that does.
         points.retain(|&(.., point)| !super::point::is_empty(point));
-        let Some(&(clip, angle, spacing, offset, along, distance, point)) = points.first() else {
+        let Some(&(clip, angle, spacing, offset, along, distance, irregularity, point)) =
+            points.first()
+        else {
             return Ok(Vec::new());
         };
         let elements = self.elements(bytes, code, point, geo_types::Coord::zero())?;
@@ -279,12 +289,13 @@ impl Writer<'_> {
             }
             None => Vec::new(),
         };
-        let shifted = points.get(1).is_some_and(|&(c, a, s, o, al, d, _)| {
+        let shifted = points.get(1).is_some_and(|&(c, a, s, o, al, d, i, _)| {
             second_elements == elements
                 && std::mem::discriminant(&c) == std::mem::discriminant(&clip)
                 && (a - angle).abs() < 1e-9
                 && s == spacing
                 && d == distance
+                && i == irregularity
                 && (o.get() - spacing.get() / 2.).abs() < 0.005
                 && (al.get() - distance.get() / 2.).abs() < 0.005
         });
@@ -309,6 +320,11 @@ impl Writer<'_> {
             spacing.get()
         });
         tail.structure_angle = to_tenths_of_degree(angle);
+        let percent = |share: f64| (share * 100.).round() as u8;
+        let rows = if shifted { 2. } else { 1. };
+        tail.structure_variation_x = percent(irregularity.along_rows.get());
+        tail.structure_variation_y = percent(irregularity.across_rows.get() * rows);
+        tail.structure_minimum_distance = units_u16(irregularity.minimum_distance.get());
         tail.data_size = data_size(&elements)?;
         Ok(elements)
     }
