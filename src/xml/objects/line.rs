@@ -1,55 +1,28 @@
 //! Line objects.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
 
-use super::{add_file_coords, parse_path_object, write_file_coords, write_tags};
+use super::{parse_path_object, write_path_object};
 use crate::objects::{LineObject, PatternRotation};
-use crate::symbols::{LinePathSymbolId, SymbolSet};
+use crate::symbols::LinePathSymbolId;
 use crate::xml::Result;
 use crate::xml::reader::XmlReader;
 
 impl LineObject {
+    /// Writes the object. Only one in the map names its `symbol`.
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbol_set: &SymbolSet,
+        symbol: Option<i32>,
     ) -> Result<()> {
-        let index = symbol_set.file_index(self.symbol);
-
-        self.write_content(writer, Some(index))
-    }
-
-    /// Write a full object element for use inside a point symbol.
-    pub(in crate::xml) fn write_as_element<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-    ) -> Result<()> {
-        self.write_content(writer, None)
-    }
-
-    pub(super) fn write_content<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        symbol_index: Option<i32>,
-    ) -> Result<()> {
-        let mut start = BytesStart::new("object").with_attributes([("type", "1")]);
-        if let Some(symbol_index) = symbol_index {
-            start.push_attribute(("symbol", symbol_index.to_string().as_str()));
-        }
-        writer.write_event(Event::Start(start))?;
-
-        write_tags(writer, &self.extras.tags)?;
-
-        let mut coords = Vec::new();
-        for path in self.geometry.iter() {
-            add_file_coords(path, &mut coords)?;
-        }
-        write_file_coords(writer, &coords)?;
-        // Mapper writes one for lines too, where it has no effect.
-        PatternRotation::default().write(writer)?;
-        writer.write_event(Event::End(BytesEnd::new("object")))?;
-        Ok(())
+        write_path_object(
+            writer,
+            symbol,
+            &self.extras.tags,
+            self.geometry.iter(),
+            // Mapper writes one for lines too, where it has no effect.
+            &PatternRotation::default(),
+        )
     }
 
     /// Parse a line object through its closing `object` element.
@@ -87,7 +60,7 @@ mod tests {
         let closed: Vec<_> = line.geometry.iter().map(BezierPath::is_closed).collect();
         assert_eq!(closed, [true, false]);
         let mut writer = Writer::new(Vec::new());
-        line.write_content(&mut writer, None)?;
+        line.write(&mut writer, None)?;
         assert_eq!(String::from_utf8(writer.into_inner())?, object);
         Ok(())
     }
