@@ -12,6 +12,8 @@ pub struct SpotColor {
     pub name: String,
     /// Whether this color knocks out colors below it.
     pub knockout: bool,
+    /// How much this color covers those below it.
+    pub opacity: UnitF64,
     /// The CMYK and RGB values.
     pub values: SpotColorValues,
     /// The ink name used in printing.
@@ -28,6 +30,7 @@ impl SpotColor {
         Self {
             name: name.into(),
             knockout: false,
+            opacity: UnitF64::one(),
             values: SpotColorValues::RgbFromCmyk { cmyk },
             spotcolor_name: spotcolor_name.into(),
             screen_frequency: NonNegativeF64::default(),
@@ -64,6 +67,8 @@ pub struct MixedColor {
     pub name: String,
     /// Whether this color knocks out colors below it.
     pub knockout: bool,
+    /// How much this color covers those below it.
+    pub opacity: UnitF64,
     /// The CMYK and RGB values, each given or computed from the components.
     pub values: MixedColorValues,
     /// The spot colors and their shares.
@@ -76,6 +81,7 @@ impl MixedColor {
         Self {
             name: name.into(),
             knockout: false,
+            opacity: UnitF64::one(),
             values: MixedColorValues::Both {
                 cmyk: Source::SpotColors,
                 rgb: Source::SpotColors,
@@ -205,6 +211,22 @@ impl Color {
         match self {
             Self::Spot(color) => &color.name,
             Self::Mixed(color) => &color.name,
+        }
+    }
+
+    /// How much this color covers those below it.
+    pub fn opacity(&self) -> UnitF64 {
+        match self {
+            Self::Spot(color) => color.opacity,
+            Self::Mixed(color) => color.opacity,
+        }
+    }
+
+    /// Sets how much this color covers those below it.
+    pub fn set_opacity(&mut self, opacity: UnitF64) {
+        match self {
+            Self::Spot(color) => color.opacity = opacity,
+            Self::Mixed(color) => color.opacity = opacity,
         }
     }
 

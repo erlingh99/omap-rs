@@ -112,6 +112,7 @@ impl Color {
         let mut name = String::new();
         let mut cmyk = Cmyk::default();
         let mut id = usize::MAX;
+        let mut opacity = UnitF64::one();
 
         for attr in element.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
@@ -138,6 +139,11 @@ impl Color {
                 "k" => {
                     cmyk.k = UnitF64::clamped_from(
                         parse_attr_raw(attr.value).unwrap_or_else(|_| cmyk.k.get()),
+                    );
+                }
+                "opacity" => {
+                    opacity = UnitF64::clamped_from(
+                        parse_attr_raw(attr.value).unwrap_or_else(|_| opacity.get()),
                     );
                 }
                 "priority" => id = parse_attr_raw(attr.value).unwrap_or(id),
@@ -284,6 +290,7 @@ impl Color {
             let color = SpotColor {
                 name,
                 knockout,
+                opacity,
                 values: SpotColorValues::from_sides(cmyk_side, rgb_side, cmyk),
                 spotcolor_name,
                 screen_frequency: NonNegativeF64::clamped_from(spot_frequency),
@@ -303,6 +310,7 @@ impl Color {
             let color = MixedColor {
                 name,
                 knockout,
+                opacity,
                 values: MixedColorValues::from_sides(cmyk_side, rgb_side, Source::Given(cmyk)),
                 components: Vec::new(),
             };
@@ -325,7 +333,7 @@ impl SpotColor {
             ("m", format!("{:.3}", cmyk.m.get()).as_str()),
             ("y", format!("{:.3}", cmyk.y.get()).as_str()),
             ("k", format!("{:.3}", cmyk.k.get()).as_str()),
-            ("opacity", "1"),
+            ("opacity", self.opacity.get().to_string().as_str()),
         ])))?;
         writer.write_event(Event::Start(
             BytesStart::new("spotcolors")
@@ -369,7 +377,7 @@ impl MixedColor {
             ("m", format!("{:.3}", cmyk.m.get()).as_str()),
             ("y", format!("{:.3}", cmyk.y.get()).as_str()),
             ("k", format!("{:.3}", cmyk.k.get()).as_str()),
-            ("opacity", "1"),
+            ("opacity", self.opacity.get().to_string().as_str()),
         ])))?;
         writer.write_event(Event::Start(
             BytesStart::new("spotcolors")
@@ -498,6 +506,28 @@ mod tests {
         format!(
             r#"<color priority="1" name="Mixed" c="0.1" m="0.2" y="0.3" k="0.4"><spotcolors knockout="false">{component}</spotcolors><cmyk method="{cmyk_method}"/><rgb method="{rgb_method}" r="0.5" g="0.25" b="0.75"/></color>"#
         )
+    }
+
+    #[test]
+    fn colors_keep_their_opacity() -> TestResult {
+        let spot = spot_xml("custom", "cmyk").replace("name=", r#"opacity="0.35" name="#);
+        let mixed = mixed_xml("custom", "cmyk", true).replace("name=", r#"opacity="0.5" name="#);
+        let set = parse_set(&format!("{spot}{mixed}"))?;
+        let opacities = |set: &ColorSet| -> Vec<f64> {
+            set.values().map(|color| color.opacity().get()).collect()
+        };
+        assert_eq!(opacities(&set), [0.35, 0.5]);
+
+        let mut writer = Writer::new(Vec::new());
+        set.write(&mut writer)?;
+        let written = String::from_utf8(writer.into_inner())?;
+        let (_, colors) = written.split_once('>').ok_or("no colors")?;
+        assert_eq!(
+            opacities(&parse_set(colors.trim_end_matches("</colors>"))?),
+            [0.35, 0.5]
+        );
+        assert_eq!(opacities(&parse_set(&spot_xml("custom", "cmyk"))?), [1.]);
+        Ok(())
     }
 
     fn spot_values(cmyk_method: &str, rgb_method: &str) -> TestResult<SpotColorValues> {
