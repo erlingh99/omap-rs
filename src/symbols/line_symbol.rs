@@ -20,6 +20,8 @@ pub struct LineSymbol {
     /// Optional point symbol placed repeatedly along the line, as
     /// `mid_symbol_style` says.
     pub mid_symbol: Option<Box<PointSymbol>>,
+    /// Optional point symbol halfway between each two spots with the mid symbol.
+    pub second_mid_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbol placed at the end of the line.
     pub end_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbol placed on dash points.
@@ -71,6 +73,7 @@ impl LineSymbol {
             border: None,
             start_symbol: None,
             mid_symbol: None,
+            second_mid_symbol: None,
             end_symbol: None,
             dash_symbol: None,
             color: SymbolColor::NoColor,
@@ -115,6 +118,12 @@ impl LineSymbol {
     pub fn with_mid_symbol(mut self, symbol: PointSymbol, style: MidSymbolStyle) -> Self {
         self.mid_symbol = Some(Box::new(symbol));
         self.mid_symbol_style = style;
+        self
+    }
+
+    /// Set the second mid symbol, between the mid symbols (builder-style).
+    pub fn with_second_mid_symbol(mut self, symbol: PointSymbol) -> Self {
+        self.second_mid_symbol = Some(Box::new(symbol));
         self
     }
 

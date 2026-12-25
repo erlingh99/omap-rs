@@ -366,6 +366,7 @@ impl<'a> LineParts<'a> {
 pub(super) fn has_point_symbols(line: &LineSymbol) -> bool {
     [
         &line.mid_symbol,
+        &line.second_mid_symbol,
         &line.start_symbol,
         &line.end_symbol,
         &line.dash_symbol,

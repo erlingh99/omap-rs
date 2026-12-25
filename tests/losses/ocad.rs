@@ -245,6 +245,29 @@ fn the_least_number_of_mid_symbols_is_kept() {
 }
 
 #[test]
+fn a_second_mid_symbol_is_kept() {
+    let (map, black) = map();
+    let line = |placement, first, second| {
+        let style = MidSymbolStyle {
+            placement,
+            ..MidSymbolStyle::default()
+        };
+        LineSymbol::new(code(), "line")
+            .with_mid_symbol(dot(black, first), style)
+            .with_second_mid_symbol(dot(black, second))
+    };
+    assert_kept(line(MidSymbolPlacement::CenterOfGap, 0.2, 0.4), &map);
+
+    // OCAD has the mid symbol where this one is second.
+    let swapped = line(MidSymbolPlacement::CenterOfDashGroup, 0.2, 0.4);
+    let (read, warnings) = line_through_ocad(swapped, &map);
+    assert_warns(&warnings, &[]);
+    let radii = [read.mid_symbol, read.second_mid_symbol]
+        .map(|symbol| symbol.expect("is kept").inner_radius.get());
+    assert_eq!(radii, [0.4, 0.2]);
+}
+
+#[test]
 fn mid_symbols_moved_off_groups_of_dashes_are_reported() {
     let (map, black) = map();
     let line = LineSymbol::new(code(), "line")

@@ -1,17 +1,33 @@
 //! What Mapper has no place for is reported when a map is written for it.
 
-use omap::Omap;
 use omap::geo_types::LineString;
 use omap::objects::{BezierPath, LineObject, MapObject, VertexMarks};
-use omap::symbols::LineSymbol;
+use omap::symbols::{LineSymbol, PointSymbol};
+use omap::{Code, Omap};
 
-use crate::{add, assert_warns, code, empty_map, through};
+use crate::{add, assert_warns, code, empty_map, symbol_through, through};
 
 /// A map with `object` in it.
 fn map_with(object: impl Into<MapObject>) -> Omap {
     let mut map = empty_map();
     add(&mut map, object);
     map
+}
+
+fn point() -> PointSymbol {
+    PointSymbol::new(Code::default(), "")
+}
+
+#[test]
+fn a_second_mid_symbol_is_left_out() {
+    let line = LineSymbol::new(code(), "line").with_mid_symbol(point(), Default::default());
+    let (read, warnings) = symbol_through(
+        "omap",
+        line.clone().with_second_mid_symbol(point()),
+        &empty_map(),
+    );
+    assert_warns(&warnings, &["the second mid symbol was left out"]);
+    assert_eq!(read, line.into());
 }
 
 #[test]

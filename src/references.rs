@@ -225,6 +225,7 @@ impl References for LineSymbol {
         self.border.references(visit);
         self.start_symbol.references(visit);
         self.mid_symbol.references(visit);
+        self.second_mid_symbol.references(visit);
         self.end_symbol.references(visit);
         self.dash_symbol.references(visit);
     }
@@ -235,6 +236,7 @@ impl References for LineSymbol {
         self.start_symbol.prune(live);
         self.end_symbol.prune(live);
         self.mid_symbol.prune(live);
+        self.second_mid_symbol.prune(live);
         self.dash_symbol.prune(live);
     }
 }

@@ -209,15 +209,15 @@ impl Reader<'_> {
         } else {
             MidSymbolPlacement::CenterOfGap
         };
-        if primary.is_some() && secondary.is_some() {
-            self.warnings
-                .symbol(code, "the secondary point symbol was skipped");
-        }
-        let mid = primary.or(secondary);
+        let (mid, second) = match primary {
+            Some(primary) => (Some(primary), secondary),
+            None => (secondary, None),
+        };
         if mid.is_some() {
             symbol.mid_symbol_style = style;
         }
         symbol.mid_symbol = mid.map(Box::new);
+        symbol.second_mid_symbol = second.map(Box::new);
         symbol.start_symbol = start.map(Box::new);
         symbol.end_symbol = end.map(Box::new);
         if let Some(corner) = corner {
@@ -672,6 +672,18 @@ impl Writer<'_> {
                     i16::try_from(style.symbols_per_spot).unwrap_or(i16::MAX);
                 tail.primary_symbol_distance = units_i16(style.distance.get());
                 primary = elements;
+            }
+        }
+        if let Some(second) = &line.second_mid_symbol
+            && !is_empty(second)
+        {
+            let elements = self.elements(bytes, code, second, origin)?;
+            if secondary.is_empty() {
+                secondary = elements;
+            } else {
+                // The two take turns, so they can trade places.
+                primary = elements;
+                tail.primary_symbol_count = 1;
             }
         }
         Ok((primary, secondary))

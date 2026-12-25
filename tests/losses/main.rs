@@ -46,10 +46,6 @@ fn through(extension: &str, map: &Omap) -> (Omap, Vec<String>) {
 }
 
 /// `symbol`, as the only one of `map`, through a file with `extension`.
-#[cfg_attr(
-    not(feature = "ocd"),
-    expect(dead_code, reason = "only the OCAD tests need it yet")
-)]
 fn symbol_through(extension: &str, symbol: impl Into<Symbol>, map: &Omap) -> (Symbol, Vec<String>) {
     let mut map = map.clone();
     let _id = map.symbol_set.add_symbol(symbol);

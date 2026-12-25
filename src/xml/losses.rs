@@ -5,12 +5,18 @@
 
 use crate::Omap;
 use crate::objects::{BezierPath, MapObject};
+use crate::symbols::{AreaOrLineSymbol, LineSymbol, Symbol};
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
 
 /// What writing `map` loses.
 pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
     let mut warnings = Warnings::default();
+    for symbol in map.symbol_set.values() {
+        for issue in symbol_issues(symbol) {
+            warnings.symbol(symbol.code(), issue);
+        }
+    }
     for object in map.iter_all_objects() {
         if geometry_is_empty(object) {
             warnings.map("lines, areas and texts without any geometry were left out");
@@ -23,6 +29,33 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         }
     }
     warnings.into_vec()
+}
+
+/// What Mapper lacks of `symbol`.
+fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
+    match symbol {
+        Symbol::Line(line) => line_issues(line),
+        Symbol::CombinedLine(combined) => combined
+            .private_components()
+            .flat_map(line_issues)
+            .collect(),
+        Symbol::CombinedArea(combined) => combined
+            .private_components()
+            .flat_map(|part| match part {
+                AreaOrLineSymbol::Line(line) => line_issues(line),
+                AreaOrLineSymbol::Area(_) => Vec::new(),
+            })
+            .collect(),
+        Symbol::Point(_) | Symbol::Area(_) | Symbol::Text(_) => Vec::new(),
+    }
+}
+
+fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
+    let mut issues = Vec::new();
+    if line.second_mid_symbol.is_some() {
+        issues.push("the second mid symbol was left out");
+    }
+    issues
 }
 
 /// The paths of a line or an area.

@@ -63,6 +63,10 @@ impl Warnings {
         self.add(Warning::Map(issue));
     }
 
+    pub(crate) fn symbol(&mut self, code: Code, issue: &'static str) {
+        self.add(Warning::Symbol { code, issue });
+    }
+
     pub(crate) fn into_vec(self) -> Vec<Warning> {
         self.0.into_iter().collect()
     }
@@ -70,10 +74,6 @@ impl Warnings {
 
 #[cfg(feature = "ocd")]
 impl Warnings {
-    pub(crate) fn symbol(&mut self, code: Code, issue: &'static str) {
-        self.add(Warning::Symbol { code, issue });
-    }
-
     pub(crate) fn object(&mut self, index: usize, issue: &'static str) {
         self.add(Warning::Object { index, issue });
     }
