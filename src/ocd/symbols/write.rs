@@ -51,7 +51,6 @@ enum WrittenPart {
     Symbol(SymbolId),
 }
 
-#[expect(dead_code, reason = "objects, which use it, are not written yet")]
 impl WrittenSymbols {
     /// The symbols that objects of `symbol` are written under, each once.
     pub fn of(&self, symbol: SymbolId) -> Vec<&BaseSymbol> {

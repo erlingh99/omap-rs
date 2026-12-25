@@ -29,10 +29,32 @@ pub use error::{Error, Result};
 use std::io::{Read, Write};
 use std::num::NonZeroU32;
 
-use crate::Omap;
 use crate::warning::Warnings;
+use crate::{Omap, format};
 use colors::ColorWriter;
 use file::{FileHeader, Layout, OCAD_MARK, OcdFile};
+
+/// The OCAD format: `.ocd` files.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ocd;
+
+impl format::Format for Ocd {
+    fn extensions(&self) -> &'static [&'static str] {
+        &["ocd"]
+    }
+
+    fn read(&self, reader: &mut dyn Read) -> std::result::Result<Reading, format::Error> {
+        Ok(read(reader)?)
+    }
+
+    fn write(
+        &self,
+        map: &Omap,
+        writer: &mut dyn Write,
+    ) -> std::result::Result<Vec<Warning>, format::Error> {
+        Ok(write(map, writer)?)
+    }
+}
 
 /// The symbol set name a map read from OCAD gets, as Mapper names it.
 const SYMBOL_SET_NAME: &str = "OCD";
@@ -83,7 +105,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
 const WRITTEN_VERSION: u16 = 12;
 
 /// Write `map` in the OCAD format, version 12, and return what the file
-/// could not hold of it. Objects are not written yet.
+/// could not hold of it.
 ///
 /// The format cannot hold a reference to a removed color or symbol, so the
 /// map is written as [`Omap::prune_dangling_references`] would leave it. The
@@ -101,6 +123,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
     let mut warnings = Warnings::default();
     let colors = ColorWriter::new(&map.color_set, &map.symbol_set)?;
     let written_symbols = symbols::write_symbols(map, &colors, &mut warnings)?;
+    let objects = objects::write_objects(map, &written_symbols, &mut warnings)?;
     colors::warn_about_rgb(&map.color_set, &mut warnings);
     let mut strings = colors.strings(&map.color_set);
     strings.push(georef::write_georef(
@@ -120,6 +143,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
     };
     header.first_string_block = layout.add_index(strings::string_items(&strings)?)?;
     header.first_symbol_block = layout.add_index(written_symbols.items)?;
+    header.first_object_block = layout.add_index(objects)?;
     writer.write_all(&layout.finish(&header)?)?;
     writer.flush()?;
     Ok(warnings.into_vec())

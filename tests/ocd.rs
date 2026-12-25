@@ -64,6 +64,52 @@ fn a_file_without_the_ocad_mark_is_not_ocad() {
     ));
 }
 
+#[cfg(feature = "xml")]
+const BUNDLED: [(&str, &[u8]); 4] = [
+    (
+        "isom_15000",
+        include_bytes!("../src/default_maps/isom_15000.omap"),
+    ),
+    (
+        "isom_10000",
+        include_bytes!("../src/default_maps/isom_10000.omap"),
+    ),
+    (
+        "issprom_4000",
+        include_bytes!("../src/default_maps/issprom_4000.omap"),
+    ),
+    (
+        "from_path",
+        include_bytes!("../example_data/from_path.omap"),
+    ),
+];
+
+/// `map` written as OCAD, then read back.
+#[cfg(feature = "xml")]
+fn through_ocad(map: &omap::Omap) -> omap::Omap {
+    let mut written = Vec::new();
+    ocd::write(map, &mut written).expect("the map writes as OCAD");
+    ocd::read(written.as_slice())
+        .expect("the written map reads")
+        .map
+}
+
+#[cfg(feature = "xml")]
+#[test]
+fn a_map_through_ocad_once_comes_through_again_unchanged() {
+    for (name, bytes) in BUNDLED {
+        let map = omap::xml::read(bytes).expect("the bundled map reads");
+        let once = through_ocad(&map);
+        assert!(once.validate().is_ok(), "{name}");
+        assert!(once.color_set.len() >= map.color_set.len(), "{name}");
+        let twice = through_ocad(&once);
+        assert!(
+            format!("{twice:#?}") == format!("{once:#?}"),
+            "{name}: the second pass through OCAD changed the map"
+        );
+    }
+}
+
 const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.ocd");
 
 /// Cut anywhere, the file is refused or what is missing is reported.

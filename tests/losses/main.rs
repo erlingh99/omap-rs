@@ -5,8 +5,9 @@
 
 mod ocad;
 
+use omap::objects::MapObject;
 use omap::symbols::Symbol;
-use omap::{Code, NonNegativeF64, Omap, ocd};
+use omap::{Code, NonNegativeF64, Omap, format};
 
 fn mm(value: f64) -> NonNegativeF64 {
     NonNegativeF64::clamped_from(value)
@@ -20,13 +21,18 @@ fn empty_map() -> Omap {
     Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"))
 }
 
+fn add(map: &mut Omap, object: impl Into<MapObject>) {
+    let part = map.parts.get_mut(0).expect("a map has a part");
+    part.add_object(object);
+}
+
 /// `map` written to a file with `extension` and read again, and the warnings of
 /// writing it.
 fn through(extension: &str, map: &Omap) -> (Omap, Vec<String>) {
-    assert_eq!(extension, "ocd");
+    let format = format::for_path(format!("map.{extension}")).expect("a format");
     let mut written = Vec::new();
-    let warnings = ocd::write(map, &mut written).expect("writes");
-    let reading = ocd::read(written.as_slice()).expect("reads");
+    let warnings = format.write(map, &mut written).expect("writes");
+    let reading = format.read(&mut written.as_slice()).expect("reads");
     assert_eq!(reading.warnings, [], "of reading what was written");
     let warnings = warnings.iter().map(ToString::to_string).collect();
     (reading.map, warnings)

@@ -31,7 +31,7 @@ use crate::warning::{Warning, Warnings};
 pub use line::is_dashed;
 pub use point::is_empty;
 use raw::{BaseSymbol, symbol_type};
-pub use write::write_symbols;
+pub use write::{WrittenSymbols, write_symbols};
 
 /// A symbol index entry: the symbol's file position.
 #[binrw]

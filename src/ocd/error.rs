@@ -46,3 +46,14 @@ pub enum Error {
     #[error("a map coordinate is outside the range the format can store")]
     CoordinateOutOfRange,
 }
+
+/// Failures of the underlying reader or writer become
+/// [`format::Error::Io`](crate::format::Error::Io), as for every format.
+impl From<Error> for crate::format::Error {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Io(error) => Self::Io(error),
+            error => Self::Ocd(error),
+        }
+    }
+}

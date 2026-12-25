@@ -1,0 +1,345 @@
+//! Writing objects, the inverse of reading them.
+//!
+//! Every part's objects go into the file's one object index. An object is
+//! written once for each number its symbol was written under: once, or once
+//! per part of a combined symbol broken down.
+
+use std::collections::HashMap;
+use std::io::Cursor;
+
+use binrw::BinWrite as _;
+use geo_types::Coord;
+
+use super::{ObjectHeader, ObjectIndexEntry, dash_flag, object_type};
+use crate::Omap;
+use crate::objects::{HorizontalAlign, MapObject, TextGeometry, TextObject, VerticalAlign};
+use crate::ocd::geometry::write_rings;
+use crate::ocd::symbols::WrittenSymbols;
+use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
+use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
+use crate::ocd::{Error, Result};
+use crate::symbols::{
+    AreaOrLineSymbol, AreaSymbol, FillPattern, PublicOrPrivateSymbol, Symbol, SymbolId, SymbolSet,
+};
+use crate::warning::Warnings;
+
+/// The symbol number of an object without a symbol.
+const NO_SYMBOL: i32 = -1;
+
+/// The most text an object holds, in bytes, as Mapper writes it.
+const MAX_TEXT_BYTES: usize = 8192;
+
+/// Text is stored in chunks of this many bytes.
+const TEXT_CHUNK_BYTES: usize = 64;
+
+/// The size of the box estimated around point text, relative to its font
+/// size: a character's width and a line's height.
+const CHARACTER_WIDTH: f64 = 0.6;
+const LINE_HEIGHT: f64 = 1.2;
+
+/// The objects as written, with their index entries.
+type ObjectItems = Vec<(ObjectIndexEntry, Vec<u8>)>;
+
+/// Write every object of `map`.
+pub fn write_objects(
+    map: &Omap,
+    symbols: &WrittenSymbols,
+    warnings: &mut Warnings,
+) -> Result<ObjectItems> {
+    if map.parts.len() > 1 {
+        warnings.map("OCAD has no map parts; the objects of every part were written together");
+    }
+    let no_symbol = BaseSymbol::new(NO_SYMBOL, 0);
+    let mut symbol_traits: HashMap<SymbolId, SymbolTraits> = HashMap::new();
+    let mut items = Vec::new();
+    for (index, object) in map.iter_all_objects().enumerate() {
+        if !object.tags().is_empty() {
+            warnings.map("object tags are not supported");
+        }
+        match object {
+            MapObject::Text(text)
+                if matches!(text.geometry, TextGeometry::WrapBox(_))
+                    && !matches!(text.v_align, VerticalAlign::Top) =>
+            {
+                warnings
+                    .map("OCAD aligns box text to the top of its box; other box text moved there");
+            }
+            MapObject::Area(area) if area.pattern_rotation.coord != Coord::zero() => {
+                warnings.map("the origins of area patterns are not supported");
+            }
+            _ => (),
+        }
+        let symbol = object
+            .symbol()
+            .and_then(|id| Some((id, map.symbol_set.get(id)?.symbol())));
+        let written_as = match (object, symbol) {
+            (_, None) => vec![&no_symbol],
+            (MapObject::Text(text), Some((id, _))) => {
+                symbols.of_text(id, text).into_iter().collect()
+            }
+            (_, Some((id, _))) => symbols.of(id),
+        };
+        if written_as.is_empty() {
+            warnings.object(index, "the object's symbol draws nothing in OCAD; skipped");
+        }
+        let traits = symbol.map_or(SymbolTraits::NONE, |(id, symbol)| {
+            *symbol_traits
+                .entry(id)
+                .or_insert_with(|| SymbolTraits::of(symbol, &map.symbol_set))
+        });
+        if traits.has_fixed_pattern
+            && matches!(object, MapObject::Area(area) if area.pattern_rotation.rotation != 0.)
+        {
+            warnings
+                .map("every pattern of an area turns with it in OCAD, also those that should not");
+        }
+        let font_size = match symbol {
+            Some((_, Symbol::Text(text))) => text.font_size.get(),
+            _ => 4.,
+        };
+        for symbol in written_as {
+            let written =
+                write_object(object, symbol, traits.dash_flag, font_size, index, warnings)?;
+            if written.is_empty() {
+                warnings.map("lines, areas and texts without any geometry were left out");
+            }
+            items.extend(written);
+        }
+    }
+    Ok(items)
+}
+
+/// What a symbol means for its objects.
+#[derive(Clone, Copy)]
+struct SymbolTraits {
+    /// The flag of its dash points.
+    dash_flag: i32,
+    /// Whether a pattern does not turn with the object.
+    has_fixed_pattern: bool,
+}
+
+impl SymbolTraits {
+    /// Of an object without a symbol.
+    const NONE: Self = Self {
+        dash_flag: FileCoord::CORNER_POINT,
+        has_fixed_pattern: false,
+    };
+
+    fn of(symbol: &Symbol, symbols: &SymbolSet) -> Self {
+        let areas: Vec<&AreaSymbol> = match symbol {
+            Symbol::Area(area) => vec![area],
+            Symbol::CombinedArea(combined) => combined
+                .components()
+                .filter_map(|part| match part {
+                    PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(area)) => Some(area),
+                    PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(_)) => None,
+                    PublicOrPrivateSymbol::Public(id) => {
+                        match symbols.get((*id).into())?.symbol() {
+                            Symbol::Area(area) => Some(area),
+                            _ => None,
+                        }
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Self {
+            dash_flag: dash_flag(Some(symbol)),
+            has_fixed_pattern: areas.iter().flat_map(|area| &area.patterns).any(|pattern| {
+                match pattern {
+                    FillPattern::LinePattern { rotatable, .. }
+                    | FillPattern::PointPattern { rotatable, .. } => !rotatable,
+                }
+            }),
+        }
+    }
+}
+
+/// `object` written under `symbol`: one object, or, for a line or an area drawn by
+/// a line symbol, one per path, since OCAD knows holes only in areas. None if it
+/// has no geometry.
+fn write_object(
+    object: &MapObject,
+    symbol: &BaseSymbol,
+    dash_flag: i32,
+    font_size: f64,
+    index: usize,
+    warnings: &mut Warnings,
+) -> Result<ObjectItems> {
+    let mut header = ObjectHeader {
+        symbol: symbol.number,
+        ..ObjectHeader::default()
+    };
+    let mut text = Vec::new();
+    let coords: Vec<Vec<FileCoord>> = match object {
+        MapObject::Point(point) => {
+            header.object_type = object_type::POINT;
+            header.angle = to_tenths_of_degree(point.rotation);
+            vec![vec![FileCoord::from_coord(point.geometry.0)?]]
+        }
+        MapObject::Line(line) => {
+            header.object_type = object_type::LINE;
+            vec![write_rings([&line.geometry], dash_flag)?]
+        }
+        MapObject::Area(area) if symbol.symbol_type == symbol_type::LINE => {
+            header.object_type = object_type::LINE;
+            let paths = area.geometry.rings();
+            paths
+                .map(|path| write_rings([path], dash_flag))
+                .collect::<Result<_>>()?
+        }
+        MapObject::Area(area) => {
+            header.object_type = object_type::AREA;
+            header.angle = to_tenths_of_degree(area.pattern_rotation.rotation);
+            vec![write_rings(area.geometry.rings(), dash_flag)?]
+        }
+        MapObject::Text(object) => {
+            header.angle = to_tenths_of_degree(object.rotation);
+            text = text_units(&object.text, index, warnings);
+            let (object_type, coords) = text_coords(object, font_size)?;
+            header.object_type = object_type;
+            vec![coords]
+        }
+    };
+    header.text_length = u16::try_from(text.len() / 4)
+        .map_err(|_too_long| Error::TooMany("characters in a text"))?;
+    coords
+        .into_iter()
+        .filter(|coords| !coords.is_empty())
+        .map(|coords| {
+            header.coord_count = u32::try_from(coords.len())
+                .map_err(|_too_many| Error::TooMany("object coordinates"))?;
+            object_item(&header, &coords, &text, mm(symbol.extent))
+        })
+        .collect()
+}
+
+/// The index entry and bytes of an object. The entry's box is grown by `extent`,
+/// in millimetres, for what the symbol draws beyond the coordinates, as OCAD
+/// writes it.
+fn object_item(
+    header: &ObjectHeader,
+    coords: &[FileCoord],
+    text: &[u16],
+    extent: f64,
+) -> Result<(ObjectIndexEntry, Vec<u8>)> {
+    let mut bytes = Cursor::new(Vec::new());
+    header.write_le(&mut bytes)?;
+    for coord in coords {
+        coord.write_le(&mut bytes)?;
+    }
+    for unit in text {
+        unit.write_le(&mut bytes)?;
+    }
+    let bytes = bytes.into_inner();
+    let corner = |pick: fn(f64, f64) -> f64, start: f64, by: f64| {
+        let start = Coord { x: start, y: start };
+        let corner = coords.iter().fold(start, |corner, coord| Coord {
+            x: pick(corner.x, coord.coord().x),
+            y: pick(corner.y, coord.coord().y),
+        });
+        // A symbol reaching past the coordinate range only clips its box.
+        FileCoord::from_coord(corner + Coord { x: by, y: by })
+            .or_else(|_out_of_range| FileCoord::from_coord(corner))
+    };
+    let entry = ObjectIndexEntry {
+        bottom_left: corner(f64::min, f64::INFINITY, -extent)?,
+        top_right: corner(f64::max, f64::NEG_INFINITY, extent)?,
+        // Mapper writes the object's padded size in bytes, which OCAD
+        // needs, though the documentation says coordinates.
+        size: u32::try_from(bytes.len().next_multiple_of(8))
+            .map_err(|_too_large| Error::TooMany("object data"))?,
+        symbol: header.symbol,
+        object_type: header.object_type,
+        status: ObjectIndexEntry::NORMAL,
+        ..ObjectIndexEntry::default()
+    };
+    Ok((entry, bytes))
+}
+
+/// `text` as the file stores it: UTF-16 with CR LF line breaks, a leading
+/// line break doubled since reading drops one, zero-terminated and padded to
+/// whole chunks. A NUL would end the text, so it becomes a space.
+fn text_units(text: &str, index: usize, warnings: &mut Warnings) -> Vec<u16> {
+    let mut text = text.replace('\0', " ");
+    if text.starts_with('\n') {
+        text.insert(0, '\n');
+    }
+    let text = text.replace('\n', "\r\n");
+    let max_units = MAX_TEXT_BYTES / 2 - 1;
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() > max_units {
+        warnings.object(index, "the text is longer than OCAD holds and was cut");
+        units.truncate(max_units);
+        // Do not leave half a surrogate pair.
+        if units
+            .last()
+            .is_some_and(|unit| (0xd800..0xdc00).contains(unit))
+        {
+            units.pop();
+        }
+    }
+    units.push(0);
+    units.resize(units.len().next_multiple_of(TEXT_CHUNK_BYTES / 2), 0);
+    units
+}
+
+/// The object type and coordinates of a text object. Box text is its four
+/// corners counter-clockwise from the bottom left. Point text is its anchor
+/// followed by the corners of a box around it, which is only estimated from
+/// the font size: the map model knows nothing of font metrics.
+fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)> {
+    let rotate = |offset: Coord| {
+        let (sin, cos) = text.rotation.sin_cos();
+        Coord {
+            x: offset.x * cos - offset.y * sin,
+            y: offset.x * sin + offset.y * cos,
+        }
+    };
+    let corners = |center: Coord, width: f64, height: f64| {
+        [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, y)| {
+            center
+                + rotate(Coord {
+                    x: x * width / 2.,
+                    y: y * height / 2.,
+                })
+        })
+    };
+    match &text.geometry {
+        TextGeometry::WrapBox(wrap) => {
+            let coords = corners(wrap.anchor, wrap.width.get(), wrap.height.get())
+                .into_iter()
+                .map(FileCoord::from_coord)
+                .collect::<Result<Vec<_>>>()?;
+            Ok((object_type::FORMATTED_TEXT, coords))
+        }
+        TextGeometry::SingleAnchor(anchor) => {
+            let lines: Vec<&str> = text.text.lines().collect();
+            let longest = lines
+                .iter()
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(0);
+            let width = longest as f64 * CHARACTER_WIDTH * font_size;
+            let height = lines.len().max(1) as f64 * LINE_HEIGHT * font_size;
+            let center = Coord {
+                x: match text.h_align {
+                    HorizontalAlign::Left => width / 2.,
+                    HorizontalAlign::HCenter => 0.,
+                    HorizontalAlign::Right => -width / 2.,
+                },
+                y: match text.v_align {
+                    VerticalAlign::Top => -height / 2.,
+                    VerticalAlign::VCenter => 0.,
+                    VerticalAlign::Baseline | VerticalAlign::Bottom => height / 2.,
+                },
+            };
+            let mut coords = vec![FileCoord::from_coord(*anchor)?];
+            for corner in corners(Coord::zero(), width, height) {
+                let corner = *anchor + rotate(center) + corner;
+                coords.push(FileCoord::from_coord(corner)?);
+            }
+            Ok((object_type::UNFORMATTED_TEXT, coords))
+        }
+    }
+}
