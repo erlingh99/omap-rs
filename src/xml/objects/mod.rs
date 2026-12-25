@@ -8,16 +8,16 @@ mod rectangle;
 mod text;
 
 use geo_types::Coord;
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
 use crate::objects::{
-    BezierPath, BezierSegment, BezierString, MapObject, ObjectExtras, Tags, VertexMarks,
+    BezierPath, BezierSegment, BezierString, MapObject, ObjectExtras, PatternRotation, Tags,
+    VertexMarks,
 };
-use crate::xml::attrs::try_get_attr;
-use crate::xml::read_text;
+use crate::xml::reader::{XmlReader, attr};
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{CoordinateComponent, Error, Result, Section};
+use crate::xml::{CoordinateComponent, Error, Result};
 
 type FileCoord = (Coord<i32>, u8);
 
@@ -193,32 +193,38 @@ fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
     Ok(())
 }
 
+/// Reads what a line or an area has: its coordinates and how its pattern is
+/// turned.
+fn parse_path_object<R: std::io::BufRead>(
+    reader: &mut XmlReader<R>,
+) -> Result<(ObjectExtras, Vec<BezierPath>, PatternRotation)> {
+    let mut extras = ObjectExtras::default();
+    let mut coords = Vec::new();
+    let mut pattern_rotation = PatternRotation::default();
+    reader.children("object", |reader, name, element| {
+        match name {
+            "tags" => parse_tags(reader, &mut extras)?,
+            "coords" => parse_file_coords(&reader.text()?, &mut coords)?,
+            _ => pattern_rotation.parse(name, element)?,
+        }
+        Ok(())
+    })?;
+    Ok((extras, paths_from_file_coords(&coords), pattern_rotation))
+}
+
 /// Reads the tags of an object into its `extras`.
 fn parse_tags<R: std::io::BufRead>(
-    reader: &mut Reader<R>,
+    reader: &mut XmlReader<R>,
     extras: &mut ObjectExtras,
 ) -> Result<()> {
-    let mut buf = Vec::new();
-
     let mut tags = Tags::default();
-    loop {
-        match reader.read_event_into(&mut buf)? {
-            Event::Start(bytes_start) => {
-                if matches!(bytes_start.local_name().as_ref(), "t") {
-                    let key = try_get_attr(&bytes_start, "k")?.unwrap_or(String::new());
-                    let value = read_text(reader)?;
-                    let _old_value = tags.insert(key, value);
-                }
-            }
-            Event::End(bytes_end) if bytes_end.local_name().as_ref() == "tags" => {
-                break;
-            }
-            Event::Eof => {
-                return Err(Error::UnexpectedEof(Section::Tags));
-            }
-            _ => (),
+    reader.children("tags", |reader, name, element| {
+        if name == "t" {
+            let key = attr(element, "k")?.unwrap_or_default();
+            let _old_value = tags.insert(key, reader.text()?);
         }
-    }
+        Ok(())
+    })?;
     if !tags.is_empty() {
         extras.tags = tags;
     }

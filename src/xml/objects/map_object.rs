@@ -1,7 +1,7 @@
 //! Objects of any kind.
 
+use quick_xml::Writer;
 use quick_xml::events::BytesStart;
-use quick_xml::{Reader, Writer};
 
 use crate::objects::{
     AreaObject, HorizontalAlign, LineObject, MapObject, PointObject, TextObject, VerticalAlign,
@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::xml::attrs::parse_attr_raw;
+use crate::xml::reader::{XmlReader, attr, attr_or};
 use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
@@ -18,15 +18,6 @@ where
     T: TryFrom<SymbolRef<'a>, Error = crate::Error>,
 {
     Ok(symbol.map(T::try_from).transpose()?)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(in crate::xml) enum ObjectType {
-    Point,
-    Line,
-    Area,
-    Text,
 }
 
 impl MapObject {
@@ -50,83 +41,38 @@ impl MapObject {
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        bytes_start: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
         symbols: &SymbolSet,
-        is_line_element: bool,
     ) -> Result<Self> {
-        let mut object_type = None;
-        let mut symbol_id = None;
-        let mut rotation = 0.;
-        let mut h_align = HorizontalAlign::default();
-        let mut v_align = VerticalAlign::default();
-
-        for attr in bytes_start.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "type" => match attr.value.as_ref() {
-                    "0" => object_type = Some(ObjectType::Point),
-                    "1" => object_type = Some(ObjectType::Area),
-                    "4" => object_type = Some(ObjectType::Text),
-                    _ => (),
-                },
-                "symbol" => symbol_id = parse_attr_raw::<i32>(attr.value).ok(),
-                "rotation" => rotation = parse_attr_raw(attr.value).unwrap_or(rotation),
-                "h_align" => h_align = parse_attr_raw(attr.value).unwrap_or(h_align),
-                "v_align" => v_align = parse_attr_raw(attr.value).unwrap_or(v_align),
-                _ => (),
-            }
-        }
-
-        let Some(mut object_type) = object_type else {
-            return Err(Error::MissingObjectType);
-        };
-
-        if is_line_element {
-            object_type = ObjectType::Line;
-        }
-
         // An inline element symbol, or the format's -1, both mean `None`.
-        let symbol = if let Some(sid) = symbol_id
-            && sid >= 0
-        {
-            Some(
+        let symbol = match attr::<i32>(element, "symbol")? {
+            Some(index) if index >= 0 => Some(
                 symbols
-                    .find_at(usize::try_from(sid)?)
-                    .ok_or(Error::UnknownObjectSymbolId(sid))?,
-            )
-        } else {
-            None
+                    .find_at(usize::try_from(index)?)
+                    .ok_or(Error::UnknownObjectSymbolId(index))?,
+            ),
+            _ => None,
         };
+        let rotation = attr_or(element, "rotation", 0.);
 
-        // Mapper does not distinguish area from line objects; the symbol does.
-        if object_type == ObjectType::Area
-            && symbol.is_some_and(|symbol| LinePathSymbolId::try_from(symbol).is_ok())
-        {
-            object_type = ObjectType::Line;
-        }
-
-        match object_type {
-            ObjectType::Point => Ok(Self::Point(PointObject::parse(
-                reader,
-                narrow::<PointSymbolId>(symbol)?,
-                rotation,
-            )?)),
-            ObjectType::Line => Ok(Self::Line(LineObject::parse(
-                reader,
-                narrow::<LinePathSymbolId>(symbol)?,
-            )?)),
-            // do not bother sending rotation to the AreaObject as it is also given in the pattern rotation
-            ObjectType::Area => Ok(Self::Area(AreaObject::parse(
-                reader,
-                narrow::<AreaPathSymbolId>(symbol)?,
-            )?)),
-            ObjectType::Text => Ok(Self::Text(TextObject::parse(
+        Ok(match attr(element, "type")?.unwrap_or(u8::MAX) {
+            0 => PointObject::parse(reader, narrow::<PointSymbolId>(symbol)?, rotation)?.into(),
+            // Mapper does not distinguish area from line objects; the symbol does.
+            1 if symbol.is_some_and(|symbol| LinePathSymbolId::try_from(symbol).is_ok()) => {
+                LineObject::parse(reader, narrow(symbol)?)?.into()
+            }
+            // The rotation is also given in the pattern rotation.
+            1 => AreaObject::parse(reader, narrow::<AreaPathSymbolId>(symbol)?)?.into(),
+            4 => TextObject::parse(
                 reader,
                 narrow::<TextSymbolId>(symbol)?,
-                h_align,
-                v_align,
+                attr_or(element, "h_align", HorizontalAlign::default()),
+                attr_or(element, "v_align", VerticalAlign::default()),
                 rotation,
-            )?)),
-        }
+            )?
+            .into(),
+            _ => return Err(Error::MissingObjectType),
+        })
     }
 }
