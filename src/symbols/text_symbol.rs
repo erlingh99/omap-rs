@@ -1,50 +1,35 @@
-use super::symbol::common_accessors;
 use geo_types::Coord;
 
 use super::SymbolCommon;
+use super::symbol::common_accessors;
 use crate::{
     Code, NonNegativeF64,
     colors::{ColorId, SymbolColor},
 };
 
-/// The framing mode for a text symbol.
-#[derive(Debug, Clone, PartialEq)]
+/// How a text symbol is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramingMode {
-    /// An outline framing around each character.
-    LineFraming(LineFraming),
-    /// A shadow behind the text.
-    ShadowFraming(ShadowFraming),
+    /// An outline around each character, [`Framing::line_half_width`] wide.
+    Line = 1,
+    /// A shadow behind the text, moved by [`Framing::shadow_offset`].
+    Shadow = 2,
 }
 
-impl FramingMode {
-    /// Get the numeric identifier for this framing mode.
-    pub fn id(&self) -> u8 {
-        match self {
-            Self::LineFraming(_) => 1,
-            Self::ShadowFraming(_) => 2,
-        }
-    }
-}
-
-/// Line-based framing (halo) around text characters.
+/// Framing around or behind text characters. The setting of the other mode has
+/// no effect, but is kept.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct LineFraming {
-    /// Color of the framing line.
+pub struct Framing {
+    /// Whether the framing is a line or a shadow.
+    pub mode: FramingMode,
+    /// Color of the line or shadow.
     pub color: SymbolColor,
-    /// Half-width of the framing line.
-    pub framing_line_half_width: NonNegativeF64,
-}
-
-/// Shadow framing behind text characters.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ShadowFraming {
-    /// Color of the shadow.
-    pub color: SymbolColor,
-    /// Offset of the shadow from the text.
-    pub shadow_offset: Coord<f64>,
+    /// Half-width of the framing line in mm.
+    pub line_half_width: NonNegativeF64,
+    /// Offset of the shadow from the text in mm, with positive y upwards.
+    pub shadow_offset: Coord,
 }
 
 /// A line drawn below the text (underline).
@@ -86,7 +71,7 @@ pub struct TextSymbol {
     /// Spacing between paragraphs in mm.
     pub paragraph_spacing: f64,
     /// The framing mode (outline or shadow), or `None` for no framing.
-    pub framing_mode: Option<FramingMode>,
+    pub framing: Option<Framing>,
 
     /// is the text allowed to be rotated
     pub is_rotatable: bool,
@@ -119,7 +104,7 @@ impl TextSymbol {
             character_spacing: 0.0,
             font_size: NonNegativeF64::clamped_from(4.0),
             paragraph_spacing: 0.0,
-            framing_mode: None,
+            framing: None,
             is_rotatable: false,
             bold: false,
             italic: false,

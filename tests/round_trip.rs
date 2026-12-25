@@ -306,16 +306,17 @@ fn no_reference_degrades_to_the_unknown_sentinel() -> TestResult {
 #[test]
 fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     use omap::Code;
-    use omap::symbols::{FramingMode, ShadowFraming, TextSymbol};
+    use omap::symbols::{Framing, FramingMode, TextSymbol};
     let mut map = omap::Omap::new(std::num::NonZeroU32::new(15_000).expect("nonzero"));
     map.view.view_centre = geo_types::Coord { x: 1., y: 2. };
     let mut label = TextSymbol::new(Code::new(900, 0, 0), "Label");
-    let shadow_offset = geo_types::Coord { x: 0.5, y: 0.25 };
-    label.framing_mode = Some(FramingMode::ShadowFraming(ShadowFraming {
+    label.framing = Some(Framing {
+        mode: FramingMode::Shadow,
         color: omap::colors::SymbolColor::RegistrationBlack,
-        shadow_offset,
-    }));
-    let _label = map.symbol_set.add_symbol(label);
+        line_half_width: omap::NonNegativeF64::default(),
+        shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
+    });
+    let label = map.symbol_set.add_text_symbol(label);
 
     let mut out = Vec::new();
     omap::xml::write(&map, &mut out).expect("writes");
@@ -328,8 +329,6 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
         panic!("no text symbol");
     };
-    let Some(FramingMode::ShadowFraming(shadow)) = &text.framing_mode else {
-        panic!("no shadow");
-    };
-    assert_eq!(shadow.shadow_offset, shadow_offset);
+    let label = map.symbol_set.text_symbol(label).expect("was added");
+    assert_eq!(text.framing, label.framing);
 }

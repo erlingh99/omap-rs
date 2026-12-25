@@ -20,14 +20,14 @@ pub use ids::{
     LineSymbolId, PathSymbolId, PointSymbolId, SymbolId, SymbolKind, TextSymbolId,
 };
 pub use line_symbol::{
-    BorderDash, BorderStyle, CapStyle, DashStyle, DashSymbol, GroupDashes, JoinStyle, LineSymbol,
-    LineSymbolBorder, MidSymbol, MidSymbolPlacement,
+    BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
+    MidSymbolPlacement, MidSymbolStyle,
 };
 pub use point_symbol::{Element, PointSymbol};
 pub use symbol::{Symbol, SymbolCommon};
 pub use symbol_ref::SymbolRef;
 pub use symbol_set::SymbolSet;
-pub use text_symbol::{FramingMode, LineBelow, LineFraming, ShadowFraming, TextSymbol};
+pub use text_symbol::{Framing, FramingMode, LineBelow, TextSymbol};
 
 /// An area or line symbol used in private components of area combined symbols
 #[derive(Debug, Clone, PartialEq)]

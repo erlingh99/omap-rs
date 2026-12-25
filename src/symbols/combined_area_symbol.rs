@@ -1,5 +1,4 @@
-use super::CombinedAreaSymbol;
-use super::combined_symbol::smallest_nonzero;
+use super::{CombinedAreaSymbol, combined_symbol::smallest_nonzero};
 use crate::symbols::{AreaOrLineSymbol, Symbol, SymbolSet};
 
 impl CombinedAreaSymbol {

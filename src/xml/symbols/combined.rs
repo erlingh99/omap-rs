@@ -1,18 +1,16 @@
 //! Combined symbols and their components.
 
-use crate::symbols::CombinedLineSymbol;
-use crate::xml::colors::FileColors;
-use crate::xml::symbols::UnresolvedComponent;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
-use super::SymbolPosition;
+use super::UnresolvedComponent;
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component,
-    LineSymbol, Shape, SymbolCommon, SymbolSet,
+    AreaOrLineSymbol, AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol,
+    CombinedSymbol, Component, LineSymbol, Shape, SymbolCommon, SymbolSet,
 };
-use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
+use crate::xml::attrs::try_get_attr_raw;
+use crate::xml::colors::FileColors;
 use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
@@ -32,8 +30,8 @@ impl PrivatePart for AreaOrLineSymbol {
         color_set: &ColorSet,
     ) -> Result<()> {
         match self {
-            Self::Area(symbol) => symbol.write(writer, color_set, SymbolPosition::Private),
-            Self::Line(symbol) => symbol.write(writer, color_set, SymbolPosition::Private),
+            Self::Area(symbol) => symbol.write(writer, color_set),
+            Self::Line(symbol) => symbol.write(writer, color_set),
         }
     }
 }
@@ -44,7 +42,7 @@ impl PrivatePart for LineSymbol {
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        self.write(writer, color_set, SymbolPosition::Private)
+        self.write(writer, color_set)
     }
 }
 
@@ -59,10 +57,10 @@ impl<S: Shape> CombinedSymbol<S> {
         S::Private: PrivatePart,
     {
         let mut cs = BytesStart::new("combined_symbol");
-        cs.push_attribute(("parts", self.components.len().to_string().as_str()));
+        cs.push_attribute(("parts", self.num_components().to_string().as_str()));
         writer.write_event(Event::Start(cs))?;
 
-        for component in &self.components {
+        for component in self.components() {
             match component {
                 Component::Public(id) => {
                     let sym_index = symbol_set.file_index(*id);
@@ -149,18 +147,7 @@ impl CombinedAreaSymbol {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(e) if e.local_name().as_ref() == "symbol" => {
                     let sym_type: u8 = try_get_attr_raw(&e, "type")?.unwrap_or(0);
-                    let mut sub_common = SymbolCommon::default();
-                    for attr in e.attributes().filter_map(Result::ok) {
-                        match attr.key.local_name().as_ref() {
-                            "name" => {
-                                sub_common.name = parse_attr(attr).unwrap_or(sub_common.name);
-                            }
-                            "code" => {
-                                sub_common.code = parse_attr_raw(attr.value).unwrap_or_default();
-                            }
-                            _ => {}
-                        }
-                    }
+                    let sub_common = SymbolCommon::parse(&e);
                     match sym_type {
                         2 => {
                             let line = LineSymbol::parse(reader, color_set, sub_common)?;
@@ -213,8 +200,8 @@ impl CombinedAreaSymbol {
     /// private area. Public components are not resolved yet, so only their places
     /// carry over.
     pub(in crate::xml) fn into_line(self) -> CombinedLineSymbol {
-        let components = self
-            .components
+        let Self { common, components } = self;
+        let components = components
             .into_iter()
             .filter_map(|component| match component {
                 Component::Private(AreaOrLineSymbol::Line(line)) => Some(Component::Private(line)),
@@ -222,9 +209,6 @@ impl CombinedAreaSymbol {
                 Component::Public(_) => Some(Component::Public(None)),
             })
             .collect();
-        CombinedLineSymbol {
-            common: self.common,
-            components,
-        }
+        CombinedLineSymbol { common, components }
     }
 }

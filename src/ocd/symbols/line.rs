@@ -15,15 +15,15 @@ use super::point::{data_size, extent, is_empty};
 use super::raw::{Element, LineTail, read_elements, symbol_type};
 use super::write::{LineParts, NO_MINIMUM_SIZE, SymbolBytes, Writer, units_i16, units_u16};
 use super::{BEVEL_FLAT, LINE_STYLES, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
+use crate::Code;
 use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::length;
 use crate::symbols::{
-    BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, DashSymbol,
-    GroupDashes, JoinStyle, LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement,
-    PointSymbol, Symbol, SymbolCommon,
+    BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, JoinStyle,
+    LineSymbol, LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, PointSymbol, Symbol,
+    SymbolCommon,
 };
-use crate::{Code, NonNegativeF64};
 
 impl Reader<'_> {
     /// A line symbol, or a combined line symbol if it has a framing or double
@@ -56,7 +56,7 @@ impl Reader<'_> {
         }
         let mut double = None;
         if is_visible_double_line(&tail) {
-            double = (is_dashed(&main) || draws_on_its_own(&main)).then(new_line);
+            double = (main.is_dashed || draws_on_its_own(&main)).then(new_line);
             self.double_line(double.as_mut().unwrap_or(&mut main), &tail);
         }
 
@@ -112,14 +112,13 @@ impl Reader<'_> {
         symbol.start_offset = length(tail.distance_from_start);
         symbol.end_offset = length(tail.distance_to_end);
         if tail.main_gap == 0 && tail.secondary_gap == 0 {
-            symbol.dash_style = DashStyle::NotDashed {
-                segment_length: length(tail.main_length),
-                end_length: length(tail.end_length),
-            };
+            symbol.segment_length = length(tail.main_length);
+            symbol.end_length = length(tail.end_length);
         } else if tail.main_length == 0 {
             self.warnings
                 .symbol(code, "the dash pattern has no dash length and was not read");
         } else {
+            symbol.is_dashed = true;
             symbol.dash_style = self.dash_style(code, tail);
         }
     }
@@ -134,10 +133,10 @@ impl Reader<'_> {
             if end_length != 0 && (tail.end_gap != 0 || !end_length_is_half) {
                 self.approximated_ends(code);
             }
-            return DashStyle::Dashed {
+            return DashStyle {
                 dash_length: length(main_length - i32::from(tail.secondary_gap)),
                 break_length: length(tail.secondary_gap),
-                dash_group: GroupDashes::default(),
+                ..DashStyle::default()
             };
         }
         let distinct_end = end_length != 0 && end_length != main_length;
@@ -147,23 +146,21 @@ impl Reader<'_> {
             self.approximated_ends(code);
         }
         if tail.secondary_gap == 0 {
-            return DashStyle::Dashed {
+            return DashStyle {
                 dash_length: length(tail.main_length),
                 break_length: length(tail.main_gap),
-                dash_group: GroupDashes::UnGrouped {
-                    half_outer_dashes: distinct_end
-                        && f64::from(end_length) / f64::from(main_length) <= 0.75,
-                },
+                half_outer_dashes: distinct_end
+                    && f64::from(end_length) / f64::from(main_length) <= 0.75,
+                ..DashStyle::default()
             };
         }
         let in_group_break = i32::from(tail.secondary_gap);
-        DashStyle::Dashed {
+        DashStyle {
             dash_length: length(f64::from(main_length - in_group_break) / 2.),
             break_length: length(tail.main_gap),
-            dash_group: GroupDashes::Grouped {
-                dashes_in_group: 2,
-                in_group_break_length: length(in_group_break),
-            },
+            dashes_in_group: 2,
+            in_group_break_length: length(in_group_break),
+            half_outer_dashes: false,
         }
     }
 
@@ -202,7 +199,12 @@ impl Reader<'_> {
 
         // With only a secondary gap, Mapper swaps the gaps.
         let gaps_swapped = tail.secondary_gap != 0 && tail.main_gap == 0 && tail.main_length != 0;
-        let placement = if gaps_swapped == primary.is_some() {
+        let mut style = mid_symbol_style(tail);
+        if primary.is_some() {
+            style.symbols_per_spot = u16::try_from(tail.primary_symbol_count).unwrap_or(0);
+            style.distance = length(tail.primary_symbol_distance);
+        }
+        style.placement = if gaps_swapped == primary.is_some() {
             MidSymbolPlacement::CenterOfDashGroup
         } else {
             MidSymbolPlacement::CenterOfGap
@@ -211,16 +213,11 @@ impl Reader<'_> {
             self.warnings
                 .symbol(code, "the secondary point symbol was skipped");
         }
-        let is_primary = primary.is_some();
-        symbol.mid_symbol = primary.or(secondary).map(|point| {
-            let mut mid = mid_symbol(point, tail);
-            mid.mid_symbol_placement = placement;
-            if is_primary {
-                mid.mid_symbols_per_spot = u16::try_from(tail.primary_symbol_count).unwrap_or(0);
-                mid.mid_symbol_distance = length(tail.primary_symbol_distance);
-            }
-            Box::new(mid)
-        });
+        let mid = primary.or(secondary);
+        if mid.is_some() {
+            symbol.mid_symbol_style = style;
+        }
+        symbol.mid_symbol = mid.map(Box::new);
         symbol.start_symbol = start.map(Box::new);
         symbol.end_symbol = end.map(Box::new);
         if let Some(corner) = corner {
@@ -231,11 +228,8 @@ impl Reader<'_> {
                 self.warnings
                     .symbol(code, "the dash symbol is suppressed at the line ends");
             }
-            symbol.dash_symbol = Some(Box::new(DashSymbol {
-                suppress_dash_symbol_at_ends: suppress,
-                scale_dash_symbol: true,
-                dash_symbol: corner,
-            }));
+            symbol.suppress_dash_symbol_at_ends = suppress;
+            symbol.dash_symbol = Some(Box::new(corner));
         }
         Ok(())
     }
@@ -283,17 +277,18 @@ impl Reader<'_> {
             dashed: (dashed && tail.double_mode != LineTail::DOUBLE_LEFT_DASHED).then(dash),
         };
         if dashed && tail.double_mode == LineTail::DOUBLE_ALL_DASHED {
-            symbol.dash_style = DashStyle::Dashed {
+            symbol.is_dashed = true;
+            symbol.dash_style = DashStyle {
                 dash_length: length(tail.double_length),
                 break_length: length(tail.double_gap),
-                dash_group: GroupDashes::default(),
+                ..DashStyle::default()
             };
         }
-        symbol.border = Some(if left == right {
+        symbol.border = Some(Box::new(if left == right {
             BorderStyle::SymmetricBorder { both: left }
         } else {
             BorderStyle::AsymmetricBorder { left, right }
-        });
+        }));
     }
 
     fn border_color(&mut self, width: i16, color: u16) -> SymbolColor {
@@ -309,15 +304,7 @@ impl Reader<'_> {
 /// take its place.
 fn draws_on_its_own(symbol: &LineSymbol) -> bool {
     (symbol.line_width.get() > 0. && symbol.color != SymbolColor::NoColor)
-        || symbol
-            .mid_symbol
-            .as_ref()
-            .is_some_and(|mid| !is_empty(&mid.mid_symbol))
-}
-
-/// Whether the line itself is dashed.
-pub fn is_dashed(symbol: &LineSymbol) -> bool {
-    matches!(symbol.dash_style, DashStyle::Dashed { .. })
+        || symbol.mid_symbol.as_ref().is_some_and(|mid| !is_empty(mid))
 }
 
 fn is_visible_double_line(tail: &LineTail) -> bool {
@@ -325,21 +312,18 @@ fn is_visible_double_line(tail: &LineTail) -> bool {
         && (tail.double_width > 0 || tail.double_left_width > 0 || tail.double_right_width > 0)
 }
 
-/// A mid symbol with Mapper's defaults, and the least number of them `tail`
+/// Mapper's default placing of mid symbols, and the least number of them `tail`
 /// gives: one more than the file says, so none for -1.
-fn mid_symbol(symbol: PointSymbol, tail: &LineTail) -> MidSymbol {
+fn mid_symbol_style(tail: &LineTail) -> MidSymbolStyle {
     let minimum = match u16::try_from(tail.minimum_symbols) {
         Ok(more @ 1..) => more + 1,
         _ => 0,
     };
-    MidSymbol {
-        mid_symbols_per_spot: 1,
-        mid_symbol_distance: NonNegativeF64::zero(),
-        minimum_mid_symbol_count: minimum,
-        minimum_mid_symbol_count_when_closed: minimum,
-        show_at_least_one_mid_symbol: tail.minimum_symbols >= 0,
-        mid_symbol_placement: MidSymbolPlacement::default(),
-        mid_symbol: symbol,
+    MidSymbolStyle {
+        minimum_count: minimum,
+        minimum_count_when_closed: minimum,
+        show_at_least_one: tail.minimum_symbols >= 0,
+        ..MidSymbolStyle::default()
     }
 }
 
@@ -377,13 +361,10 @@ impl Writer<'_> {
             });
             self.dash_pattern(code, main, &mut tail);
         } else if let Some(double) = parts.double
-            && let DashStyle::NotDashed {
-                segment_length,
-                end_length,
-            } = &double.dash_style
+            && !double.is_dashed
         {
-            tail.main_length = units_i16(segment_length.get());
-            tail.end_length = units_i16(end_length.get());
+            tail.main_length = units_i16(double.segment_length.get());
+            tail.end_length = units_i16(double.end_length.get());
         }
         if let Some(carrier) = carrier {
             tail.distance_from_start = units_i16(carrier.start_offset.get());
@@ -436,31 +417,15 @@ impl Writer<'_> {
 
     /// The dash pattern of the main line.
     fn dash_pattern(&mut self, code: Code, main: &LineSymbol, tail: &mut LineTail) {
-        let (dash_length, break_length, group) = match &main.dash_style {
-            DashStyle::NotDashed {
-                segment_length,
-                end_length,
-            } => {
-                tail.main_length = units_i16(segment_length.get());
-                tail.end_length = units_i16(end_length.get());
-                return;
-            }
-            DashStyle::Dashed {
-                dash_length,
-                break_length,
-                dash_group,
-            } => (dash_length.get(), break_length.get(), dash_group),
-        };
+        let dashes = &main.dash_style;
         let centered_in_dashes = main.mid_symbol.as_ref().is_some_and(|mid| {
-            !is_empty(&mid.mid_symbol)
-                && mid.mid_symbol_placement != MidSymbolPlacement::CenterOfGap
+            !is_empty(mid) && main.mid_symbol_style.placement != MidSymbolPlacement::CenterOfGap
         });
-        if let GroupDashes::Grouped {
-            dashes_in_group: dashes_in_group @ 2..,
-            in_group_break_length,
-        } = group
-        {
-            if *dashes_in_group != 2 {
+        if !main.is_dashed {
+            tail.main_length = units_i16(main.segment_length.get());
+            tail.end_length = units_i16(main.end_length.get());
+        } else if dashes.dashes_in_group > 1 {
+            if dashes.dashes_in_group != 2 {
                 self.warnings
                     .symbol(code, "dash groups other than pairs were written as pairs");
             }
@@ -470,35 +435,31 @@ impl Writer<'_> {
                     "mid symbols on groups of dashes were moved to the gaps between them",
                 );
             }
-            let in_group_break = in_group_break_length.get();
-            tail.main_length = units_i16(2. * dash_length + in_group_break);
-            tail.main_gap = units_i16(break_length);
+            let in_group_break = dashes.in_group_break_length.get();
+            tail.main_length = units_i16(2. * dashes.dash_length.get() + in_group_break);
+            tail.main_gap = units_i16(dashes.break_length.get());
             tail.secondary_gap = units_i16(in_group_break);
             tail.end_length = tail.main_length;
             tail.end_gap = tail.secondary_gap;
-            return;
-        }
-        let has_half_ends = *group
-            == GroupDashes::UnGrouped {
-                half_outer_dashes: true,
-            };
-        if centered_in_dashes {
-            // Only a secondary gap, as Mapper writes a dashed line with mid
-            // symbols: they are centered in the dashes then.
-            if has_half_ends {
-                self.warnings.symbol(code, "half outer dashes were dropped");
-            }
-            tail.main_length = units_i16(dash_length + break_length);
-            tail.end_length = tail.main_length / 2;
-            tail.secondary_gap = units_i16(break_length);
         } else {
-            tail.main_length = units_i16(dash_length);
-            tail.end_length = if has_half_ends {
-                tail.main_length / 2
+            if centered_in_dashes {
+                // Only a secondary gap, as Mapper writes a dashed line with mid
+                // symbols: they are centered in the dashes then.
+                if dashes.half_outer_dashes {
+                    self.warnings.symbol(code, "half outer dashes were dropped");
+                }
+                tail.main_length = units_i16(dashes.dash_length.get() + dashes.break_length.get());
+                tail.end_length = tail.main_length / 2;
+                tail.secondary_gap = units_i16(dashes.break_length.get());
             } else {
-                tail.main_length
-            };
-            tail.main_gap = units_i16(break_length);
+                tail.main_length = units_i16(dashes.dash_length.get());
+                tail.end_length = if dashes.half_outer_dashes {
+                    tail.main_length / 2
+                } else {
+                    tail.main_length
+                };
+                tail.main_gap = units_i16(dashes.break_length.get());
+            }
         }
     }
 
@@ -510,7 +471,7 @@ impl Writer<'_> {
         double: &LineSymbol,
         tail: &mut LineTail,
     ) {
-        let (left, right) = match &double.border {
+        let (left, right) = match double.border.as_deref() {
             Some(BorderStyle::SymmetricBorder { both }) => (both, both),
             Some(BorderStyle::AsymmetricBorder { left, right }) => (left, right),
             None => return,
@@ -591,39 +552,25 @@ impl Writer<'_> {
 
     /// The dashes of a line with borders itself, if it is dashed.
     fn double_line_dash(&mut self, code: Code, double: &LineSymbol) -> Option<DashUnits> {
-        let DashStyle::Dashed {
-            dash_length,
-            break_length,
-            dash_group,
-        } = &double.dash_style
-        else {
+        if !double.is_dashed {
             return None;
-        };
-        let is_plain = match dash_group {
-            GroupDashes::Grouped {
-                dashes_in_group, ..
-            } => *dashes_in_group <= 1,
-            GroupDashes::UnGrouped { half_outer_dashes } => !half_outer_dashes,
-        };
-        if !is_plain {
+        }
+        let dashes = &double.dash_style;
+        if dashes.dashes_in_group > 1 || dashes.half_outer_dashes {
             self.warnings.symbol(
                 code,
                 "groups of dashes and half outer dashes were dropped from a line with borders",
             );
         }
-        if double
-            .mid_symbol
-            .as_ref()
-            .is_some_and(|mid| !is_empty(&mid.mid_symbol))
-        {
+        if double.mid_symbol.as_ref().is_some_and(|mid| !is_empty(mid)) {
             self.warnings.symbol(
                 code,
                 "mid symbols on a dashed line with borders do not follow its dashes",
             );
         }
         Some(DashUnits {
-            length: units_i16(dash_length.get()),
-            gap: units_i16(break_length.get()),
+            length: units_i16(dashes.dash_length.get()),
+            gap: units_i16(dashes.break_length.get()),
         })
     }
 
@@ -642,16 +589,14 @@ impl Writer<'_> {
             Some(point) => self.elements(bytes, code, point, origin),
             None => Ok(Vec::new()),
         };
-        let corner = draw(line.dash_symbol.as_ref().map(|dash| &dash.dash_symbol))?;
+        let corner = draw(line.dash_symbol.as_deref())?;
         let start = draw(line.start_symbol.as_deref())?;
         let end = draw(line.end_symbol.as_deref())?;
-        if let Some(dash) = &line.dash_symbol
-            && !corner.is_empty()
-        {
+        if !corner.is_empty() {
             // OCAD leaves out the corner symbol at the ends of a line that has
             // both a start and an end symbol, and only then.
             let suppressed = !start.is_empty() && !end.is_empty();
-            if dash.suppress_dash_symbol_at_ends != suppressed {
+            if line.suppress_dash_symbol_at_ends != suppressed {
                 self.warnings.symbol(
                     code,
                     if suppressed {
@@ -661,7 +606,7 @@ impl Writer<'_> {
                     },
                 );
             }
-            if !dash.scale_dash_symbol {
+            if !line.scale_dash_symbol {
                 self.warnings
                     .symbol(code, "OCAD always scales the dash symbol at corners");
             }
@@ -700,11 +645,11 @@ impl Writer<'_> {
         let mut primary = Vec::new();
         let mut secondary = Vec::new();
         if let Some(mid) = &line.mid_symbol
-            && !is_empty(&mid.mid_symbol)
+            && !is_empty(mid)
         {
-            let count = mid.minimum_mid_symbol_count;
-            let minimum = count.max(mid.minimum_mid_symbol_count_when_closed);
-            if count != mid.minimum_mid_symbol_count_when_closed {
+            let style = &line.mid_symbol_style;
+            let minimum = style.minimum_count.max(style.minimum_count_when_closed);
+            if style.minimum_count != style.minimum_count_when_closed {
                 self.warnings.symbol(
                     code,
                     "the least number of mid symbols is the same for closed and open lines in OCAD",
@@ -713,19 +658,19 @@ impl Writer<'_> {
             // One less than the least number: 0 for one, -1 for none.
             tail.minimum_symbols = if minimum > 0 {
                 i16::try_from(minimum - 1).unwrap_or(i16::MAX)
-            } else if mid.show_at_least_one_mid_symbol {
+            } else if style.show_at_least_one {
                 0
             } else {
                 -1
             };
-            let elements = self.elements(bytes, code, &mid.mid_symbol, origin)?;
-            let in_dash_groups = mid.mid_symbol_placement == MidSymbolPlacement::CenterOfDashGroup;
-            if in_dash_groups && !is_dashed(line) && mid.mid_symbols_per_spot <= 1 {
+            let elements = self.elements(bytes, code, mid, origin)?;
+            let in_dash_groups = style.placement == MidSymbolPlacement::CenterOfDashGroup;
+            if in_dash_groups && !line.is_dashed && style.symbols_per_spot <= 1 {
                 secondary = elements;
             } else {
                 tail.primary_symbol_count =
-                    i16::try_from(mid.mid_symbols_per_spot).unwrap_or(i16::MAX);
-                tail.primary_symbol_distance = units_i16(mid.mid_symbol_distance.get());
+                    i16::try_from(style.symbols_per_spot).unwrap_or(i16::MAX);
+                tail.primary_symbol_distance = units_i16(style.distance.get());
                 primary = elements;
             }
         }

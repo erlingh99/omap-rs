@@ -7,7 +7,6 @@ use binrw::BinRead as _;
 use geo_types::{Coord, Point};
 
 use super::icon::Picture;
-use super::line::is_dashed;
 use super::raw::{
     BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements, symbol_type,
 };
@@ -254,7 +253,7 @@ impl Writer<'_> {
                     let Some(color) = self.color(bytes, symbol.color) else {
                         continue;
                     };
-                    if symbol.border.is_some() || is_dashed(symbol) || has_point_symbols(symbol) {
+                    if symbol.border.is_some() || symbol.is_dashed || has_point_symbols(symbol) {
                         self.warnings.symbol(
                             code,
                             "an element line's dashes, borders and symbols were dropped",

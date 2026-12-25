@@ -4,8 +4,11 @@ use geo_types::Coord;
 
 use crate::{Error, Result};
 
-/// A three-part version or symbol code of the form `A.B.C`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// A symbol code of the form `A.B.C`, where `C` and `B` can be left out.
+///
+/// `101` and `101.0` are equal, but each is displayed and written as it was
+/// parsed. The default is the empty code, which equals `0`.
+#[derive(Debug, Default, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Code {
     /// Major version / code component.
@@ -14,56 +17,84 @@ pub struct Code {
     pub minor: u16,
     /// Patch version / code component.
     pub patch: u16,
+    /// How many components to display, even if zero.
+    #[cfg_attr(feature = "serde", serde(default))]
+    components: u8,
 }
 
 impl Code {
-    /// Construct a new Code
+    /// Construct a new Code. Trailing zeros are left out when it is displayed.
     pub fn new(major: u16, minor: u16, patch: u16) -> Self {
         Self {
             major,
             minor,
             patch,
+            components: 1,
         }
+    }
+
+    /// What codes are compared by.
+    fn key(self) -> (u16, u16, u16) {
+        (self.major, self.minor, self.patch)
+    }
+}
+
+impl PartialEq for Code {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Code {}
+
+impl std::hash::Hash for Code {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
+impl PartialOrd for Code {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Code {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
     }
 }
 
 impl FromStr for Code {
     type Err = Error;
     fn from_str(value: &str) -> Result<Self> {
-        let mut parts = value.split('.');
-
-        let major = parts.next().ok_or(Error::BadCode)?.parse()?;
-        let minor = if let Some(part) = parts.next() {
-            part.parse()?
-        } else {
-            0
-        };
-        let patch = if let Some(part) = parts.next() {
-            part.parse()?
-        } else {
-            0
-        };
-
-        if parts.next().is_some() {
-            return Err(Error::BadCode);
+        let mut code = Self::default();
+        if value.is_empty() {
+            return Ok(code);
         }
-
-        Ok(Self {
-            major,
-            minor,
-            patch,
-        })
+        let mut numbers = [0; 3];
+        for (index, part) in value.split('.').enumerate() {
+            *numbers.get_mut(index).ok_or(Error::BadCode)? = part.parse()?;
+            code.components += 1;
+        }
+        [code.major, code.minor, code.patch] = numbers;
+        Ok(code)
     }
 }
 
 impl std::fmt::Display for Code {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.patch > 0 {
-            write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
-        } else if self.minor > 0 {
-            write!(f, "{}.{}", self.major, self.minor)
-        } else {
-            write!(f, "{}", self.major)
+        let needed = match self.key() {
+            (0, 0, 0) => 0,
+            (_, 0, 0) => 1,
+            (_, _, 0) => 2,
+            _ => 3,
+        };
+        match self.components.max(needed) {
+            0 => Ok(()),
+            1 => write!(f, "{}", self.major),
+            2 => write!(f, "{}.{}", self.major, self.minor),
+            _ => write!(f, "{}.{}.{}", self.major, self.minor, self.patch),
         }
     }
 }
@@ -277,5 +308,24 @@ impl LocalTransform {
             x_axis,
             y_axis,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Code;
+
+    #[test]
+    fn a_code_is_displayed_as_parsed_but_compares_by_its_numbers() {
+        for text in ["", "0", "101", "101.0", "101.2", "101.0.0", "101.0.3"] {
+            let code: Code = text.parse().expect("is a code");
+            assert_eq!(code.to_string(), text);
+        }
+        let parse = |text: &str| text.parse::<Code>().expect("is a code");
+        assert_eq!(parse("101.0"), Code::new(101, 0, 0));
+        assert_eq!(Code::new(101, 0, 0).to_string(), "101");
+        assert!(parse("101.0") < parse("101.1"));
+        assert!("1.2.3.4".parse::<Code>().is_err());
+        assert!("101.".parse::<Code>().is_err());
     }
 }

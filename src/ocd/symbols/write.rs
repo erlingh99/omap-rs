@@ -17,7 +17,6 @@ use binrw::BinWrite;
 
 use super::SymbolIndexEntry;
 use super::icon::{Icon, Picture};
-use super::line::is_dashed;
 use super::raw::BaseSymbol;
 use super::text::{TextVariant, text_variants};
 use crate::colors::SymbolColor;
@@ -312,7 +311,7 @@ impl<'a> LineParts<'a> {
     /// borders. Borders that draw nothing do not matter on a dashed line, whose
     /// dashes fit the main line better.
     fn single(line: &'a LineSymbol) -> Self {
-        if line.border.is_some() && (!is_dashed(line) || has_visible_border(line)) {
+        if line.border.is_some() && (!line.is_dashed || has_visible_border(line)) {
             Self {
                 double: Some(line),
                 ..Self::default()
@@ -366,10 +365,10 @@ impl<'a> LineParts<'a> {
 
 pub(super) fn has_point_symbols(line: &LineSymbol) -> bool {
     [
-        line.mid_symbol.as_ref().map(|mid| &mid.mid_symbol),
-        line.start_symbol.as_deref(),
-        line.end_symbol.as_deref(),
-        line.dash_symbol.as_ref().map(|dash| &dash.dash_symbol),
+        &line.mid_symbol,
+        &line.start_symbol,
+        &line.end_symbol,
+        &line.dash_symbol,
     ]
     .into_iter()
     .flatten()
@@ -379,7 +378,7 @@ pub(super) fn has_point_symbols(line: &LineSymbol) -> bool {
 fn has_visible_border(line: &LineSymbol) -> bool {
     let is_visible =
         |border: &LineSymbolBorder| border.width.get() > 0. && border.color != SymbolColor::NoColor;
-    match &line.border {
+    match line.border.as_deref() {
         Some(BorderStyle::SymmetricBorder { both }) => is_visible(both),
         Some(BorderStyle::AsymmetricBorder { left, right }) => {
             is_visible(left) || is_visible(right)
@@ -399,7 +398,7 @@ fn may_be_double(line: Option<&LineSymbol>) -> bool {
 fn may_be_framing(line: Option<&LineSymbol>) -> bool {
     line.is_some_and(|line| {
         line.border.is_none()
-            && !is_dashed(line)
+            && !line.is_dashed
             && !matches!(line.cap_style, CapStyle::Pointed)
             && !has_point_symbols(line)
     })

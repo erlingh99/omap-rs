@@ -6,9 +6,9 @@ use omap::objects::{
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
-    CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, DashSymbol, Element, FillPattern,
-    FramingMode, GroupDashes, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbol,
-    MidSymbolPlacement, PointSymbol, ShadowFraming, Symbol, TextSymbol,
+    CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
+    FramingMode, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbolPlacement,
+    MidSymbolStyle, PointSymbol, Symbol, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -74,22 +74,18 @@ fn area_through_ocad(area: AreaSymbol, map: &Omap) -> (AreaSymbol, Vec<String>) 
 }
 
 fn dashes(length: f64, gap: f64) -> DashStyle {
-    DashStyle::Dashed {
+    DashStyle {
         dash_length: mm(length),
         break_length: mm(gap),
-        dash_group: GroupDashes::default(),
+        ..DashStyle::default()
     }
 }
 
 /// Pairs of dashes.
 fn pairs() -> DashStyle {
-    DashStyle::Dashed {
-        dash_length: mm(3.),
-        break_length: mm(1.),
-        dash_group: GroupDashes::Grouped {
-            dashes_in_group: 2,
-            in_group_break_length: mm(0.5),
-        },
+    DashStyle {
+        dashes_in_group: 2,
+        ..dashes(3., 1.)
     }
 }
 
@@ -114,19 +110,15 @@ fn bordered(color: SymbolColor, border: BorderStyle) -> LineSymbol {
 
 /// The dash length and gap of the line and of its left and right borders.
 fn all_dashes(line: &LineSymbol) -> [Option<(f64, f64)>; 3] {
-    let own = match &line.dash_style {
-        DashStyle::Dashed {
-            dash_length,
-            break_length,
-            ..
-        } => Some((dash_length.get(), break_length.get())),
-        DashStyle::NotDashed { .. } => None,
-    };
+    let own = line.is_dashed.then(|| {
+        let dashes = &line.dash_style;
+        (dashes.dash_length.get(), dashes.break_length.get())
+    });
     let of = |border: &LineSymbolBorder| {
         let dash = border.dashed.as_ref()?;
         Some((dash.dash_length.get(), dash.break_length.get()))
     };
-    match line.border.as_ref().expect("has borders") {
+    match line.border.as_deref().expect("has borders") {
         BorderStyle::SymmetricBorder { both } => [own, of(both), of(both)],
         BorderStyle::AsymmetricBorder { left, right } => [own, of(left), of(right)],
     }
@@ -152,10 +144,8 @@ fn borders_that_draw_nothing_do_not_hide_the_dashes() {
         bordered(black, BorderStyle::SymmetricBorder { both }).with_dash_style(dashes(3., 1.));
     let (read, warnings) = line_through_ocad(line, &map);
     assert_warns(&warnings, &[]);
-    assert!(matches!(
-        read.dash_style,
-        DashStyle::Dashed { dash_length, .. } if dash_length == mm(3.)
-    ));
+    assert!(read.is_dashed);
+    assert_eq!(read.dash_style.dash_length, mm(3.));
 }
 
 #[test]
@@ -227,16 +217,10 @@ fn dot(color: SymbolColor, radius: f64) -> PointSymbol {
     dot
 }
 
-/// `symbol` in the middle of the gaps.
-fn in_gaps(symbol: PointSymbol) -> MidSymbol {
-    MidSymbol {
-        mid_symbols_per_spot: 1,
-        mid_symbol_distance: mm(0.),
-        minimum_mid_symbol_count: 0,
-        minimum_mid_symbol_count_when_closed: 0,
-        show_at_least_one_mid_symbol: true,
-        mid_symbol_placement: MidSymbolPlacement::CenterOfGap,
-        mid_symbol: symbol,
+fn in_gaps() -> MidSymbolStyle {
+    MidSymbolStyle {
+        placement: MidSymbolPlacement::CenterOfGap,
+        ..MidSymbolStyle::default()
     }
 }
 
@@ -244,12 +228,13 @@ fn in_gaps(symbol: PointSymbol) -> MidSymbol {
 fn the_least_number_of_mid_symbols_is_kept() {
     let (map, black) = map();
     let line = |show_at_least_one, minimum_count, minimum_count_when_closed| {
-        LineSymbol::new(code(), "line").with_mid_symbol(MidSymbol {
-            show_at_least_one_mid_symbol: show_at_least_one,
-            minimum_mid_symbol_count: minimum_count,
-            minimum_mid_symbol_count_when_closed: minimum_count_when_closed,
-            ..in_gaps(dot(black, 0.2))
-        })
+        let style = MidSymbolStyle {
+            show_at_least_one,
+            minimum_count,
+            minimum_count_when_closed,
+            ..in_gaps()
+        };
+        LineSymbol::new(code(), "line").with_mid_symbol(dot(black, 0.2), style)
     };
     assert_kept(line(false, 0, 0), &map);
     assert_kept(line(true, 0, 0), &map);
@@ -267,10 +252,13 @@ fn mid_symbols_moved_off_groups_of_dashes_are_reported() {
         .with_line_width(mm(0.3))
         .with_dash_style(pairs());
     let at = |placement| {
-        line.clone().with_mid_symbol(MidSymbol {
-            mid_symbol_placement: placement,
-            ..in_gaps(dot(black, 0.2))
-        })
+        line.clone().with_mid_symbol(
+            dot(black, 0.2),
+            MidSymbolStyle {
+                placement,
+                ..in_gaps()
+            },
+        )
     };
     let in_gaps = at(MidSymbolPlacement::CenterOfGap);
     assert_warns(&line_through_ocad(in_gaps, &map).1, &[]);
@@ -285,11 +273,9 @@ fn mid_symbols_moved_off_groups_of_dashes_are_reported() {
 fn a_dash_symbol_that_changes_at_the_ends_is_reported() {
     let (map, black) = map();
     let line = |suppress_dash_symbol_at_ends| {
-        LineSymbol::new(code(), "line").with_dash_symbol(DashSymbol {
-            suppress_dash_symbol_at_ends,
-            scale_dash_symbol: true,
-            dash_symbol: dot(black, 0.2),
-        })
+        let mut line = LineSymbol::new(code(), "line").with_dash_symbol(dot(black, 0.2));
+        line.suppress_dash_symbol_at_ends = suppress_dash_symbol_at_ends;
+        line
     };
     let ends = |line: LineSymbol| {
         line.with_start_symbol(dot(black, 0.1))
@@ -328,6 +314,8 @@ fn hatch(color: SymbolColor, line_offset: f64, angle: f64) -> FillPattern {
         angle,
         line_spacing: mm(1.),
         line_offset: mm(line_offset),
+        offset_along_line: mm(0.),
+        clip_options: ClippingOption::default(),
         line_color: color,
         line_width: mm(0.1),
         rotatable: true,
@@ -446,10 +434,12 @@ fn the_shadow_of_text_is_kept() {
     text.kerning = false;
     // 10 points.
     text.font_size = mm(10. * 25.4 / 72.);
-    text.framing_mode = Some(FramingMode::ShadowFraming(ShadowFraming {
+    text.framing = Some(Framing {
+        mode: FramingMode::Shadow,
         color: black,
         shadow_offset: coord! { x: 0.3, y: -0.2 },
-    }));
+        line_half_width: mm(0.),
+    });
     assert_kept(text, &map);
 }
 
@@ -797,20 +787,16 @@ fn empty_point_symbols_on_a_line_make_no_difference() {
         add(&mut map, LineObject::new(Some(symbol.into()), path));
         written(&map)
     };
-    let line = LineSymbol::new(code(), "dashed").with_dash_style(dashes(3., 1.));
+    let line = LineSymbol::new(code(), "dashed").with_dash_style(DashStyle::default());
     let empty = || PointSymbol::new(Code::default(), "");
+    let style = MidSymbolStyle {
+        show_at_least_one: false,
+        ..MidSymbolStyle::default()
+    };
     let with_empty = line
         .clone()
-        .with_mid_symbol(MidSymbol {
-            show_at_least_one_mid_symbol: false,
-            mid_symbol_placement: MidSymbolPlacement::CenterOfDash,
-            ..in_gaps(empty())
-        })
-        .with_dash_symbol(DashSymbol {
-            suppress_dash_symbol_at_ends: false,
-            scale_dash_symbol: true,
-            dash_symbol: empty(),
-        });
+        .with_mid_symbol(empty(), style)
+        .with_dash_symbol(empty());
     assert_eq!(written(with_empty), written(line));
 }
 
@@ -961,6 +947,8 @@ fn what_ocad_has_no_place_for_is_reported_once() {
             angle: 0.,
             line_spacing: one,
             line_offset: mm(0.),
+            offset_along_line: mm(0.),
+            clip_options: ClippingOption::default(),
             line_color: black,
             line_width: one,
             rotatable: false,

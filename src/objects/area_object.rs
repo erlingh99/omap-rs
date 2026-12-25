@@ -322,6 +322,7 @@ impl AreaObject {
         Ok(())
     }
 
+    #[cfg(feature = "xml")]
     pub(crate) fn geometry_is_empty(&self) -> bool {
         self.geometry.is_empty()
     }

@@ -1,15 +1,14 @@
 //! Point symbols and their elements.
 
-use crate::xml::colors::FileColors;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
-use super::SymbolPosition;
 use crate::NonNegativeF64;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::objects::{AreaObject, LineObject, PointObject};
 use crate::symbols::{AreaSymbol, Element, LineSymbol, PointSymbol, SymbolCommon, SymbolKind};
 use crate::xml::attrs::try_get_attr_raw;
+use crate::xml::colors::FileColors;
 use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
@@ -29,22 +28,18 @@ enum ElementObjectData {
 
 impl Element {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
-        if self.is_empty() {
-            return Ok(());
-        }
-
         writer.write_event(Event::Start(BytesStart::new("element")))?;
         match self {
             Self::Point { symbol, object } => {
-                symbol.write(writer, color_set, SymbolPosition::Element)?;
+                symbol.write(writer, color_set)?;
                 object.write_as_element(writer, symbol.is_rotatable)?;
             }
             Self::Line { symbol, object } => {
-                symbol.write(writer, color_set, SymbolPosition::Element)?;
+                symbol.write(writer, color_set)?;
                 object.write_as_element(writer)?;
             }
             Self::Area { symbol, object } => {
-                symbol.write(writer, color_set, SymbolPosition::Element)?;
+                symbol.write(writer, color_set)?;
                 object.write_as_element(writer)?;
             }
         }
@@ -65,21 +60,16 @@ impl Element {
                 Event::Start(e) => match e.local_name().as_ref() {
                     "symbol" => {
                         let sym_type = try_get_attr_raw(&e, "type")?.unwrap_or(0_u8);
+                        let common = SymbolCommon::parse(&e);
                         symbol_data = Some(match sym_type {
                             1 => ElementSymbolData::Point(Box::new(PointSymbol::parse(
-                                reader,
-                                color_set,
-                                Default::default(),
+                                reader, color_set, common,
                             )?)),
                             2 => ElementSymbolData::Line(Box::new(LineSymbol::parse(
-                                reader,
-                                color_set,
-                                Default::default(),
+                                reader, color_set, common,
                             )?)),
                             4 => ElementSymbolData::Area(Box::new(AreaSymbol::parse(
-                                reader,
-                                color_set,
-                                Default::default(),
+                                reader, color_set, common,
                             )?)),
                             _ => return Err(Error::UnknownElementSymbolType(sym_type)),
                         });
@@ -206,8 +196,6 @@ impl PointSymbol {
             }
         }
 
-        elements.retain(|element| !element.is_empty());
-
         Ok(Self {
             common,
             is_rotatable,
@@ -226,12 +214,11 @@ impl PointSymbol {
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
-        position: SymbolPosition,
     ) -> Result<()> {
-        self.common
-            .write_open(writer, SymbolKind::Point.type_id(), position)?;
+        self.common()
+            .write_open(writer, SymbolKind::Point.type_id(), None)?;
         self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+        self.common().write_close(writer)
     }
 
     /// Write the type-specific body, between the halves of the shared
@@ -261,15 +248,10 @@ impl PointSymbol {
             "outer_color",
             self.outer_color.priority(color_set).to_string().as_str(),
         ));
-        let element_count = self
-            .elements
-            .iter()
-            .filter(|element| !element.is_empty())
-            .count();
-        bs.push_attribute(("elements", element_count.to_string().as_str()));
+        bs.push_attribute(("elements", self.elements.len().to_string().as_str()));
         writer.write_event(Event::Start(bs))?;
 
-        for element in self.elements.iter().filter(|element| !element.is_empty()) {
+        for element in &self.elements {
             element.write(writer, color_set)?;
         }
 
@@ -284,13 +266,8 @@ mod tests {
     use geo_types::Point;
     use quick_xml::{Reader, Writer, events::Event};
 
-    use super::{Element, PointSymbol, SymbolPosition};
-    use crate::{
-        Code,
-        colors::ColorSet,
-        objects::{BezierPath, LineObject, PointObject},
-        symbols::LineSymbol,
-    };
+    use super::{Element, PointSymbol};
+    use crate::{Code, colors::ColorSet, objects::PointObject};
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -319,29 +296,6 @@ mod tests {
         let read = Element::parse_element(&mut reader, &Default::default())?;
 
         assert_eq!(read, element);
-        Ok(())
-    }
-
-    fn empty_line_element() -> Element {
-        Element::Line {
-            symbol: Box::new(LineSymbol::new(Code::default(), "")),
-            object: Box::new(LineObject::new(None, BezierPath::empty())),
-        }
-    }
-
-    #[test]
-    fn empty_path_elements_are_rejected_and_skipped_on_write() -> TestResult {
-        let symbol = PointSymbol::new(Code::default(), "").with_element(empty_line_element());
-        assert!(symbol.elements.is_empty());
-
-        let mut symbol = PointSymbol::new(Code::default(), "");
-        symbol.elements.push(empty_line_element());
-        let mut writer = Writer::new(Vec::new());
-        symbol.write(&mut writer, &ColorSet::default(), SymbolPosition::Private)?;
-        let output = String::from_utf8(writer.into_inner())?;
-
-        assert!(output.contains(r#"elements="0""#));
-        assert!(!output.contains("<element>"));
         Ok(())
     }
 }

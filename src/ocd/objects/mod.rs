@@ -17,7 +17,7 @@ use crate::objects::{
 use crate::ocd::Result;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::ocd::geometry::{read_polygon, read_rings};
-use crate::ocd::symbols::{SymbolNumbers, is_dashed, is_empty};
+use crate::ocd::symbols::{SymbolNumbers, is_empty};
 use crate::ocd::units::{FileCoord, radians};
 use crate::symbols::{Symbol, SymbolRef, SymbolSet};
 use crate::warning::{Warning, Warnings};
@@ -176,11 +176,7 @@ pub fn read_objects(
 fn dash_flag(symbol: Option<&Symbol>) -> i32 {
     match symbol {
         Some(Symbol::Line(line))
-            if line
-                .dash_symbol
-                .as_deref()
-                .is_none_or(|dash| is_empty(&dash.dash_symbol))
-                && is_dashed(line) =>
+            if line.dash_symbol.as_deref().is_none_or(is_empty) && line.is_dashed =>
         {
             FileCoord::DASH_POINT
         }

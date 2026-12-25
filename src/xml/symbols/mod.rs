@@ -1,8 +1,5 @@
 //! The `<symbols>` section: the symbol set and each kind of symbol.
 
-use crate::symbols::CombinedSymbol;
-use crate::symbols::Shape;
-use crate::xml::colors::FileColors;
 mod area;
 mod combined;
 mod line;
@@ -14,23 +11,12 @@ use quick_xml::{Reader, Writer};
 
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, PointSymbol, Symbol,
-    SymbolCommon, SymbolId, SymbolKind, SymbolSet, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
+    PointSymbol, Shape, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet, TextSymbol,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
+use crate::xml::colors::FileColors;
 use crate::xml::{Error, Result, Section};
-
-/// Where a `<symbol>` element sits in the file, which decides whether its
-/// opening tag carries an index and a code.
-#[derive(Clone, Copy)]
-pub(in crate::xml) enum SymbolPosition {
-    /// A symbol in the set: index and code.
-    Indexed(usize),
-    /// A private sub-symbol of a combined symbol: code only.
-    Private,
-    /// A point-symbol element: neither.
-    Element,
-}
 
 /// A public component read from the file, to resolve once every symbol is
 /// parsed.
@@ -43,24 +29,37 @@ pub(in crate::xml) struct UnresolvedComponent {
 }
 
 impl SymbolCommon {
+    /// The properties a `<symbol>` opening tag has. The rest are elements in it.
+    pub(in crate::xml) fn parse(element: &BytesStart<'_>) -> Self {
+        let mut common = Self::default();
+        for attr in element.attributes().filter_map(Result::ok) {
+            match attr.key.local_name().as_ref() {
+                "name" => common.name = parse_attr(attr).unwrap_or_default(),
+                "code" => common.code = parse_attr_raw(attr.value).unwrap_or_default(),
+                "is_helper_symbol" => common.is_helper_symbol = attr.as_bool().unwrap_or(false),
+                "is_hidden" => common.is_hidden = attr.as_bool().unwrap_or(false),
+                "is_protected" => common.is_protected = attr.as_bool().unwrap_or(false),
+                _ => {}
+            }
+        }
+        common
+    }
+
     /// Write the `<symbol>` opening tag and the `<description>` that follows it.
+    /// Only a symbol in the set has an `index`.
     pub(in crate::xml) fn write_open<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_type: &str,
-        position: SymbolPosition,
+        index: Option<usize>,
     ) -> Result<()> {
-        let code = match position {
-            SymbolPosition::Element => String::new(),
-            SymbolPosition::Indexed(_) | SymbolPosition::Private => self.code.to_string(),
-        };
-        let mut bs = BytesStart::new("symbol").with_attributes([
-            ("type", symbol_type),
-            ("code", code.as_str()),
-            ("name", self.name.as_str()),
-        ]);
-        if let SymbolPosition::Indexed(index) = position {
+        let mut bs = BytesStart::new("symbol").with_attributes([("type", symbol_type)]);
+        if let Some(index) = index {
             bs.push_attribute(("id", index.to_string().as_str()));
+        }
+        bs.push_attribute(("code", self.code.to_string().as_str()));
+        if !self.name.is_empty() {
+            bs.push_attribute(("name", self.name.as_str()));
         }
         if self.is_hidden {
             bs.push_attribute(("is_hidden", "true"));
@@ -102,31 +101,15 @@ impl Symbol {
         element: &BytesStart<'_>,
         color_set: &FileColors,
     ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
-        let mut id = usize::MAX;
-        let mut symbol_type = u8::MAX;
-        let mut common = SymbolCommon::default();
-        for attr in element.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "type" => symbol_type = parse_attr_raw(attr.value).unwrap_or(symbol_type),
-                "name" => common.name = parse_attr(attr).unwrap_or(common.name),
-                "code" => common.code = parse_attr_raw(attr.value).unwrap_or(common.code),
-                "id" => id = parse_attr_raw(attr.value).unwrap_or(id),
-                "is_helper_symbol" => {
-                    common.is_helper_symbol = attr.as_bool().unwrap_or(false);
-                }
-                "is_hidden" => {
-                    common.is_hidden = attr.as_bool().unwrap_or(false);
-                }
-                "is_protected" => {
-                    common.is_protected = attr.as_bool().unwrap_or(false);
-                }
-                _ => {}
-            }
-        }
-
-        if id == usize::MAX {
-            return Err(Error::MissingSymbolId);
-        }
+        let id = try_get_attr_raw(element, "id")
+            .ok()
+            .flatten()
+            .ok_or(Error::MissingSymbolId)?;
+        let symbol_type = try_get_attr_raw(element, "type")
+            .ok()
+            .flatten()
+            .unwrap_or(u8::MAX);
+        let common = SymbolCommon::parse(element);
 
         // Components can only be resolved once every symbol is parsed.
         let mut unresolved = Vec::new();
@@ -158,11 +141,7 @@ impl Symbol {
         index: usize,
     ) -> Result<()> {
         let common = self.common();
-        common.write_open(
-            writer,
-            self.kind().type_id(),
-            SymbolPosition::Indexed(index),
-        )?;
+        common.write_open(writer, self.kind().type_id(), Some(index))?;
         match self {
             Self::Line(symbol) => symbol.write_body(writer, color_set),
             Self::Area(symbol) => symbol.write_body(writer, color_set),
@@ -289,11 +268,13 @@ impl SymbolSet {
                 let path = component.as_path();
                 let line = component.as_line_path();
                 match self.symbols.get_at_mut(index) {
-                    Some(Symbol::CombinedArea(combined)) => combined.set_public(
+                    Some(Symbol::CombinedArea(combined)) => set_public(
+                        combined,
                         position,
                         path.ok_or(Error::CombinedSymbolContainsPointOrText(kind))?,
                     ),
-                    Some(Symbol::CombinedLine(combined)) => combined.set_public(
+                    Some(Symbol::CombinedLine(combined)) => set_public(
+                        combined,
                         position,
                         line.ok_or(Error::CombinedLineSymbolContainsNonLine(kind))?,
                     ),
@@ -328,13 +309,11 @@ impl SymbolKind {
     }
 }
 
-impl<S: Shape> CombinedSymbol<S> {
-    /// Point the public component at `position` at `id`. Does nothing if
-    /// there is no public component there.
-    pub(in crate::xml) fn set_public(&mut self, position: usize, id: S::Public) {
-        if let Some(Component::Public(slot)) = self.components.get_mut(position) {
-            *slot = Some(id);
-        }
+/// Points the public component at `position` at `id`. Does nothing if there is
+/// no public component there.
+fn set_public<S: Shape>(combined: &mut CombinedSymbol<S>, position: usize, id: S::Public) {
+    if let Some(Component::Public(slot)) = combined.components.get_mut(position) {
+        *slot = Some(id);
     }
 }
 
@@ -397,12 +376,11 @@ fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -
 
 #[cfg(test)]
 mod tests {
-    use crate::Code;
-    use crate::symbols::AreaSymbol;
-    use crate::symbols::CombinedAreaSymbol;
-    use crate::symbols::Component;
-    use crate::symbols::LineSymbol;
-    use crate::symbols::Symbol;
+    use crate::{
+        Code,
+        symbols::{AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, Symbol},
+    };
+
     #[test]
     fn a_read_combined_symbol_is_a_line_symbol_only_if_it_reaches_only_lines() {
         // As read: a public component is a placeholder until it is resolved, and

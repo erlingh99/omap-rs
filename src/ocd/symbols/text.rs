@@ -20,9 +20,7 @@ use crate::colors::SymbolColor;
 use crate::objects::{HorizontalAlign, MapObject, TextGeometry, TextObject, VerticalAlign};
 use crate::ocd::Result;
 use crate::ocd::units::{length, mm, to_units};
-use crate::symbols::{
-    FramingMode, LineBelow, LineFraming, ShadowFraming, SymbolCommon, SymbolId, TextSymbol,
-};
+use crate::symbols::{Framing, FramingMode, LineBelow, SymbolCommon, SymbolId, TextSymbol};
 use crate::{Code, NonNegativeF64, Omap};
 
 /// Millimetres in a typographic point.
@@ -140,37 +138,37 @@ impl Reader<'_> {
                 VerticalAlign::Baseline
             }
         };
-        symbol.framing_mode = self.framing(code, framing);
+        symbol.framing = self.framing(code, framing);
         (symbol, (horizontal, vertical))
     }
 
-    fn framing(&mut self, code: Code, framing: &FileFraming) -> Option<FramingMode> {
-        match framing.mode {
-            FileFraming::NONE => None,
-            FileFraming::SHADOW => Some(FramingMode::ShadowFraming(ShadowFraming {
-                color: self.color(framing.color),
-                shadow_offset: Coord {
-                    x: mm(framing.offset_x),
-                    y: mm(framing.offset_y),
-                },
-            })),
+    fn framing(&mut self, code: Code, framing: &FileFraming) -> Option<Framing> {
+        let mode = match framing.mode {
+            FileFraming::NONE => return None,
+            FileFraming::SHADOW => FramingMode::Shadow,
             FileFraming::LINE => {
                 // 0 is OCAD 8's default, miter.
                 if ![0, FileFraming::MITER].contains(&framing.line_style) {
                     self.warnings
                         .symbol(code, "the framing line's joins are drawn mitered");
                 }
-                Some(FramingMode::LineFraming(LineFraming {
-                    color: self.color(framing.color),
-                    framing_line_half_width: length(framing.line_width),
-                }))
+                FramingMode::Line
             }
             _ => {
                 self.warnings
                     .symbol(code, "rectangle framing of text was skipped");
-                None
+                return None;
             }
-        }
+        };
+        Some(Framing {
+            mode,
+            color: self.color(framing.color),
+            line_half_width: length(framing.line_width),
+            shadow_offset: Coord {
+                x: mm(framing.offset_x),
+                y: mm(framing.offset_y),
+            },
+        })
     }
 }
 
@@ -379,25 +377,23 @@ impl Writer<'_> {
     fn text_framing(&self, bytes: &mut SymbolBytes, text: &TextSymbol) -> FileFraming {
         let mut written = FileFraming::default();
         // Framing in no color draws nothing, as no framing does.
-        match &text.framing_mode {
-            Some(FramingMode::ShadowFraming(framing)) => {
-                if let Some(color) = self.color(bytes, framing.color) {
-                    written.color = color;
+        if let Some(framing) = &text.framing
+            && let Some(color) = self.color(bytes, framing.color)
+        {
+            written.color = color;
+            match framing.mode {
+                FramingMode::Shadow => {
                     written.mode = FileFraming::SHADOW;
                     written.offset_x = units_i16(framing.shadow_offset.x);
                     written.offset_y = units_i16(framing.shadow_offset.y);
                 }
-            }
-            Some(FramingMode::LineFraming(framing)) => {
-                if let Some(color) = self.color(bytes, framing.color) {
-                    written.color = color;
+                FramingMode::Line => {
                     written.mode = FileFraming::LINE;
                     // Miter joins, as Mapper draws framing and writes it.
                     written.line_style = FileFraming::MITER;
-                    written.line_width = units_u16(framing.framing_line_half_width.get());
+                    written.line_width = units_u16(framing.line_half_width.get());
                 }
             }
-            None => (),
         }
         written
     }

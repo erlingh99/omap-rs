@@ -1,9 +1,11 @@
 use super::symbol::common_accessors;
 use super::{AreaSymbol, LineSymbol};
-use crate::colors::{ColorId, SymbolColor};
-use crate::objects::{AreaObject, LineObject, PointObject};
-use crate::symbols::SymbolCommon;
-use crate::{Code, NonNegativeF64};
+use crate::{
+    Code, NonNegativeF64,
+    colors::{ColorId, SymbolColor},
+    objects::{AreaObject, LineObject, PointObject},
+    symbols::SymbolCommon,
+};
 
 /// An element within a point symbol definition: a symbol of its own, and an
 /// object drawn with it, in mm from the point symbol's origin.
@@ -34,20 +36,6 @@ pub enum Element {
         /// The object rendered by this element.
         object: Box<AreaObject>,
     },
-}
-
-impl Element {
-    pub(crate) fn is_empty(&self) -> bool {
-        match self {
-            Self::Point { symbol, .. } => {
-                symbol.inner_color == SymbolColor::NoColor
-                    && symbol.outer_color == SymbolColor::NoColor
-                    && symbol.elements.is_empty()
-            }
-            Self::Line { object, .. } => object.geometry_is_empty(),
-            Self::Area { object, .. } => object.geometry_is_empty(),
-        }
-    }
 }
 
 /// A point symbol definition.
@@ -120,9 +108,7 @@ impl PointSymbol {
 
     /// Add a graphical element (builder-style).
     pub fn with_element(mut self, element: Element) -> Self {
-        if !element.is_empty() {
-            self.elements.push(element);
-        }
+        self.elements.push(element);
         self
     }
 

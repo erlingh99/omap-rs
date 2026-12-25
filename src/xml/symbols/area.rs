@@ -1,18 +1,17 @@
 //! Area symbols and their fill patterns.
 
-use crate::xml::colors::FileColors;
 use std::str::FromStr;
 
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
-use super::SymbolPosition;
 use crate::NonNegativeF64;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
     AreaSymbol, ClippingOption, FillPattern, PointSymbol, SymbolCommon, SymbolKind,
 };
-use crate::xml::attrs::{parse_attr, try_get_attr_raw};
+use crate::xml::attrs::try_get_attr_raw;
+use crate::xml::colors::FileColors;
 use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
@@ -73,6 +72,8 @@ impl FillPattern {
                     angle,
                     line_spacing,
                     line_offset,
+                    offset_along_line,
+                    clip_options,
                     line_color,
                     line_width,
                     rotatable,
@@ -88,21 +89,7 @@ impl FillPattern {
                 loop {
                     match reader.read_event_into(&mut buf)? {
                         Event::Start(e) if e.local_name().as_ref() == "symbol" => {
-                            let mut sub_common = SymbolCommon::default();
-                            for attr in e.attributes().filter_map(Result::ok) {
-                                match attr.key.local_name().as_ref() {
-                                    "name" => {
-                                        sub_common.name =
-                                            parse_attr(attr).unwrap_or(sub_common.name);
-                                    }
-                                    "code" => {
-                                        sub_common.code =
-                                            crate::xml::attrs::parse_attr_raw(attr.value)
-                                                .unwrap_or_default();
-                                    }
-                                    _ => {}
-                                }
-                            }
+                            let sub_common = SymbolCommon::parse(&e);
                             point = Some(PointSymbol::parse(reader, color_set, sub_common)?);
                         }
                         Event::End(e) if e.local_name().as_ref() == "pattern" => {
@@ -136,12 +123,17 @@ impl FillPattern {
                 angle,
                 line_spacing,
                 line_offset,
+                offset_along_line,
+                clip_options,
                 line_color,
                 line_width,
                 rotatable,
             } => {
                 let mut bs = BytesStart::new("pattern")
                     .with_attributes([("type", "1"), ("angle", angle.to_string().as_str())]);
+                if *clip_options as u8 > 0 {
+                    bs.push_attribute(("no_clipping", (*clip_options as u8).to_string().as_str()));
+                }
                 if *rotatable {
                     bs.push_attribute(("rotatable", "true"));
                 }
@@ -153,7 +145,10 @@ impl FillPattern {
                     "line_offset",
                     line_offset.to_file_value()?.to_string().as_str(),
                 ));
-                bs.push_attribute(("offset_along_line", "0"));
+                bs.push_attribute((
+                    "offset_along_line",
+                    offset_along_line.to_file_value()?.to_string().as_str(),
+                ));
                 bs.push_attribute(("color", line_color.priority(color_set).to_string().as_str()));
                 bs.push_attribute((
                     "line_width",
@@ -196,7 +191,7 @@ impl FillPattern {
                     point_distance.to_file_value()?.to_string().as_str(),
                 ));
                 writer.write_event(Event::Start(bs))?;
-                point.write(writer, color_set, SymbolPosition::Element)?;
+                point.write(writer, color_set)?;
                 writer.write_event(Event::End(BytesEnd::new("pattern")))?;
             }
         }
@@ -263,12 +258,11 @@ impl AreaSymbol {
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
-        position: SymbolPosition,
     ) -> Result<()> {
-        self.common
-            .write_open(writer, SymbolKind::Area.type_id(), position)?;
+        self.common()
+            .write_open(writer, SymbolKind::Area.type_id(), None)?;
         self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+        self.common().write_close(writer)
     }
 
     /// Write the type-specific body, between the halves of the shared

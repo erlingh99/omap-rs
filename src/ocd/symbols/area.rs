@@ -49,6 +49,8 @@ impl Reader<'_> {
                 angle: radians(angle),
                 line_spacing: length(tail.hatch_distance),
                 line_offset: NonNegativeF64::zero(),
+                offset_along_line: NonNegativeF64::zero(),
+                clip_options: ClippingOption::default(),
                 line_color: color,
                 line_width: length(tail.hatch_line_width),
                 rotatable: true,

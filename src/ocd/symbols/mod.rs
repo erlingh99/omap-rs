@@ -27,7 +27,6 @@ use crate::ocd::colors::ColorNumbers;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
 use crate::warning::{Warning, Warnings};
-pub use line::is_dashed;
 pub use point::is_empty;
 use raw::{BaseSymbol, symbol_type};
 pub use write::{WrittenSymbols, write_symbols};
