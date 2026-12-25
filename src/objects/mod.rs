@@ -297,6 +297,50 @@ impl From<LineString> for BezierPath {
     }
 }
 
+/// A path being read from a file, vertex by vertex.
+#[cfg(feature = "ocd")]
+#[derive(Default)]
+pub(crate) struct PathBuilder {
+    last: Option<Coord>,
+    segments: Vec<BezierSegment>,
+    is_dash_point: Vec<bool>,
+}
+
+#[cfg(feature = "ocd")]
+impl PathBuilder {
+    /// Goes straight to `end`, or starts there.
+    pub(crate) fn line_to(&mut self, end: Coord, is_dash_point: bool) {
+        self.segment_to(None, end, is_dash_point);
+    }
+
+    /// Curves to `end`. If nothing is before it, only its end is kept.
+    pub(crate) fn curve_to(&mut self, handles: (Coord, Coord), end: Coord, is_dash_point: bool) {
+        self.segment_to(Some(handles), end, is_dash_point);
+    }
+
+    fn segment_to(&mut self, handles: Option<(Coord, Coord)>, end: Coord, is_dash_point: bool) {
+        if let Some(start) = self.last {
+            self.segments.push(BezierSegment::new(start, handles, end));
+        }
+        self.is_dash_point.push(is_dash_point);
+        self.last = Some(end);
+    }
+
+    /// The path, unless it has no segments.
+    pub(crate) fn finish(mut self) -> Option<BezierPath> {
+        let geometry = BezierString::new(self.segments);
+        // The two ends of a closed path are one vertex.
+        if geometry.is_closed()
+            && let [first, .., last] = self.is_dash_point.as_mut_slice()
+        {
+            *first |= *last;
+            *last = *first;
+        }
+        let path = BezierPath::new(geometry, self.is_dash_point).ok()?;
+        (!path.is_empty()).then_some(path)
+    }
+}
+
 /// An owned flattened path with one dash flag for every coordinate.
 ///
 /// Coordinates are implicit straight-segment starts except for the last,

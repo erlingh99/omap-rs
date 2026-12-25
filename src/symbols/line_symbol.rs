@@ -214,7 +214,7 @@ pub struct MidSymbol {
 }
 
 /// Cap style for line endpoints.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CapStyle {
     /// Flat cap (no extension beyond endpoint).
@@ -229,7 +229,7 @@ pub enum CapStyle {
 }
 
 /// Join style at line vertices.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum JoinStyle {
     /// Bevel join.
@@ -242,7 +242,7 @@ pub enum JoinStyle {
 }
 
 /// Placement of mid symbols relative to the line's dash pattern.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MidSymbolPlacement {
     /// Mid symbols on every dash
@@ -273,7 +273,7 @@ pub enum BorderStyle {
 }
 
 /// A single border line definition alongside the main line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbolBorder {
     /// Border colour.
@@ -287,7 +287,7 @@ pub struct LineSymbolBorder {
 }
 
 /// Dash parameters for a border line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BorderDash {
     /// Length of each dash in mm.
@@ -328,7 +328,7 @@ impl Default for DashStyle {
 }
 
 /// Grouping of dashes in a dash style.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GroupDashes {
     /// Dashes are grouped together.

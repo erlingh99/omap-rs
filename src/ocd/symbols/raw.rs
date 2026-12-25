@@ -1,0 +1,398 @@
+//! Symbol structures as the file lays them out.
+//!
+//! Every symbol starts with a [`BaseSymbol`]. The structure after it depends
+//! on the symbol type; point symbol elements follow that.
+
+use std::io::{Read, Seek};
+
+use binrw::{BinRead as _, BinResult, binrw, binwrite};
+use geo_types::Coord;
+
+use crate::ocd::units::FileCoord;
+
+/// The symbol type values.
+pub mod symbol_type {
+    pub const POINT: u8 = 1;
+    pub const LINE: u8 = 2;
+    pub const AREA: u8 = 3;
+    pub const TEXT: u8 = 4;
+    pub const LINE_TEXT: u8 = 6;
+    pub const RECTANGLE: u8 = 7;
+}
+
+/// The part every symbol starts with.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone)]
+pub struct BaseSymbol {
+    /// The symbol's size in bytes, including what follows the base.
+    pub size: i32,
+    /// 1000 times the symbol number: 203.145 is 203145.
+    pub number: i32,
+    pub symbol_type: u8,
+    pub flags: u8,
+    pub selected: u8,
+    pub status: u8,
+    pub tool: u8,
+    pub course_setting_mode: u8,
+    pub course_setting_type: u8,
+    pub control_description_flags: u8,
+    pub extent: i32,
+    pub file_position: u32,
+    pub unused: [u8; 2],
+    pub color_count: i16,
+    pub colors: [u16; 14],
+    /// The symbol's name, zero-terminated UTF-16.
+    pub description: [u16; 64],
+    /// 22 rows of 22 pixels from the bottom up, each a color of a fixed palette.
+    pub icon: [u8; 484],
+    pub groups: [u16; 64],
+}
+
+impl BaseSymbol {
+    /// Flag: the symbol may be rotated.
+    pub const ROTATABLE: u8 = 0x01;
+    /// Status: the symbol is protected.
+    pub const PROTECTED: u8 = 0x01;
+    /// Status: the symbol is hidden.
+    pub const HIDDEN: u8 = 0x02;
+
+    /// The symbol's name.
+    pub fn name(&self) -> String {
+        let end = self
+            .description
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(self.description.len());
+        String::from_utf16_lossy(&self.description[..end])
+    }
+}
+
+/// What follows the base of a point symbol.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct PointTail {
+    /// The size of the elements, in 8-byte units.
+    pub data_size: u16,
+    pub reserved: u16,
+}
+
+/// What follows the base of a line symbol.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct LineTail {
+    pub line_color: u16,
+    pub line_width: u16,
+    pub line_style: u16,
+    pub distance_from_start: i16,
+    pub distance_to_end: i16,
+    pub main_length: i16,
+    pub end_length: i16,
+    pub main_gap: i16,
+    pub secondary_gap: i16,
+    pub end_gap: i16,
+    pub minimum_symbols: i16,
+    pub primary_symbol_count: i16,
+    pub primary_symbol_distance: i16,
+    pub double_mode: u16,
+    pub double_flags: u16,
+    pub double_fill_color: u16,
+    pub double_left_color: u16,
+    pub double_right_color: u16,
+    pub double_width: i16,
+    pub double_left_width: i16,
+    pub double_right_width: i16,
+    pub double_length: i16,
+    pub double_gap: i16,
+    pub double_background_color: u16,
+    pub reserved_1: [u16; 2],
+    /// Which way the symbols along the line get smaller: 0 for none.
+    pub decrease_mode: u16,
+    /// The size of the last symbol, in percent.
+    pub decrease_symbol_size: i16,
+    /// Whether the distance between the symbols gets smaller too. OCAD's
+    /// documentation says that this disables it, but OCAD Viewer draws it so.
+    pub decrease_distance: u8,
+    /// Whether the lines the symbols are drawn with get thinner too.
+    pub decrease_width: u8,
+    pub framing_color: u16,
+    pub framing_width: i16,
+    pub framing_style: u16,
+    pub primary_data_size: u16,
+    pub secondary_data_size: u16,
+    pub corner_data_size: u16,
+    pub start_data_size: u16,
+    pub end_data_size: u16,
+    /// Which of the point symbols OCAD 11 and later draw: the `USE_*` bits.
+    pub active_symbols: u8,
+    pub reserved_3: u8,
+}
+
+impl LineTail {
+    /// Double line mode: off.
+    pub const DOUBLE_OFF: u16 = 0;
+    /// Double line mode: continuous.
+    pub const DOUBLE_CONTINUOUS: u16 = 1;
+    /// Double line mode: the left border is dashed.
+    pub const DOUBLE_LEFT_DASHED: u16 = 2;
+    /// Double line mode: the borders and the filling are dashed.
+    pub const DOUBLE_ALL_DASHED: u16 = 4;
+
+    /// Active symbol: the end symbol is drawn.
+    pub const USE_END: u8 = 0x01;
+    /// Active symbol: the start symbol is drawn.
+    pub const USE_START: u8 = 0x02;
+    /// Active symbol: the corner symbol is drawn.
+    pub const USE_CORNER: u8 = 0x04;
+    /// Active symbol: the secondary symbol is drawn.
+    pub const USE_SECONDARY: u8 = 0x08;
+
+    /// Double line flag: the filling has a color.
+    pub const DOUBLE_FILL_ON: u16 = 0x01;
+    /// Double line flag: the background color is on.
+    pub const DOUBLE_BACKGROUND_ON: u16 = 0x02;
+}
+
+/// What follows the base of an area symbol.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct AreaTail {
+    /// The number of the line symbol that draws the border.
+    pub border_symbol: i32,
+    pub fill_color: u16,
+    pub hatch_mode: u16,
+    pub hatch_color: u16,
+    pub hatch_line_width: u16,
+    pub hatch_distance: u16,
+    pub hatch_angle_1: i16,
+    pub hatch_angle_2: i16,
+    pub fill_on: u8,
+    pub border_on: u8,
+    pub structure_mode: u8,
+    pub structure_draw: u8,
+    pub structure_width: u16,
+    pub structure_height: u16,
+    pub structure_angle: i16,
+    pub structure_variation_x: u8,
+    pub structure_variation_y: u8,
+    pub structure_minimum_distance: u16,
+    pub reserved: u16,
+    /// The size of the structure's elements, in 8-byte units.
+    pub data_size: u16,
+}
+
+impl AreaTail {
+    /// Hatch mode: no hatching.
+    pub const HATCH_NONE: u16 = 0;
+    /// Hatch mode: two sets of lines.
+    pub const HATCH_CROSS: u16 = 2;
+    /// Structure mode: no structure.
+    pub const STRUCTURE_NONE: u8 = 0;
+    /// Structure mode: every other row shifted by half the width.
+    pub const STRUCTURE_SHIFTED: u8 = 2;
+}
+
+/// A Pascal string of up to `N` bytes, UTF-8 in this version.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone)]
+pub struct PascalString<const N: usize> {
+    pub length: u8,
+    pub data: [u8; N],
+}
+
+impl<const N: usize> Default for PascalString<N> {
+    fn default() -> Self {
+        Self {
+            length: 0,
+            data: [0; N],
+        }
+    }
+}
+
+impl<const N: usize> PascalString<N> {
+    pub fn text(&self) -> String {
+        let length = usize::from(self.length).min(N);
+        String::from_utf8_lossy(&self.data[..length]).into_owned()
+    }
+}
+
+/// Font, color, size, weight, spacing and alignment of text.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct BasicText {
+    pub font_name: PascalString<31>,
+    pub color: u16,
+    /// Tenths of a point.
+    pub font_size: u16,
+    /// 400 normal, 700 bold.
+    pub weight: u16,
+    pub italic: u8,
+    pub charset: u8,
+    /// Percent.
+    pub character_spacing: i16,
+    /// Percent.
+    pub word_spacing: u16,
+    pub alignment: u16,
+}
+
+impl BasicText {
+    pub const HORIZONTAL_MASK: u16 = 0x03;
+    pub const LEFT: u16 = 0x00;
+    pub const CENTER: u16 = 0x01;
+    pub const RIGHT: u16 = 0x02;
+    pub const VERTICAL_MASK: u16 = 0x0c;
+    pub const BOTTOM: u16 = 0x00;
+    pub const MIDDLE: u16 = 0x04;
+    pub const TOP: u16 = 0x08;
+}
+
+/// How text is framed.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct Framing {
+    pub mode: u8,
+    pub line_style: u8,
+    pub point_symbol_on: u8,
+    pub point_symbol_number: u32,
+    pub reserved: [u8; 19],
+    pub border_left: u16,
+    pub border_bottom: u16,
+    pub border_right: u16,
+    pub border_top: u16,
+    pub color: u16,
+    pub line_width: u16,
+    pub font_weight: u16,
+    pub italic: u16,
+    pub offset_x: i16,
+    pub offset_y: i16,
+}
+
+impl Framing {
+    pub const NONE: u8 = 0;
+    pub const SHADOW: u8 = 1;
+    pub const LINE: u8 = 2;
+    /// Framing line style: miter joins.
+    pub const MITER: u8 = 4;
+}
+
+/// What follows the base of a text symbol.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct TextTail {
+    pub basic: BasicText,
+    /// Percent of the font size.
+    pub line_spacing: u16,
+    pub paragraph_spacing: i16,
+    pub indent_first_line: u16,
+    pub indent_other_lines: u16,
+    pub tab_count: u16,
+    pub tabs: [i32; 32],
+    pub line_below_on: u16,
+    pub line_below_color: u16,
+    pub line_below_width: u16,
+    pub line_below_offset: u16,
+    pub reserved: u16,
+    pub framing: Framing,
+}
+
+/// What follows the base of a line text symbol.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct LineTextTail {
+    pub basic: BasicText,
+    pub framing: Framing,
+}
+
+/// What follows the base of a rectangle symbol.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default)]
+pub struct RectangleTail {
+    pub line_color: u16,
+    pub line_width: u16,
+    pub corner_radius: u16,
+    pub grid_flags: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+    pub reserved_1: [u16; 2],
+    pub unnumbered_cells: u16,
+    pub unnumbered_text: PascalString<3>,
+    pub line_style: u16,
+    pub reserved_2: [u8; 32],
+    pub reserved_3: u16,
+    /// Tenths of a point, as in text symbols.
+    pub font_size: u16,
+    pub reserved_4: [u16; 4],
+}
+
+impl RectangleTail {
+    /// Grid flag: the rectangle has a grid.
+    pub const GRID_ON: u16 = 0x01;
+}
+
+/// A point symbol element's header; its coordinates follow it.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ElementHeader {
+    pub element_type: u16,
+    pub flags: u16,
+    pub color: u16,
+    pub line_width: i16,
+    pub diameter: i16,
+    pub coord_count: u16,
+    pub reserved: [u8; 4],
+}
+
+impl ElementHeader {
+    pub const LINE: u16 = 1;
+    pub const AREA: u16 = 2;
+    pub const CIRCLE: u16 = 3;
+    pub const DOT: u16 = 4;
+}
+
+/// A point symbol element: a dot, circle, line or area of one color.
+#[binwrite]
+#[brw(little)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Element {
+    pub header: ElementHeader,
+    pub coords: Vec<FileCoord>,
+}
+
+impl Element {
+    /// Where a dot or circle is.
+    pub fn position(&self) -> Coord {
+        self.coords
+            .first()
+            .map_or_else(Coord::zero, |at| at.coord())
+    }
+}
+
+/// Read elements taking up `data_size` 8-byte units.
+pub fn read_elements<R: Read + Seek>(reader: &mut R, data_size: u16) -> BinResult<Vec<Element>> {
+    let mut elements = Vec::new();
+    let mut remaining = usize::from(data_size);
+    while remaining >= 2 {
+        let header = ElementHeader::read_le(reader)?;
+        let count = usize::from(header.coord_count).min(remaining - 2);
+        let coords = (0..count)
+            .map(|_| FileCoord::read_le(reader))
+            .collect::<BinResult<Vec<_>>>()?;
+        remaining -= 2 + count;
+        elements.push(Element { header, coords });
+    }
+    // Skip whatever a damaged size leaves over.
+    reader.seek(std::io::SeekFrom::Current(
+        i64::try_from(remaining * 8).unwrap_or(0),
+    ))?;
+    Ok(elements)
+}

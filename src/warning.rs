@@ -67,3 +67,10 @@ impl Warnings {
         self.0.into_iter().collect()
     }
 }
+
+#[cfg(feature = "ocd")]
+impl Warnings {
+    pub(crate) fn symbol(&mut self, code: Code, issue: &'static str) {
+        self.add(Warning::Symbol { code, issue });
+    }
+}

@@ -14,9 +14,12 @@
 mod colors;
 mod error;
 mod file;
+mod geometry;
 mod georef;
 mod strings;
+mod symbols;
 mod templates;
+mod units;
 mod view;
 
 pub use crate::format::{Reading, Warning};
@@ -35,8 +38,8 @@ const SYMBOL_SET_NAME: &str = "OCD";
 /// The scale a map gets when its file does not state one.
 const DEFAULT_SCALE: NonZeroU32 = NonZeroU32::new(15_000).expect("15000 is not zero");
 
-/// Read a map in the OCAD format, versions 12 or 2018. Its symbols and
-/// objects are not read yet.
+/// Read a map in the OCAD format, versions 12 or 2018. Its objects are not read
+/// yet.
 ///
 /// # Errors
 ///
@@ -49,7 +52,8 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     let mut warnings = Warnings::default();
 
     let strings = strings::read_strings(&file, &mut warnings)?;
-    let (colors, _) = colors::read_colors(&strings);
+    let (colors, color_numbers) = colors::read_colors(&strings);
+    let (symbols, _) = symbols::read_symbols(&file, &color_numbers, &mut warnings)?;
 
     let (geo_referencing, grid_spacing) =
         georef::read_georef(&strings, DEFAULT_SCALE, &mut warnings);
@@ -58,6 +62,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     map.notes = view::read_notes(&strings);
     map.geo_referencing = geo_referencing;
     map.color_set = colors;
+    map.symbol_set = symbols;
     map.symbol_set.name = SYMBOL_SET_NAME.to_owned();
     map.templates = templates::read_templates(&strings, &mut warnings);
     map.view = view::read_view(&strings, grid_spacing);

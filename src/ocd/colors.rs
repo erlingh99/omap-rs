@@ -14,6 +14,7 @@ use crate::colors::{
     SpotColorId, SymbolColor,
 };
 use crate::ocd::strings::{self, ParameterString, kind};
+use crate::warning::{Warning, Warnings};
 use crate::{NonNegativeF64, UnitF64};
 
 /// The name Mapper and OCAD give the registration color.
@@ -27,7 +28,17 @@ const CMYK_TOLERANCE: f64 = 0.005;
 #[derive(Debug, Default)]
 pub struct ColorNumbers(HashMap<i32, SymbolColor>);
 
-impl ColorNumbers {}
+impl ColorNumbers {
+    /// The color `number` names. A number the file does not define is no
+    /// color, and is reported once.
+    pub fn get(&self, number: i32, warnings: &mut Warnings) -> SymbolColor {
+        if let Some(color) = self.0.get(&number) {
+            return *color;
+        }
+        warnings.add(Warning::UnknownColor(number));
+        SymbolColor::NoColor
+    }
+}
 
 /// Read the color set from the file's parameter strings.
 pub fn read_colors(strings: &[ParameterString]) -> (ColorSet, ColorNumbers) {
