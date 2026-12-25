@@ -11,7 +11,7 @@ use crate::symbols::{
 };
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
-use crate::xml::units::{from_file_value, to_file_coords, to_file_value};
+use crate::xml::units::{from_file_coords, to_file_coords, to_file_value};
 use crate::xml::{Error, Result, Section};
 
 impl TextSymbol {
@@ -87,14 +87,14 @@ impl TextSymbol {
                                 })
                             }
                             2 => {
-                                let sx = try_get_attr_raw(&e, "shadow_x_offset")?.unwrap_or(0);
-                                let sy = try_get_attr_raw(&e, "shadow_y_offset")?.unwrap_or(0);
+                                // y down in the file, like the objects' coordinates.
+                                let offset = Coord {
+                                    x: try_get_attr_raw(&e, "shadow_x_offset")?.unwrap_or(0),
+                                    y: try_get_attr_raw(&e, "shadow_y_offset")?.unwrap_or(0),
+                                };
                                 FramingMode::ShadowFraming(ShadowFraming {
                                     color: framing_color,
-                                    shadow_offset: Coord {
-                                        x: from_file_value(sx),
-                                        y: from_file_value(sy),
-                                    },
+                                    shadow_offset: from_file_coords(offset),
                                 })
                             }
                             _ => FramingMode::NoFraming,
