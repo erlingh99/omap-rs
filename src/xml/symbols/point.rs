@@ -16,15 +16,15 @@ impl Element {
         Tag::new("element").content(writer, |writer| match self {
             Self::Point { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)
+                object.write(writer, None)
             }
             Self::Line { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)
+                object.write(writer, None)
             }
             Self::Area { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)
+                object.write(writer, None)
             }
         })
     }
