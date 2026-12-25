@@ -49,11 +49,11 @@ pub enum Warning {
 }
 
 /// The warnings collected while reading or writing one map, each only once.
-#[cfg(feature = "xml")]
+#[cfg(any(feature = "ocd", feature = "xml"))]
 #[derive(Debug, Default)]
 pub(crate) struct Warnings(indexmap::IndexSet<Warning>);
 
-#[cfg(feature = "xml")]
+#[cfg(any(feature = "ocd", feature = "xml"))]
 impl Warnings {
     pub(crate) fn add(&mut self, warning: Warning) {
         self.0.insert(warning);

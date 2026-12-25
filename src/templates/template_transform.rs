@@ -11,7 +11,7 @@ use crate::{
 pub struct Matrix3x3(pub [f64; 9]);
 
 /// The `<transformations>` block for a non-georeferenced template.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransformations {
     /// Adjustment state.
@@ -31,10 +31,11 @@ pub struct TemplateTransformations {
 }
 
 /// Whether the adjustment is applied, dirty, or neither.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AdjustmentState {
     /// No adjustment has been applied.
+    #[default]
     NoAdjustment,
     /// Adjustment successfully applied (`adjusted="true"`).
     Adjusted,
