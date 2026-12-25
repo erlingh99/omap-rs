@@ -21,7 +21,7 @@ pub use ids::{
 };
 pub use line_symbol::{
     BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
-    MidSymbolPlacement, MidSymbolStyle,
+    MidSymbolPlacement, MidSymbolStyle, SwitchedOffSymbols,
 };
 pub use point_symbol::{Element, PointSymbol};
 pub use symbol::{Symbol, SymbolCommon};

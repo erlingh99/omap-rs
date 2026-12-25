@@ -55,6 +55,13 @@ fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
     if line.second_mid_symbol.is_some() {
         issues.push("the second mid symbol was left out");
     }
+    if line
+        .switched_off
+        .as_ref()
+        .is_some_and(|off| !off.is_empty())
+    {
+        issues.push("point symbols that are switched off were left out");
+    }
     issues
 }
 

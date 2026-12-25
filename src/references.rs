@@ -22,7 +22,8 @@ use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor}
 use crate::objects::MapObject;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CombinedSymbol, Component, Element, FillPattern,
-    LineSymbol, PointSymbol, Shape, Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol,
+    LineSymbol, PointSymbol, Shape, SwitchedOffSymbols, Symbol, SymbolId, SymbolKey, SymbolSet,
+    TextSymbol,
 };
 
 /// A color or symbol a value refers to.
@@ -228,6 +229,7 @@ impl References for LineSymbol {
         self.second_mid_symbol.references(visit);
         self.end_symbol.references(visit);
         self.dash_symbol.references(visit);
+        self.switched_off.references(visit);
     }
 
     fn prune(&mut self, live: &Live) {
@@ -238,6 +240,23 @@ impl References for LineSymbol {
         self.mid_symbol.prune(live);
         self.second_mid_symbol.prune(live);
         self.dash_symbol.prune(live);
+        self.switched_off.prune(live);
+    }
+}
+
+impl References for SwitchedOffSymbols {
+    fn references(&self, visit: &mut impl FnMut(Reference)) {
+        self.start.references(visit);
+        self.second_mid.references(visit);
+        self.end.references(visit);
+        self.dash.references(visit);
+    }
+
+    fn prune(&mut self, live: &Live) {
+        self.start.prune(live);
+        self.second_mid.prune(live);
+        self.end.prune(live);
+        self.dash.prune(live);
     }
 }
 
@@ -416,8 +435,8 @@ mod tests {
         symbols::{
             AreaOrLineSymbol, AreaSymbol, BorderStyle, ClippingOption, CombinedAreaSymbol,
             Component, Element, FillPattern, Framing, FramingMode, LineBelow, LineSymbol,
-            LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId, Symbol, SymbolSet,
-            TextSymbol,
+            LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId, SwitchedOffSymbols, Symbol,
+            SymbolSet, TextSymbol,
         },
     };
 
@@ -483,7 +502,7 @@ mod tests {
         point
     }
 
-    /// A line symbol with every reference set: 3 colors and 4 points.
+    /// A line symbol with every reference set: 3 colors and 9 points.
     fn line(gone: &Gone) -> LineSymbol {
         let border = || LineSymbolBorder {
             color: color(gone),
@@ -501,6 +520,13 @@ mod tests {
         line.end_symbol = Some(Box::new(point(gone)));
         line.mid_symbol = Some(Box::new(point(gone)));
         line.dash_symbol = Some(Box::new(point(gone)));
+        line.second_mid_symbol = Some(Box::new(point(gone)));
+        line.switched_off = Some(Box::new(SwitchedOffSymbols {
+            start: Some(point(gone)),
+            second_mid: Some(point(gone)),
+            end: Some(point(gone)),
+            dash: Some(point(gone)),
+        }));
         line
     }
 
@@ -585,7 +611,7 @@ mod tests {
         let gone = gone();
         let live = &gone.live;
         let point_refs = 4;
-        let line_refs = 3 + 4 * point_refs;
+        let line_refs = 3 + 9 * point_refs;
         let area_refs = 2 + point_refs;
 
         assert_prunes_all(Symbol::Point(Box::new(point(&gone))), live, point_refs);

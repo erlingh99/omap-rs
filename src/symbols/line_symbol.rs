@@ -27,6 +27,9 @@ pub struct LineSymbol {
     /// Optional point symbol placed on dash points.
     pub dash_symbol: Option<Box<PointSymbol>>,
 
+    /// Point symbols that are switched off.
+    pub switched_off: Option<Box<SwitchedOffSymbols>>,
+
     /// How to place the mid symbol. Has no effect without one.
     pub mid_symbol_style: MidSymbolStyle,
     /// Whether to leave out the dash symbol at the line ends.
@@ -76,6 +79,7 @@ impl LineSymbol {
             second_mid_symbol: None,
             end_symbol: None,
             dash_symbol: None,
+            switched_off: None,
             color: SymbolColor::NoColor,
             line_width: NonNegativeF64::default(),
             minimum_length: NonNegativeF64::default(),
@@ -174,6 +178,28 @@ impl LineSymbol {
     /// symbols' included.
     pub fn colors(&self) -> Vec<ColorId> {
         crate::references::own_colors(self)
+    }
+}
+
+/// Point symbols of a line that it does not draw, but keeps to be switched on
+/// again. To do so, move one to the field of the [`LineSymbol`].
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SwitchedOffSymbols {
+    /// For [`LineSymbol::start_symbol`].
+    pub start: Option<PointSymbol>,
+    /// For [`LineSymbol::second_mid_symbol`].
+    pub second_mid: Option<PointSymbol>,
+    /// For [`LineSymbol::end_symbol`].
+    pub end: Option<PointSymbol>,
+    /// For [`LineSymbol::dash_symbol`].
+    pub dash: Option<PointSymbol>,
+}
+
+impl SwitchedOffSymbols {
+    /// Whether nothing is switched off.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 }
 

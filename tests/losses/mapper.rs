@@ -2,7 +2,7 @@
 
 use omap::geo_types::LineString;
 use omap::objects::{BezierPath, LineObject, MapObject, VertexMarks};
-use omap::symbols::{LineSymbol, PointSymbol};
+use omap::symbols::{LineSymbol, PointSymbol, SwitchedOffSymbols};
 use omap::{Code, Omap};
 
 use crate::{add, assert_warns, code, empty_map, symbol_through, through};
@@ -27,6 +27,19 @@ fn a_second_mid_symbol_is_left_out() {
         &empty_map(),
     );
     assert_warns(&warnings, &["the second mid symbol was left out"]);
+    assert_eq!(read, line.into());
+}
+
+#[test]
+fn point_symbols_that_are_switched_off_are_left_out() {
+    let line = LineSymbol::new(code(), "line");
+    let mut off = line.clone();
+    off.switched_off = Some(Box::new(SwitchedOffSymbols {
+        end: Some(point()),
+        ..SwitchedOffSymbols::default()
+    }));
+    let (read, warnings) = symbol_through("omap", off, &empty_map());
+    assert_warns(&warnings, &["switched off were left out"]);
     assert_eq!(read, line.into());
 }
 

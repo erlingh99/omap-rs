@@ -8,7 +8,7 @@ use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbolPlacement,
-    MidSymbolStyle, PointSymbol, Symbol, TextSymbol,
+    MidSymbolStyle, PointSymbol, SwitchedOffSymbols, Symbol, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -727,20 +727,44 @@ fn read_warnings(bytes: &[u8]) -> (Omap, Vec<String>) {
 }
 
 #[test]
-fn a_point_symbol_that_is_switched_off_is_left_out() {
-    let has_start = |map: &Omap| match map.symbol_set.values().next() {
-        Some(Symbol::Line(line)) => line.start_symbol.is_some(),
+fn a_point_symbol_that_is_switched_off_stays_off() {
+    let line = |map: &Omap| match map.symbol_set.values().next() {
+        Some(Symbol::Line(line)) => (**line).clone(),
         _ => panic!("no line symbol"),
     };
     let mut file = line_file();
     let (map, warnings) = read_warnings(&file.bytes);
     assert_warns(&warnings, &[]);
-    assert!(has_start(&map));
+    let start = line(&map).start_symbol.expect("is on");
 
     file.bytes[file.active_symbols] = 0;
     let (map, warnings) = read_warnings(&file.bytes);
-    assert_warns(&warnings, &["switched off"]);
-    assert!(!has_start(&map));
+    assert_warns(&warnings, &[]);
+    let off = line(&map);
+    assert_eq!(off.start_symbol, None);
+    let switched_off = off.switched_off.as_ref().expect("is kept");
+    assert_eq!(switched_off.start.as_ref(), Some(&*start));
+
+    let (map, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    assert_eq!(line(&map), off);
+}
+
+#[test]
+fn every_place_for_a_point_symbol_can_be_switched_off() {
+    let (map, black) = map();
+    let mut line = LineSymbol::new(code(), "line").with_mid_symbol(dot(black, 0.9), in_gaps());
+    line.switched_off = Some(Box::new(SwitchedOffSymbols {
+        start: Some(dot(black, 0.1)),
+        second_mid: Some(dot(black, 0.2)),
+        end: Some(dot(black, 0.3)),
+        dash: Some(dot(black, 0.4)),
+    }));
+    assert_kept(line.clone(), &map);
+
+    let line = line.with_start_symbol(dot(black, 0.8));
+    let (_, warnings) = line_through_ocad(line, &map);
+    assert_warns(&warnings, &["another is on in its place"]);
 }
 
 /// The marks of the vertices of the first object, a line.
