@@ -2,7 +2,7 @@ use crate::{Transformable, geo_referencing::try_transform_all};
 
 use geo_types::{Coord, Polygon};
 
-use super::{BezierPath, FlattenedPath, ObjectTags, Tags};
+use super::{BezierPath, FlattenedPath, ObjectExtras};
 use crate::{Error, NonNegativeF64, Result, symbols::AreaPathSymbolId, utils::LocalTransform};
 
 /// A polygon whose exterior and interior rings retain straight and cubic
@@ -267,9 +267,9 @@ impl PatternRotation {
 pub struct AreaObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectTags::is_empty")
+        serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) tags: ObjectTags,
+    pub(crate) extras: ObjectExtras,
     /// The fill-pattern rotation and origin.
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
@@ -282,22 +282,14 @@ impl AreaObject {
     /// Create an area object from a Bézier or `geo_types` polygon.
     pub fn new(symbol: Option<AreaPathSymbolId>, geometry: impl Into<BezierPolygon>) -> Self {
         Self {
-            tags: ObjectTags::default(),
+            extras: ObjectExtras::default(),
             pattern_rotation: PatternRotation::default(),
             symbol,
             geometry: geometry.into(),
         }
     }
 
-    /// The tags associated with the object.
-    pub fn tags(&self) -> &Tags {
-        self.tags.get()
-    }
-
-    /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut Tags {
-        self.tags.get_mut()
-    }
+    extras_accessors!();
 
     /// The geometry flattened into straight segments.
     ///

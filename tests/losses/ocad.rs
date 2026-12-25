@@ -691,6 +691,23 @@ fn what_templates_lose_is_reported() {
     assert_warns(&through("ocd", &map).1, &expected);
 }
 
+#[test]
+fn a_hidden_object_stays_hidden() {
+    let mut map = map().0;
+    for is_hidden in [true, false] {
+        let mut point = PointObject::new(None, Point::new(0., 0.));
+        point.set_hidden(is_hidden);
+        add(&mut map, point);
+    }
+    let (map, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    let hidden: Vec<_> = map
+        .iter_all_objects()
+        .map(|object| object.is_hidden())
+        .collect();
+    assert_eq!(hidden, [true, false]);
+}
+
 /// Where a file with one line has what the tests change.
 struct LineFile {
     bytes: Vec<u8>,

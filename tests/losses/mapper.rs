@@ -1,7 +1,7 @@
 //! What Mapper has no place for is reported when a map is written for it.
 
-use omap::geo_types::LineString;
-use omap::objects::{BezierPath, LineObject, MapObject, VertexMarks};
+use omap::geo_types::{LineString, Point};
+use omap::objects::{BezierPath, LineObject, MapObject, PointObject, VertexMarks};
 use omap::symbols::{LineSymbol, PointSymbol, SwitchedOffSymbols};
 use omap::{Code, Omap};
 
@@ -12,6 +12,16 @@ fn map_with(object: impl Into<MapObject>) -> Omap {
     let mut map = empty_map();
     add(&mut map, object);
     map
+}
+
+#[test]
+fn a_hidden_object_becomes_visible() {
+    let mut object = PointObject::new(None, Point::new(0., 0.));
+    object.set_hidden(true);
+    let (map, warnings) = through("omap", &map_with(object));
+    assert_warns(&warnings, &["cannot hide a single object"]);
+    let object = map.iter_all_objects().next().expect("is kept");
+    assert!(!object.is_hidden());
 }
 
 fn point() -> PointSymbol {

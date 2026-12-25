@@ -1,6 +1,6 @@
 use crate::{
     NonNegativeF64, Result,
-    objects::{ObjectTags, Tags},
+    objects::ObjectExtras,
     symbols::TextSymbolId,
     utils::{LocalTransform, TextMirror},
 };
@@ -103,9 +103,9 @@ impl VerticalAlign {
 pub struct TextObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectTags::is_empty")
+        serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) tags: ObjectTags,
+    pub(crate) extras: ObjectExtras,
     /// Weak reference to the text symbol used to render this object.
     pub symbol: Option<TextSymbolId>,
     /// Where the object is, in mm of paper.
@@ -128,7 +128,7 @@ impl TextObject {
         text: impl Into<String>,
     ) -> Self {
         Self {
-            tags: ObjectTags::default(),
+            extras: ObjectExtras::default(),
             symbol,
             geometry,
             text: text.into(),
@@ -138,15 +138,7 @@ impl TextObject {
         }
     }
 
-    /// The tags associated with the object.
-    pub fn tags(&self) -> &Tags {
-        self.tags.get()
-    }
-
-    /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut Tags {
-        self.tags.get_mut()
-    }
+    extras_accessors!();
 
     /// Turns the text with a transform around its anchor. If mirrored, it stays
     /// readable, and its alignment changes to keep it on the mirrored side.

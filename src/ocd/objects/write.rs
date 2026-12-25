@@ -117,7 +117,12 @@ pub fn write_objects(
             if written.is_empty() {
                 warnings.map("lines, areas and texts without any geometry were left out");
             }
-            items.extend(written);
+            for (mut entry, bytes) in written {
+                if object.is_hidden() {
+                    entry.status = ObjectIndexEntry::HIDDEN;
+                }
+                items.push((entry, bytes));
+            }
         }
     }
     Ok(items)

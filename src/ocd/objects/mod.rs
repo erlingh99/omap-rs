@@ -153,9 +153,6 @@ pub fn read_objects(
         if object.coords.iter().any(|coord| coord.has_virtual_gap()) {
             warnings.map("gaps made in single lines and borders of areas are not supported; they are drawn closed");
         }
-        if entry.status == ObjectIndexEntry::HIDDEN {
-            warnings.map("hidden objects are read as visible");
-        }
         if entry.layer > 0 {
             warnings.map("the layers that objects were imported from are not supported");
         }
@@ -165,7 +162,11 @@ pub fn read_objects(
             warnings,
             index,
         };
-        objects.extend(reader.map_objects(object));
+        let mut read = reader.map_objects(object);
+        for object in &mut read {
+            object.set_hidden(entry.status == ObjectIndexEntry::HIDDEN);
+        }
+        objects.extend(read);
     }
     Ok(objects)
 }

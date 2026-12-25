@@ -6,7 +6,7 @@ use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
 use super::{parse_tags, write_tags};
-use crate::objects::{ObjectTags, PointObject};
+use crate::objects::{ObjectExtras, PointObject};
 use crate::symbols::{PointSymbolId, SymbolSet};
 use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::xml::{CoordinateComponent, Error, Result, Section};
@@ -64,7 +64,7 @@ impl PointObject {
         symbol: Option<PointSymbolId>,
         rotation: f64,
     ) -> Result<Self> {
-        let mut tags = ObjectTags::default();
+        let mut extras = ObjectExtras::default();
         let mut point = None;
         let mut buf = Vec::new();
         loop {
@@ -76,7 +76,7 @@ impl PointObject {
                 }
                 Event::Start(bytes_start) => {
                     if matches!(bytes_start.local_name().as_ref(), "tags") {
-                        tags = parse_tags(reader)?;
+                        parse_tags(reader, &mut extras)?;
                     }
                 }
                 Event::Text(bytes_text) => {
@@ -103,7 +103,7 @@ impl PointObject {
             }
         }
         Ok(Self {
-            tags,
+            extras,
             rotation,
             symbol,
             geometry: point.ok_or(Error::MissingObjectGeometry(ObjectKind::Point))?,

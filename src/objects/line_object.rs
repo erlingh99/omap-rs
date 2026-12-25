@@ -2,7 +2,7 @@ use crate::{Transformable, geo_referencing::try_transform_all};
 
 use geo_types::Coord;
 
-use super::{BezierPath, FlattenedPath, ObjectTags, PatternRotation, Tags};
+use super::{BezierPath, FlattenedPath, ObjectExtras, PatternRotation};
 use crate::{NonNegativeF64, Result, symbols::LinePathSymbolId, utils::LocalTransform};
 
 /// The paths of a line object. Nearly every line has exactly one, but a file can
@@ -95,9 +95,9 @@ impl Transformable for BezierPaths {
 pub struct LineObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectTags::is_empty")
+        serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) tags: ObjectTags,
+    pub(crate) extras: ObjectExtras,
     /// The line or combined-line symbol used to render this object.
     pub symbol: Option<LinePathSymbolId>,
     /// Where the object is, in mm of paper.
@@ -111,22 +111,14 @@ impl LineObject {
     /// To give it several paths, collect them into [`BezierPaths`].
     pub fn new(symbol: Option<LinePathSymbolId>, geometry: impl Into<BezierPaths>) -> Self {
         Self {
-            tags: ObjectTags::default(),
+            extras: ObjectExtras::default(),
             symbol,
             geometry: geometry.into(),
             pattern_rotation: None,
         }
     }
 
-    /// The tags associated with the object.
-    pub fn tags(&self) -> &Tags {
-        self.tags.get()
-    }
-
-    /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut Tags {
-        self.tags.get_mut()
-    }
+    extras_accessors!();
 
     /// The rotation and origin of a fill pattern. The format has them on lines
     /// too, where they have no effect.

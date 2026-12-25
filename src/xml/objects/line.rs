@@ -7,7 +7,7 @@ use super::{
     add_file_coords, parse_file_coords, parse_tags, paths_from_file_coords, write_file_coords,
     write_tags,
 };
-use crate::objects::{LineObject, ObjectTags, PatternRotation};
+use crate::objects::{LineObject, ObjectExtras, PatternRotation};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::{Error, Result, Section};
@@ -59,7 +59,7 @@ impl LineObject {
         reader: &mut Reader<R>,
         symbol: Option<LinePathSymbolId>,
     ) -> Result<Self> {
-        let mut tags = ObjectTags::default();
+        let mut extras = ObjectExtras::default();
         let mut pattern_rotation = PatternRotation::default();
         let mut file_coords = Vec::new();
         let mut buf = Vec::new();
@@ -74,7 +74,7 @@ impl LineObject {
                             .unwrap_or(0);
                         file_coords.reserve(count);
                     }
-                    "tags" => tags = parse_tags(reader)?,
+                    "tags" => parse_tags(reader, &mut extras)?,
                     _ => pattern_rotation.parse(&start)?,
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
@@ -85,7 +85,7 @@ impl LineObject {
         }
 
         let mut line = Self {
-            tags,
+            extras,
             symbol,
             geometry: paths_from_file_coords(&file_coords).into_iter().collect(),
             pattern_rotation: None,

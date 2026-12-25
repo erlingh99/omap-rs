@@ -21,6 +21,9 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         if geometry_is_empty(object) {
             warnings.map("lines, areas and texts without any geometry were left out");
         }
+        if object.is_hidden() {
+            warnings.map("Mapper cannot hide a single object; those hidden were written visible");
+        }
         if paths(object)
             .iter()
             .any(|path| path.vertex_marks().iter().any(|marks| marks.is_single()))

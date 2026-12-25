@@ -8,7 +8,7 @@ use super::{
     FileCoord, add_file_coords, parse_file_coords, parse_tags, paths_from_file_coords,
     write_file_coords, write_tags,
 };
-use crate::objects::{AreaObject, BezierPolygon, ObjectTags, PatternRotation};
+use crate::objects::{AreaObject, BezierPolygon, ObjectExtras, PatternRotation};
 use crate::symbols::{AreaPathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::units::{from_file_coords, to_file_coords};
@@ -96,7 +96,7 @@ impl AreaObject {
         reader: &mut Reader<R>,
         symbol: Option<AreaPathSymbolId>,
     ) -> Result<Self> {
-        let mut tags = ObjectTags::default();
+        let mut extras = ObjectExtras::default();
         let mut pattern_rotation = PatternRotation::default();
         let mut file_coords = Vec::new();
         let mut buf = Vec::new();
@@ -111,7 +111,7 @@ impl AreaObject {
                             .unwrap_or(0);
                         file_coords.reserve(count);
                     }
-                    "tags" => tags = parse_tags(reader)?,
+                    "tags" => parse_tags(reader, &mut extras)?,
                     _ => pattern_rotation.parse(&start)?,
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
@@ -122,7 +122,7 @@ impl AreaObject {
         }
 
         Ok(Self {
-            tags,
+            extras,
             pattern_rotation,
             symbol,
             geometry: bezier_polygon_from_file_coords(&file_coords)

@@ -1,3 +1,28 @@
+/// The accessors of an object's `extras` field.
+macro_rules! extras_accessors {
+    () => {
+        /// The tags associated with the object.
+        pub fn tags(&self) -> &$crate::objects::Tags {
+            &self.extras.get().tags
+        }
+
+        /// Mutably access the tags, allocating the map on first use.
+        pub fn tags_mut(&mut self) -> &mut $crate::objects::Tags {
+            &mut self.extras.get_mut().tags
+        }
+
+        /// Whether this object is hidden, whatever its symbol. An object is
+        /// also not drawn if its symbol is hidden, which this does not tell.
+        pub fn is_hidden(&self) -> bool {
+            self.extras.get().is_hidden
+        }
+
+        /// Hides this object, or shows it again.
+        pub fn set_hidden(&mut self, is_hidden: bool) {
+            self.extras.set_hidden(is_hidden);
+        }
+    };
+}
 mod area_object;
 mod line_object;
 mod point_object;
@@ -607,21 +632,36 @@ fn join_seam(marks: &mut [VertexMarks]) {
     }
 }
 
-/// The tags of an object. Boxed, as most objects have none.
+/// What few objects have.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub(crate) struct Extras {
+    pub(crate) tags: Tags,
+    pub(crate) is_hidden: bool,
+}
+
+/// The [`Extras`] of an object. Boxed, as most objects have none.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub(crate) struct ObjectTags(pub(crate) Option<Box<Tags>>);
+pub(crate) struct ObjectExtras(Option<Box<Extras>>);
 
-impl ObjectTags {
-    fn get(&self) -> &Tags {
-        static EMPTY: std::sync::LazyLock<Tags> = std::sync::LazyLock::new(Tags::default);
-        self.0.as_deref().unwrap_or(&EMPTY)
+impl ObjectExtras {
+    pub(crate) fn get(&self) -> &Extras {
+        static NONE: std::sync::LazyLock<Extras> = std::sync::LazyLock::new(Extras::default);
+        self.0.as_deref().unwrap_or(&NONE)
     }
 
-    /// Allocates the tags on first use.
-    fn get_mut(&mut self) -> &mut Tags {
+    /// Allocates the extras on first use.
+    pub(crate) fn get_mut(&mut self) -> &mut Extras {
         self.0.get_or_insert_with(Box::default)
+    }
+
+    fn set_hidden(&mut self, is_hidden: bool) {
+        if self.get().is_hidden != is_hidden {
+            self.get_mut().is_hidden = is_hidden;
+        }
     }
 
     #[cfg_attr(
@@ -629,12 +669,12 @@ impl ObjectTags {
         expect(dead_code, reason = "only skips a field")
     )]
     fn is_empty(&self) -> bool {
-        self.get().is_empty()
+        *self.get() == Extras::default()
     }
 }
 
-/// No tags are equal to an empty list of them.
-impl PartialEq for ObjectTags {
+/// No extras are equal to ones with nothing in them.
+impl PartialEq for ObjectExtras {
     fn eq(&self, other: &Self) -> bool {
         self.get() == other.get()
     }
@@ -659,12 +699,17 @@ mod tests {
     }
 
     #[test]
-    fn no_tags_are_equal_to_removed_ones() {
+    fn extras_that_are_removed_are_equal_to_none() {
         let object = PointObject::new(None, geo_types::Point::new(0., 0.));
         let mut changed = object.clone();
         let _old = changed.tags_mut().insert("key".to_owned(), String::new());
         assert_ne!(changed, object);
         changed.tags_mut().clear();
+        assert_eq!(changed, object);
+
+        changed.set_hidden(true);
+        assert_ne!(changed, object);
+        changed.set_hidden(false);
         assert_eq!(changed, object);
     }
 

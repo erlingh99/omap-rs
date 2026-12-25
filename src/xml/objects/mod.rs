@@ -11,7 +11,7 @@ use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
 use crate::objects::{
-    BezierPath, BezierSegment, BezierString, MapObject, ObjectTags, Tags, VertexMarks,
+    BezierPath, BezierSegment, BezierString, MapObject, ObjectExtras, Tags, VertexMarks,
 };
 use crate::xml::attrs::try_get_attr;
 use crate::xml::read_text;
@@ -197,7 +197,11 @@ fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
     Ok(())
 }
 
-fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<ObjectTags> {
+/// Reads the tags of an object into its `extras`.
+fn parse_tags<R: std::io::BufRead>(
+    reader: &mut Reader<R>,
+    extras: &mut ObjectExtras,
+) -> Result<()> {
     let mut buf = Vec::new();
 
     let mut tags = Tags::default();
@@ -219,7 +223,10 @@ fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<ObjectTags>
             _ => (),
         }
     }
-    Ok(ObjectTags((!tags.is_empty()).then(|| Box::new(tags))))
+    if !tags.is_empty() {
+        extras.get_mut().tags = tags;
+    }
+    Ok(())
 }
 
 fn write_tags<W: std::io::Write>(writer: &mut Writer<W>, tags: &Tags) -> Result<()> {

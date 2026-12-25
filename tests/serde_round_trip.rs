@@ -149,6 +149,22 @@ fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn hidden_objects_and_tags_survive() -> TestResult {
+    let mut map = sample_map()?;
+    let object = map.iter_all_objects_mut().next().expect("has an object");
+    object.set_hidden(true);
+    let _old = object
+        .tags_mut()
+        .insert("key".to_owned(), "value".to_owned());
+
+    let json = serde_json::to_string(&map).expect("serialize");
+    let restored: Omap = serde_json::from_str(&json).expect("deserialize");
+
+    assert!(map.iter_all_objects().eq(restored.iter_all_objects()));
+    Ok(())
+}
+
 /// A handle carries its own slot generation, so the handle you held before a
 /// round trip must still resolve afterwards — not merely some handle at the
 /// same index.

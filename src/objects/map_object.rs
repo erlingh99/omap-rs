@@ -47,6 +47,27 @@ impl MapObject {
         }
     }
 
+    /// Whether this object is hidden, whatever its symbol. An object is also
+    /// not drawn if its symbol is hidden, which this does not tell.
+    pub fn is_hidden(&self) -> bool {
+        match self {
+            Self::Point(o) => o.is_hidden(),
+            Self::Line(o) => o.is_hidden(),
+            Self::Area(o) => o.is_hidden(),
+            Self::Text(o) => o.is_hidden(),
+        }
+    }
+
+    /// Hides this object, or shows it again.
+    pub fn set_hidden(&mut self, is_hidden: bool) {
+        match self {
+            Self::Point(o) => o.set_hidden(is_hidden),
+            Self::Line(o) => o.set_hidden(is_hidden),
+            Self::Area(o) => o.set_hidden(is_hidden),
+            Self::Text(o) => o.set_hidden(is_hidden),
+        }
+    }
+
     /// Transform this object, preserving Bézier control points for line and
     /// area objects.
     pub fn transform<F>(&mut self, transform: F)
