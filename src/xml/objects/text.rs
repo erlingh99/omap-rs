@@ -52,10 +52,15 @@ impl TextObject {
     ) -> Result<()> {
         let index = symbol_set.file_index(self.symbol);
 
+        let h_align = match self.h_align {
+            // Mapper cannot justify text. Its last lines are to the left.
+            HorizontalAlign::Justified => HorizontalAlign::Left,
+            other => other,
+        } as u8;
         let mut bs = BytesStart::new("object").with_attributes([
             ("type", "4"),
             ("symbol", index.to_string().as_str()),
-            ("h_align", (self.h_align as u8).to_string().as_str()),
+            ("h_align", h_align.to_string().as_str()),
             ("v_align", (self.v_align as u8).to_string().as_str()),
         ]);
 

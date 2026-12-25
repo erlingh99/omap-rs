@@ -372,7 +372,7 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)
             let height = lines.len().max(1) as f64 * LINE_HEIGHT * font_size;
             let center = Coord {
                 x: match text.h_align {
-                    HorizontalAlign::Left => width / 2.,
+                    HorizontalAlign::Left | HorizontalAlign::Justified => width / 2.,
                     HorizontalAlign::HCenter => 0.,
                     HorizontalAlign::Right => -width / 2.,
                 },

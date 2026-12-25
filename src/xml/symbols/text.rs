@@ -4,7 +4,6 @@ use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
-use crate::NonNegativeF64;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{Framing, FramingMode, LineBelow, SymbolCommon, TextSymbol};
 use crate::xml::attrs::{try_get_attr, try_get_attr_raw};
@@ -12,6 +11,7 @@ use crate::xml::colors::FileColors;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, from_file_value, to_file_coords, to_file_value};
 use crate::xml::{Error, Result, Section};
+use crate::{Code, NonNegativeF64};
 
 impl TextSymbol {
     #[expect(
@@ -28,7 +28,7 @@ impl TextSymbol {
         let mut is_rotatable = false;
         let mut font_family = String::from("Arial");
         let mut font_size = NonNegativeF64::clamped_from(4.0);
-        let mut bold = false;
+        let mut weight = Self::NORMAL;
         let mut italic = false;
         let mut underline = false;
         let mut color = SymbolColor::NoColor;
@@ -54,7 +54,9 @@ impl TextSymbol {
                             try_get_attr(&e, "family")?.unwrap_or_else(|| String::from("Arial"));
                         let fs = try_get_attr_raw(&e, "size")?.unwrap_or(4000);
                         font_size = NonNegativeF64::from_file_value(fs);
-                        bold = try_get_attr_raw(&e, "bold")?.unwrap_or(false);
+                        if try_get_attr_raw(&e, "bold")?.unwrap_or(false) {
+                            weight = Self::BOLD;
+                        }
                         italic = try_get_attr_raw(&e, "italic")?.unwrap_or(false);
                         underline = try_get_attr_raw(&e, "underline")?.unwrap_or(false);
                     }
@@ -137,10 +139,11 @@ impl TextSymbol {
             paragraph_spacing,
             framing,
             is_rotatable,
-            bold,
+            weight,
             italic,
             underline,
             kerning,
+            ..Self::new(Code::default(), "")
         })
     }
 
@@ -162,7 +165,7 @@ impl TextSymbol {
             ("family", self.font_family.as_str()),
             ("size", self.font_size.to_file_value()?.to_string().as_str()),
         ]);
-        if self.bold {
+        if self.is_bold() {
             font.push_attribute(("bold", "true"));
         }
         if self.italic {

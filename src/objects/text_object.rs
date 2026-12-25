@@ -57,6 +57,9 @@ pub enum HorizontalAlign {
     HCenter = 1,
     /// Align to the right.
     Right = 2,
+    /// Stretch the spaces so that every line but the last of a paragraph fills
+    /// the width of the box.
+    Justified = 3,
 }
 
 impl HorizontalAlign {
@@ -66,6 +69,7 @@ impl HorizontalAlign {
             Self::Left => Self::Right,
             Self::HCenter => Self::HCenter,
             Self::Right => Self::Left,
+            Self::Justified => Self::Justified,
         }
     }
 }

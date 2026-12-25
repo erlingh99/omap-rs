@@ -298,6 +298,7 @@ impl BasicText {
     pub const LEFT: u16 = 0x00;
     pub const CENTER: u16 = 0x01;
     pub const RIGHT: u16 = 0x02;
+    pub const JUSTIFIED: u16 = 0x03;
     pub const VERTICAL_MASK: u16 = 0x0c;
     pub const BOTTOM: u16 = 0x00;
     pub const MIDDLE: u16 = 0x04;

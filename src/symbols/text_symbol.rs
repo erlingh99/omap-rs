@@ -66,6 +66,12 @@ pub struct TextSymbol {
     pub line_spacing: NonNegativeF64,
     /// as a factor of the space character width
     pub character_spacing: f64,
+    /// The width of the space between words, as a factor of the font's.
+    pub word_spacing: NonNegativeF64,
+    /// How far the first line of a paragraph is indented, in mm.
+    pub first_line_indent: NonNegativeF64,
+    /// How far the other lines of a paragraph are indented, in mm.
+    pub other_lines_indent: NonNegativeF64,
     /// this defines the font size in mm. How big the letters really are depends on the design of the font though
     pub font_size: NonNegativeF64,
     /// Spacing between paragraphs in mm.
@@ -75,8 +81,9 @@ pub struct TextSymbol {
 
     /// is the text allowed to be rotated
     pub is_rotatable: bool,
-    /// bold text
-    pub bold: bool,
+    /// How heavy the font is: [`Self::NORMAL`], [`Self::BOLD`] or another
+    /// weight from 1 to 1000.
+    pub weight: u16,
     /// italix text
     pub italic: bool,
     /// underlined text
@@ -86,6 +93,16 @@ pub struct TextSymbol {
 }
 
 impl TextSymbol {
+    /// The weight of a normal font.
+    pub const NORMAL: u16 = 400;
+    /// The weight of a bold font.
+    pub const BOLD: u16 = 700;
+
+    /// Whether the weight is nearer to bold than to normal.
+    pub fn is_bold(&self) -> bool {
+        self.weight >= u16::midpoint(Self::NORMAL, Self::BOLD)
+    }
+
     /// Create a new text symbol with the given code, name, and font family.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         let common = SymbolCommon {
@@ -102,11 +119,14 @@ impl TextSymbol {
             line_below: None,
             line_spacing: NonNegativeF64::one(),
             character_spacing: 0.0,
+            word_spacing: NonNegativeF64::one(),
+            first_line_indent: NonNegativeF64::zero(),
+            other_lines_indent: NonNegativeF64::zero(),
             font_size: NonNegativeF64::clamped_from(4.0),
             paragraph_spacing: 0.0,
             framing: None,
             is_rotatable: false,
-            bold: false,
+            weight: Self::NORMAL,
             italic: false,
             underline: false,
             kerning: true,
@@ -136,7 +156,7 @@ impl TextSymbol {
 
     /// Set bold style (builder-style).
     pub fn with_bold(mut self, bold: bool) -> Self {
-        self.bold = bold;
+        self.weight = if bold { Self::BOLD } else { Self::NORMAL };
         self
     }
 

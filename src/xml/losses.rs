@@ -3,11 +3,11 @@
 //! The rest of the writer approximates these or leaves them out without a word.
 //! They are reported here, in one place for the whole map.
 
-use crate::Omap;
-use crate::objects::{BezierPath, MapObject};
-use crate::symbols::{AreaOrLineSymbol, LineSymbol, OuterDashes, Symbol};
+use crate::objects::{BezierPath, HorizontalAlign, MapObject};
+use crate::symbols::{AreaOrLineSymbol, LineSymbol, OuterDashes, Symbol, TextSymbol};
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
+use crate::{NonNegativeF64, Omap};
 
 /// What writing `map` loses.
 pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
@@ -23,6 +23,11 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         }
         if object.is_hidden() {
             warnings.map("Mapper cannot hide a single object; those hidden were written visible");
+        }
+        if let MapObject::Text(text) = object
+            && text.h_align == HorizontalAlign::Justified
+        {
+            warnings.map("Mapper cannot justify text; it was aligned to the left");
         }
         if paths(object)
             .iter()
@@ -49,8 +54,23 @@ fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
                 AreaOrLineSymbol::Area(_) => Vec::new(),
             })
             .collect(),
-        Symbol::Point(_) | Symbol::Area(_) | Symbol::Text(_) => Vec::new(),
+        Symbol::Text(text) => text_issues(text),
+        Symbol::Point(_) | Symbol::Area(_) => Vec::new(),
     }
+}
+
+fn text_issues(text: &TextSymbol) -> Vec<&'static str> {
+    let mut issues = Vec::new();
+    if text.weight != TextSymbol::NORMAL && text.weight != TextSymbol::BOLD {
+        issues.push("the font can only be normal or bold; its weight was rounded");
+    }
+    if text.word_spacing != NonNegativeF64::one() {
+        issues.push("the word spacing was left out");
+    }
+    if text.first_line_indent.get() != 0. || text.other_lines_indent.get() != 0. {
+        issues.push("the indents were left out");
+    }
+    issues
 }
 
 fn line_issues(line: &LineSymbol) -> Vec<&'static str> {

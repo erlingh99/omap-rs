@@ -1,8 +1,13 @@
 //! What Mapper has no place for is reported when a map is written for it.
 
-use omap::geo_types::{LineString, Point};
-use omap::objects::{BezierPath, LineObject, MapObject, PointObject, VertexMarks};
-use omap::symbols::{DashStyle, LineSymbol, OuterDashes, PointSymbol, SwitchedOffSymbols};
+use omap::geo_types::{Coord, LineString, Point};
+use omap::objects::{
+    BezierPath, HorizontalAlign, LineObject, MapObject, PointObject, TextGeometry, TextObject,
+    VertexMarks,
+};
+use omap::symbols::{
+    DashStyle, LineSymbol, OuterDashes, PointSymbol, SwitchedOffSymbols, TextSymbol,
+};
 use omap::{Code, Omap};
 
 use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
@@ -12,6 +17,28 @@ fn map_with(object: impl Into<MapObject>) -> Omap {
     let mut map = empty_map();
     add(&mut map, object);
     map
+}
+
+#[test]
+fn the_layout_of_text_that_mapper_lacks_is_left_out() {
+    let text = TextSymbol::new(code(), "text").with_bold(true);
+    let mut changed = text.clone();
+    changed.weight = 600;
+    changed.word_spacing = mm(1.5);
+    changed.other_lines_indent = mm(1.);
+    let (read, warnings) = symbol_through("omap", changed, &empty_map());
+    assert_warns(&warnings, &["weight", "word spacing", "indents"]);
+    assert_eq!(read, text.into());
+
+    let anchor = TextGeometry::SingleAnchor(Coord::zero());
+    let mut object = TextObject::new(None, anchor, "text");
+    object.h_align = HorizontalAlign::Justified;
+    let (map, warnings) = through("omap", &map_with(object));
+    assert_warns(&warnings, &["cannot justify text"]);
+    let Some(MapObject::Text(object)) = map.iter_all_objects().next() else {
+        panic!("no text");
+    };
+    assert_eq!(object.h_align, HorizontalAlign::Left);
 }
 
 #[test]

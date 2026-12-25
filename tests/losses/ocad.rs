@@ -1,8 +1,8 @@
 use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
-    AreaObject, BezierPath, BezierPaths, BezierPolygon, LineObject, MapObject, PointObject,
-    TextGeometry, TextObject, VertexMarks, VerticalAlign, WrapBox,
+    AreaObject, BezierPath, BezierPaths, BezierPolygon, HorizontalAlign, LineObject, MapObject,
+    PointObject, TextGeometry, TextObject, VertexMarks, VerticalAlign, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
@@ -485,6 +485,53 @@ fn what_text_symbols_lose_is_reported() {
     let (read, warnings) = symbol_through("ocd", text(Code::default()), &map);
     assert_warns(&warnings, &["no symbol number 0"]);
     assert_ne!(read.common().code, Code::default());
+}
+
+/// For ordinary text, OCAD can only justify what is aligned to its bottom.
+#[test]
+fn justified_text_at_the_top_is_reported() {
+    let (mut map, black) = map();
+    let mut text = TextSymbol::new(code(), "text").with_color(black);
+    text.kerning = false;
+    let symbol = map.symbol_set.add_text_symbol(text);
+    let anchor = TextGeometry::SingleAnchor(Coord::zero());
+    let mut object = TextObject::new(Some(symbol), anchor, "text");
+    object.h_align = HorizontalAlign::Justified;
+    object.v_align = VerticalAlign::Top;
+    assert_warns(&object_warnings(map, object), &["aligned to the left"]);
+}
+
+#[test]
+fn the_layout_of_text_is_kept() {
+    let (mut map, black) = map();
+    let mut text = TextSymbol::new(code(), "text").with_color(black);
+    text.kerning = false;
+    text.weight = 300;
+    text.word_spacing = mm(1.25);
+    text.first_line_indent = mm(2.);
+    text.other_lines_indent = mm(0.5);
+    text.custom_tabs = vec![mm(10.), mm(25.)];
+    // 10 points.
+    text.font_size = mm(10. * 25.4 / 72.);
+    assert_kept(text.clone(), &map);
+
+    let symbol = map.symbol_set.add_text_symbol(text);
+    let wrap_box = WrapBox {
+        anchor: Coord::zero(),
+        width: mm(20.),
+        height: mm(10.),
+    };
+    let mut object = TextObject::new(Some(symbol), TextGeometry::WrapBox(wrap_box), "text");
+    object.h_align = HorizontalAlign::Justified;
+    object.v_align = VerticalAlign::Top;
+    add(&mut map, object);
+
+    let (map, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    let Some(MapObject::Text(object)) = map.iter_all_objects().next() else {
+        panic!("no text object");
+    };
+    assert_eq!(object.h_align, HorizontalAlign::Justified);
 }
 
 #[test]

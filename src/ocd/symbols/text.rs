@@ -34,10 +34,6 @@ impl Reader<'_> {
         cursor: &mut Cursor<&[u8]>,
     ) -> Result<ReadSymbol> {
         let tail = TextTail::read_le(cursor)?;
-        if tail.indent_first_line != 0 || tail.indent_other_lines != 0 {
-            self.warnings
-                .symbol(common.code, "text indents are not supported");
-        }
         if tail.framing.point_symbol_on != 0 {
             self.warnings
                 .symbol(common.code, "the point symbol framing the text was skipped");
@@ -63,6 +59,8 @@ impl Reader<'_> {
             .iter()
             .map(|&tab| length(tab))
             .collect();
+        symbol.first_line_indent = length(tail.indent_first_line);
+        symbol.other_lines_indent = length(tail.indent_other_lines);
         let mut read = ReadSymbol::new(symbol);
         read.text_alignment = Some(alignment);
         Ok(read)
@@ -104,29 +102,19 @@ impl Reader<'_> {
         symbol.color = self.color(basic.color);
         symbol.font_size =
             NonNegativeF64::clamped_from(f64::from(basic.font_size) / 10. * MM_PER_POINT);
-        symbol.bold = basic.weight >= 550;
-        if basic.weight != 400 && basic.weight != 700 {
-            self.warnings
-                .symbol(code, "a font weight other than normal or bold was rounded");
-        }
+        symbol.weight = basic.weight;
         symbol.italic = basic.italic != 0;
         symbol.underline = false;
         symbol.kerning = false;
         symbol.character_spacing = f64::from(basic.character_spacing) / 100.;
-        if basic.word_spacing != 100 {
-            self.warnings
-                .symbol(code, "custom word spacing is not supported");
-        }
+        symbol.word_spacing = NonNegativeF64::clamped_from(f64::from(basic.word_spacing) / 100.);
 
         let horizontal = match basic.alignment & BasicText::HORIZONTAL_MASK {
             BasicText::LEFT => HorizontalAlign::Left,
             BasicText::RIGHT => HorizontalAlign::Right,
             BasicText::CENTER => HorizontalAlign::HCenter,
-            _ => {
-                self.warnings
-                    .symbol(code, "justified text is read as centered");
-                HorizontalAlign::HCenter
-            }
+            // All that is left of the two bits.
+            _ => HorizontalAlign::Justified,
         };
         let vertical = match basic.alignment & BasicText::VERTICAL_MASK {
             BasicText::TOP => VerticalAlign::Top,
@@ -303,6 +291,18 @@ impl Writer<'_> {
             HorizontalAlign::Left => BasicText::LEFT,
             HorizontalAlign::HCenter => BasicText::CENTER,
             HorizontalAlign::Right => BasicText::RIGHT,
+            HorizontalAlign::Justified
+                if matches!(vertical, VerticalAlign::Baseline | VerticalAlign::Bottom) =>
+            {
+                BasicText::JUSTIFIED
+            }
+            HorizontalAlign::Justified => {
+                self.warnings.symbol(
+                    code,
+                    "justified text that is not aligned to its bottom was aligned to the left",
+                );
+                BasicText::LEFT
+            }
         };
         let vertical = match vertical {
             VerticalAlign::Top => BasicText::TOP,
@@ -328,10 +328,10 @@ impl Writer<'_> {
             font_name: PascalString::new(&text.font_family),
             color,
             font_size: tenths_of_point(text.font_size),
-            weight: if text.bold { 700 } else { 400 },
+            weight: text.weight,
             italic: u8::from(text.italic),
             character_spacing: (text.character_spacing * 100.).round() as i16,
-            word_spacing: 100,
+            word_spacing: (text.word_spacing.get() * 100.).round() as u16,
             alignment: horizontal | vertical,
             ..BasicText::default()
         }
@@ -351,6 +351,8 @@ impl Writer<'_> {
             basic: self.basic_text(&mut bytes, code, text, variant),
             line_spacing: (text.line_spacing.get() * 100.).round() as u16,
             paragraph_spacing: units_i16(text.paragraph_spacing),
+            indent_first_line: units_u16(text.first_line_indent.get()),
+            indent_other_lines: units_u16(text.other_lines_indent.get()),
             ..TextTail::default()
         };
         if let Some(below) = &text.line_below
