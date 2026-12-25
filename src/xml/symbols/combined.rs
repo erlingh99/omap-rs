@@ -1,7 +1,6 @@
 //! Combined symbols and their components.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use super::UnresolvedComponent;
 use crate::colors::ColorSet;
@@ -12,6 +11,7 @@ use crate::symbols::{
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr};
+use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
 
 /// A private component, as the format writes it.
@@ -56,31 +56,21 @@ impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private>
     where
         Private: PrivatePart,
     {
-        let mut cs = BytesStart::new("combined_symbol");
-        cs.push_attribute(("parts", self.num_components().to_string().as_str()));
-        writer.write_event(Event::Start(cs))?;
-
-        for component in self.components() {
-            match component {
-                Component::Public(id) => {
-                    let sym_index = symbol_set.file_index(*id);
-                    writer.write_event(Event::Empty(
-                        BytesStart::new("part")
-                            .with_attributes([("symbol", sym_index.to_string().as_str())]),
-                    ))?;
+        Tag::new("combined_symbol")
+            .attr("parts", self.num_components())
+            .content(writer, |writer| {
+                for component in self.components() {
+                    match component {
+                        Component::Public(id) => Tag::new("part")
+                            .attr("symbol", symbol_set.file_index(*id))
+                            .empty(writer)?,
+                        Component::Private(symbol) => Tag::new("part")
+                            .attr("private", true)
+                            .content(writer, |writer| symbol.write_part(writer, color_set))?,
+                    }
                 }
-                Component::Private(symbol) => {
-                    writer.write_event(Event::Start(
-                        BytesStart::new("part").with_attributes([("private", "true")]),
-                    ))?;
-                    symbol.write_part(writer, color_set)?;
-                    writer.write_event(Event::End(BytesEnd::new("part")))?;
-                }
-            }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("combined_symbol")))?;
-        Ok(())
+                Ok(())
+            })
     }
 }
 
