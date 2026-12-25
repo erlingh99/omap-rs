@@ -9,6 +9,7 @@ use std::io::Cursor;
 use binrw::BinRead as _;
 use geo_types::Coord;
 
+use super::icon::Picture;
 use super::raw::{
     BaseSymbol, BasicText, Framing as FileFraming, LineTextTail, PascalString, TextTail,
     symbol_type,
@@ -371,7 +372,7 @@ impl Writer<'_> {
         }
         tail.framing = self.text_framing(&mut bytes, text);
         bytes.append(&tail)?;
-        self.finish(bytes, 0)
+        self.finish(bytes, 0, Picture::letter(tail.basic.color))
     }
 
     /// How `text` is framed.

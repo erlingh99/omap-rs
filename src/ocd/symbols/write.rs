@@ -16,6 +16,7 @@ use std::io::Cursor;
 use binrw::BinWrite;
 
 use super::SymbolIndexEntry;
+use super::icon::{Icon, Picture};
 use super::line::is_dashed;
 use super::raw::BaseSymbol;
 use super::text::{TextVariant, text_variants};
@@ -185,6 +186,7 @@ pub fn write_symbols(
     let variants = text_variants(map);
     let mut writer = Writer {
         colors,
+        rgb: colors.rgb(&map.color_set),
         warnings,
         written: WrittenSymbols::default(),
         numbers,
@@ -405,6 +407,8 @@ fn may_be_framing(line: Option<&LineSymbol>) -> bool {
 
 pub(super) struct Writer<'a> {
     pub(super) colors: &'a ColorWriter,
+    /// The red, green and blue of each color number, for icons.
+    rgb: Vec<[f64; 3]>,
     pub(super) warnings: &'a mut Warnings,
     written: WrittenSymbols,
     pub(super) numbers: Numbers,
@@ -417,6 +421,7 @@ pub(super) struct SymbolBytes {
     pub(super) base: BaseSymbol,
     rest: Vec<u8>,
     colors: Vec<u16>,
+    custom_icon: Option<Icon>,
 }
 
 impl SymbolBytes {
@@ -440,11 +445,6 @@ pub(super) fn units_u16(mm: f64) -> u16 {
 
 impl Writer<'_> {
     /// Start a symbol with what `common` says of it.
-    #[expect(
-        clippy::unused_self,
-        clippy::needless_pass_by_ref_mut,
-        reason = "symbols are written without their icon yet"
-    )]
     pub(super) fn start(
         &mut self,
         number: i32,
@@ -465,20 +465,38 @@ impl Writer<'_> {
         if common.is_hidden {
             base.status |= BaseSymbol::HIDDEN;
         }
+        let custom_icon = common.custom_icon.as_deref().and_then(|url| {
+            let icon = super::icon::custom(url);
+            if icon.is_none() {
+                self.warnings.symbol(
+                    common.code,
+                    "the custom icon cannot be read; it was replaced by one drawn from the symbol",
+                );
+            }
+            icon
+        });
         SymbolBytes {
             base,
             rest: Vec::new(),
             colors: Vec::new(),
+            custom_icon,
         }
     }
 
     /// Add a symbol that draws `extent` file units beyond its objects'
     /// coordinates to those written, and return its place among them.
-    pub(super) fn finish(&mut self, bytes: SymbolBytes, extent: i32) -> Result<usize> {
+    /// `picture` is its icon, unless it has a custom one.
+    pub(super) fn finish(
+        &mut self,
+        bytes: SymbolBytes,
+        extent: i32,
+        picture: Picture,
+    ) -> Result<usize> {
         let SymbolBytes {
             mut base,
             rest,
             mut colors,
+            custom_icon,
         } = bytes;
         colors.sort_unstable();
         colors.dedup();
@@ -491,6 +509,7 @@ impl Writer<'_> {
         for (slot, color) in base.colors.iter_mut().zip(&colors) {
             *slot = *color;
         }
+        base.icon = custom_icon.unwrap_or_else(|| picture.icon(&self.rgb));
         base.extent = extent;
         base.size = i32::try_from(BaseSymbol::SIZE + rest.len())
             .map_err(|_too_large| Error::TooMany("symbol data"))?;
@@ -533,7 +552,7 @@ impl Writer<'_> {
     }
 
     /// One OCAD symbol per part of the combined symbol `id` that is its own. The
-    /// first gets the symbol's own number.
+    /// first gets the symbol's own number and icon.
     fn breakdown(
         &mut self,
         id: SymbolId,

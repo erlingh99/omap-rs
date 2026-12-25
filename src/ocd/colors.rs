@@ -259,6 +259,19 @@ impl ColorWriter {
         }
     }
 
+    /// The red, green and blue of every color, by its number. A lower number is
+    /// above a higher one.
+    pub fn rgb(&self, colors: &ColorSet) -> Vec<[f64; 3]> {
+        let mut rgb = vec![[0.; 3]; self.numbers.len() + 1];
+        for (id, number) in &self.numbers {
+            if let (Some(slot), Some(color)) = (rgb.get_mut(usize::from(*number)), colors.rgb(*id))
+            {
+                *slot = [color.r.get(), color.g.get(), color.b.get()];
+            }
+        }
+        rgb
+    }
+
     /// The color and separation records, once the symbols have asked for
     /// every number they need.
     pub fn strings(&self, colors: &ColorSet) -> Vec<ParameterString> {

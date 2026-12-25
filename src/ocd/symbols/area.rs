@@ -9,6 +9,7 @@ use std::io::Cursor;
 
 use binrw::BinRead as _;
 
+use super::icon::Picture;
 use super::point::data_size;
 use super::raw::{AreaTail, BaseSymbol, Element, read_elements, symbol_type};
 use super::write::{NO_MINIMUM_SIZE, SymbolBytes, Writer, units_u16};
@@ -76,6 +77,8 @@ impl Reader<'_> {
         }
         let mut combined = CombinedAreaSymbol::new(code, common.name.clone());
         combined.common = common;
+        // The icon is that of the whole.
+        area.common.custom_icon = None;
         combined.push_component(PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(area)));
         let mut read = ReadSymbol::new(combined);
         read.refers_to = Some(tail.border_symbol);
@@ -160,7 +163,7 @@ impl Writer<'_> {
         let elements = self.structure(&mut bytes, code, &structures, &mut tail)?;
         bytes.append(&tail)?;
         bytes.append(&elements)?;
-        self.finish(bytes, 0)
+        self.finish(bytes, 0, Picture::area(&tail, &elements))
     }
 
     fn hatching(

@@ -6,6 +6,7 @@ use std::io::Cursor;
 use binrw::BinRead as _;
 use geo_types::{Coord, Point};
 
+use super::icon::Picture;
 use super::line::is_dashed;
 use super::raw::{
     BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements, symbol_type,
@@ -179,7 +180,7 @@ impl Writer<'_> {
             reserved: 0,
         })?;
         bytes.append(&elements)?;
-        self.finish(bytes, extent(&elements))
+        self.finish(bytes, extent(&elements), Picture::point(&elements))
     }
 
     /// The style of a line in a point symbol: its own, or the nearest there is.

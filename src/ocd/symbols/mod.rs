@@ -6,6 +6,7 @@
 //! line) is resolved once every symbol is read, as Mapper does.
 
 mod area;
+mod icon;
 mod line;
 mod point;
 pub mod raw;
@@ -190,7 +191,7 @@ fn common(base: &BaseSymbol) -> SymbolCommon {
         is_helper_symbol: false,
         is_hidden: base.status & BaseSymbol::HIDDEN != 0,
         is_protected: base.status & BaseSymbol::PROTECTED != 0,
-        custom_icon: None,
+        custom_icon: icon::to_custom(&base.icon),
     }
 }
 

@@ -10,6 +10,7 @@ use std::io::Cursor;
 
 use binrw::BinRead as _;
 
+use super::icon::Picture;
 use super::point::{data_size, extent, is_empty};
 use super::raw::{Element, LineTail, read_elements, symbol_type};
 use super::write::{LineParts, NO_MINIMUM_SIZE, SymbolBytes, Writer, units_i16, units_u16};
@@ -78,6 +79,7 @@ impl Reader<'_> {
             part.common.name.push_str(suffix);
             part.common.is_hidden = false;
             part.common.is_protected = false;
+            part.common.custom_icon = None;
             combined.push_component(PublicOrPrivateSymbol::Private(part));
         }
         Ok(combined.into())
@@ -429,7 +431,7 @@ impl Writer<'_> {
         .max()
         .unwrap_or(0);
         let extent = (width / 2).max(extent(elements.iter().flatten()));
-        self.finish(bytes, extent)
+        self.finish(bytes, extent, Picture::line(&tail, &elements))
     }
 
     /// The dash pattern of the main line.
