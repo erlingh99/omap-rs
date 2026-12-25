@@ -7,7 +7,8 @@ use omap::objects::{
 };
 use omap::symbols::{
     AreaSymbol, ClippingOption, DashStyle, FillPattern, Framing, FramingMode, Irregularity,
-    JoinStyle, LineSymbol, OuterDashes, PointSymbol, SwitchedOffSymbols, TextSymbol,
+    JoinStyle, LineSymbol, OuterDashes, PointSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols,
+    TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -143,6 +144,21 @@ fn outer_dashes_of_their_own_length_become_full_or_half() {
         assert_warns(&warnings, &["first and last dashes"]);
         assert_eq!(read, line(nearest).into());
     }
+}
+
+#[test]
+fn symbols_stop_shrinking_along_a_line() {
+    let line = LineSymbol::new(code(), "line").with_mid_symbol(point(), Default::default());
+    let mut shrinking = line.clone();
+    shrinking.shrinking = Some(Shrinking {
+        towards: ShrinkTowards::End,
+        last_size: mm(0.5),
+        shrinks_distance: false,
+        shrinks_width: false,
+    });
+    let (read, warnings) = symbol_through("omap", shrinking, &empty_map());
+    assert_warns(&warnings, &["get smaller along the line"]);
+    assert_eq!(read, line.into());
 }
 
 #[test]

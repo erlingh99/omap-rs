@@ -15,15 +15,15 @@ use super::point::{data_size, extent, is_empty};
 use super::raw::{Element, LineTail, read_elements, symbol_type};
 use super::write::{LineParts, NO_MINIMUM_SIZE, SymbolBytes, Writer, units_i16, units_u16};
 use super::{BEVEL_FLAT, LINE_STYLES, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
-use crate::Code;
 use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::length;
 use crate::symbols::{
     BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, JoinStyle,
     LineSymbol, LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol,
-    SwitchedOffSymbols, Symbol, SymbolCommon,
+    ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, SymbolCommon,
 };
+use crate::{Code, NonNegativeF64};
 
 impl Reader<'_> {
     /// A line symbol, or a combined line symbol if it has a framing or double
@@ -38,12 +38,7 @@ impl Reader<'_> {
         let mut main = LineSymbol::new(code, common.name.clone());
         main.common = common.clone();
         self.main_line(&mut main, &tail);
-        if tail.decrease_mode != 0 {
-            self.warnings.symbol(
-                code,
-                "symbols decreasing along the line are drawn at full size",
-            );
-        }
+        main.shrinking = self.shrinking(code, &tail);
         self.line_point_symbols(&mut main, &tail, cursor)?;
 
         // While nothing else draws with the main line, it can be the framing or
@@ -121,6 +116,29 @@ impl Reader<'_> {
             symbol.is_dashed = true;
             symbol.dash_style = self.dash_style(code, tail);
         }
+    }
+
+    /// How the symbols along the line get smaller.
+    fn shrinking(&mut self, code: Code, tail: &LineTail) -> Option<Shrinking> {
+        let towards = match tail.decrease_mode {
+            0 => return None,
+            LineTail::DECREASE_TO_END => ShrinkTowards::End,
+            LineTail::DECREASE_TO_BOTH_ENDS => ShrinkTowards::BothEnds,
+            LineTail::DECREASE_TO_START => ShrinkTowards::Start,
+            _ => {
+                self.warnings.symbol(
+                    code,
+                    "symbols decrease along the line in an unknown way; they are drawn at full size",
+                );
+                return None;
+            }
+        };
+        Some(Shrinking {
+            towards,
+            last_size: NonNegativeF64::clamped_from(f64::from(tail.decrease_symbol_size) / 100.),
+            shrinks_distance: tail.decrease_distance != 0,
+            shrinks_width: tail.decrease_width != 0,
+        })
     }
 
     /// The dash pattern of a dashed line, read as Mapper reads it.
@@ -384,6 +402,16 @@ impl Writer<'_> {
         if let Some(carrier) = carrier {
             tail.distance_from_start = units_i16(carrier.start_offset.get());
             tail.distance_to_end = units_i16(carrier.end_offset.get());
+            if let Some(shrinking) = carrier.shrinking {
+                tail.decrease_mode = match shrinking.towards {
+                    ShrinkTowards::End => LineTail::DECREASE_TO_END,
+                    ShrinkTowards::BothEnds => LineTail::DECREASE_TO_BOTH_ENDS,
+                    ShrinkTowards::Start => LineTail::DECREASE_TO_START,
+                };
+                tail.decrease_symbol_size = (shrinking.last_size.get() * 100.).round() as i16;
+                tail.decrease_distance = u8::from(shrinking.shrinks_distance);
+                tail.decrease_width = u8::from(shrinking.shrinks_width);
+            }
         }
         if let Some(framing) = parts.framing
             && let Some(color) = self.color(&mut bytes, framing.color)

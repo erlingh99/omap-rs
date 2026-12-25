@@ -30,6 +30,9 @@ pub struct LineSymbol {
     /// Point symbols that are switched off.
     pub switched_off: Option<Box<SwitchedOffSymbols>>,
 
+    /// How the point symbols along the line get smaller, if they do.
+    pub shrinking: Option<Shrinking>,
+
     /// How to place the mid symbol. Has no effect without one.
     pub mid_symbol_style: MidSymbolStyle,
     /// Whether to leave out the dash symbol at the line ends.
@@ -80,6 +83,7 @@ impl LineSymbol {
             end_symbol: None,
             dash_symbol: None,
             switched_off: None,
+            shrinking: None,
             color: SymbolColor::NoColor,
             line_width: NonNegativeF64::default(),
             minimum_length: NonNegativeF64::default(),
@@ -201,6 +205,32 @@ impl SwitchedOffSymbols {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// Where the point symbols along a line get smaller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ShrinkTowards {
+    /// From the start to the end.
+    End,
+    /// From the middle to both ends.
+    BothEnds,
+    /// From the end to the start.
+    Start,
+}
+
+/// How the mid symbols of a line get smaller along it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Shrinking {
+    /// Where they are smallest.
+    pub towards: ShrinkTowards,
+    /// The size of the smallest, as a share of their full size.
+    pub last_size: NonNegativeF64,
+    /// Whether the distance between them gets smaller too.
+    pub shrinks_distance: bool,
+    /// Whether the lines the symbols are drawn with get thinner too.
+    pub shrinks_width: bool,
 }
 
 /// How the mid symbol of a line is placed.

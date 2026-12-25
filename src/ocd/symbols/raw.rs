@@ -136,7 +136,7 @@ pub struct LineTail {
     pub double_gap: i16,
     pub double_background_color: u16,
     pub reserved_1: [u16; 2],
-    /// Which way the symbols along the line get smaller: 0 for none.
+    /// Which way the symbols along the line get smaller: the `DECREASE_*` values.
     pub decrease_mode: u16,
     /// The size of the last symbol, in percent.
     pub decrease_symbol_size: i16,
@@ -169,6 +169,13 @@ impl LineTail {
     pub const DOUBLE_BORDERS_DASHED: u16 = 3;
     /// Double line mode: the borders and the filling are dashed.
     pub const DOUBLE_ALL_DASHED: u16 = 4;
+
+    /// Decrease mode: towards the end.
+    pub const DECREASE_TO_END: u16 = 1;
+    /// Decrease mode: towards both ends.
+    pub const DECREASE_TO_BOTH_ENDS: u16 = 2;
+    /// Decrease mode: towards the first symbol.
+    pub const DECREASE_TO_START: u16 = 3;
 
     /// Active symbol: the end symbol is drawn.
     pub const USE_END: u8 = 0x01;

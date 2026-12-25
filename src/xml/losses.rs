@@ -112,6 +112,9 @@ fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
         issues
             .push("the first and last dashes can only be full or half ones; their length changed");
     }
+    if line.shrinking.is_some() {
+        issues.push("symbols that get smaller along the line were made as large everywhere");
+    }
     if line
         .switched_off
         .as_ref()

@@ -8,8 +8,8 @@ use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, Irregularity, JoinStyle, LineShape, LineSymbol, LineSymbolBorder,
-    MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, SwitchedOffSymbols, Symbol,
-    TextMargins, TextSymbol,
+    MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, ShrinkTowards, Shrinking,
+    SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -303,6 +303,31 @@ fn the_first_and_last_dashes_keep_their_length() {
     assert_kept(with_mid(custom(4., 0.)), &map);
     let (_, warnings) = line_through_ocad(with_mid(half), &map);
     assert_warns(&warnings, &["length of the first and last dashes"]);
+}
+
+#[test]
+fn symbols_keep_shrinking_along_a_line() {
+    let (map, black) = map();
+    for (towards, last_size, flag) in [
+        (ShrinkTowards::End, 0.5, true),
+        (ShrinkTowards::BothEnds, 0.25, false),
+        (ShrinkTowards::Start, 0., true),
+    ] {
+        let mut line = LineSymbol::new(code(), "line").with_mid_symbol(dot(black, 0.2), in_gaps());
+        line.shrinking = Some(Shrinking {
+            towards,
+            last_size: mm(last_size),
+            shrinks_distance: flag,
+            shrinks_width: !flag,
+        });
+        assert_kept(line.clone(), &map);
+
+        // The switch in the file, as OCAD Viewer takes it.
+        let mut map = map.clone();
+        map.symbol_set.add_line_symbol(line);
+        let bytes = written(&map);
+        assert_eq!(bytes[symbol_at(&bytes) + 796 + 56], u8::from(flag));
+    }
 }
 
 #[test]
