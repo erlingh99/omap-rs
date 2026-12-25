@@ -361,7 +361,7 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
         Err(Error::UnknownTemplateType(name)) if name == "NewTemplate"
     ));
     let short_matrix = file.replacen("<element ", "<x ", 1);
-    assert!(matches!(read(&short_matrix), Err(Error::MatrixSize)));
+    assert!(matches!(read(&short_matrix), Err(Error::Malformed(_))));
     for (cut_at, section) in [
         ("<templates count=\"5\"", "map"),
         ("<defaults", "templates"),

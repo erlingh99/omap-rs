@@ -1,5 +1,6 @@
 //! Reading elements, their attributes and their text.
 
+use std::fmt::Display;
 use std::io::BufRead;
 use std::str::FromStr;
 
@@ -110,15 +111,38 @@ pub(in crate::xml) fn attr<T: FromStr>(element: &BytesStart<'_>, name: &str) -> 
     });
     match parsed {
         Ok(value) => Ok(Some(value)),
-        Err(_) => Err(bad_attribute(element, name, &value)),
+        Err(_) => Err(bad_attribute(element, name, value)),
     }
 }
 
-fn bad_attribute(element: &BytesStart<'_>, name: &str, value: &str) -> Error {
+/// The value of an attribute that `element` must have.
+pub(in crate::xml) fn required<T: FromStr>(
+    element: &BytesStart<'_>,
+    name: &'static str,
+) -> Result<T> {
+    attr(element, name)?.ok_or_else(|| Error::MissingAttribute {
+        element: element.local_name().as_ref().to_owned(),
+        attribute: name,
+    })
+}
+
+/// The value that `text`, which is in an `element`, stands for.
+pub(in crate::xml) fn parse_text<T: FromStr>(text: &str, element: &str) -> Result<T> {
+    text.trim()
+        .parse()
+        .map_err(|_unparsed| Error::Malformed(format!("cannot read {text:?} in <{element}>")))
+}
+
+/// The error for an attribute with a value that it cannot have.
+pub(in crate::xml) fn bad_attribute(
+    element: &BytesStart<'_>,
+    name: &str,
+    value: impl Display,
+) -> Error {
     Error::BadAttribute {
         element: element.local_name().as_ref().to_owned(),
         attribute: name.to_owned(),
-        value: value.to_owned(),
+        value: value.to_string(),
     }
 }
 
@@ -134,7 +158,7 @@ pub(in crate::xml) fn kind<T: Copy + Default>(
         Some(index) => kinds
             .get(index)
             .copied()
-            .ok_or_else(|| bad_attribute(element, name, &index.to_string())),
+            .ok_or_else(|| bad_attribute(element, name, index)),
     }
 }
 

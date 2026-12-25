@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::xml::reader::{XmlReader, attr, attr_or, kind};
+use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, kind, required};
 use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
@@ -40,18 +40,14 @@ impl MapObject {
         element: &BytesStart<'_>,
         symbols: &SymbolSet,
     ) -> Result<Self> {
-        // An inline element symbol, or the format's -1, both mean `None`.
-        let symbol = match attr::<i32>(element, "symbol")? {
-            Some(index) if index >= 0 => Some(
-                symbols
-                    .find_at(usize::try_from(index)?)
-                    .ok_or(Error::UnknownObjectSymbolId(index))?,
-            ),
-            _ => None,
-        };
+        // Mapper writes -1 for an object without a symbol.
+        let index = attr::<i32>(element, "symbol")?.and_then(|index| usize::try_from(index).ok());
+        let symbol = index
+            .map(|index| symbols.find_at(index).ok_or(Error::UnknownSymbol(index)))
+            .transpose()?;
         let rotation = attr_or(element, "rotation", 0.);
 
-        Ok(match attr(element, "type")?.unwrap_or(u8::MAX) {
+        Ok(match required::<u8>(element, "type")? {
             0 => PointObject::parse(reader, narrow::<PointSymbolId>(symbol)?, rotation)?.into(),
             // Mapper does not distinguish area from line objects; the symbol does.
             1 if symbol.is_some_and(|symbol| LinePathSymbolId::try_from(symbol).is_ok()) => {
@@ -86,7 +82,7 @@ impl MapObject {
                 rotation,
             )?
             .into(),
-            _ => return Err(Error::MissingObjectType),
+            unknown => return Err(bad_attribute(element, "type", unknown)),
         })
     }
 }

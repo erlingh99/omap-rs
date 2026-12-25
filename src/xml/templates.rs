@@ -365,9 +365,9 @@ impl Matrix3x3 {
         if values.is_empty() {
             return Ok(None);
         }
-        let values = values
-            .try_into()
-            .map_err(|_not_nine: Vec<f64>| Error::MatrixSize)?;
+        let values = values.try_into().map_err(|_not_nine: Vec<f64>| {
+            Error::Malformed("a <matrix> does not have nine elements".to_owned())
+        })?;
         Ok(Some(Self(values)))
     }
 
