@@ -154,3 +154,23 @@ fn records_that_share_their_bytes_are_refused() {
         Err(ocd::Error::OverlappingRecords)
     ));
 }
+
+/// Every object has a copy of its layer's name, so a small file with a long one
+/// would hold a huge map.
+#[test]
+fn a_long_layer_name_on_many_objects_is_refused() {
+    use omap::objects::PointObject;
+    let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
+    let part = map.parts.get_mut(0).expect("a map has a part");
+    for _ in 0..1000 {
+        let mut point = PointObject::new(None, geo_types::Point::new(0., 0.));
+        point.set_layer(Some("layer".repeat(10_000)));
+        part.add_object(point);
+    }
+    let mut written = Vec::new();
+    let _warnings = ocd::write(&map, &mut written).expect("writes");
+    assert!(matches!(
+        ocd::read(written.as_slice()),
+        Err(ocd::Error::OverlappingRecords)
+    ));
+}

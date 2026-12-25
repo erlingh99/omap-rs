@@ -21,6 +21,17 @@ macro_rules! extras_accessors {
         pub fn set_hidden(&mut self, is_hidden: bool) {
             self.extras.set_hidden(is_hidden);
         }
+
+        /// The name of the layer the object was on in the file it was imported
+        /// from, such as a DXF file. OCAD keeps it.
+        pub fn layer(&self) -> Option<&str> {
+            self.extras.get().layer.as_deref()
+        }
+
+        /// Sets the layer the object was imported from.
+        pub fn set_layer(&mut self, layer: Option<String>) {
+            self.extras.set_layer(layer);
+        }
     };
 }
 mod area_object;
@@ -641,6 +652,7 @@ fn join_seam(marks: &mut [VertexMarks]) {
 pub(crate) struct Extras {
     pub(crate) tags: Tags,
     pub(crate) is_hidden: bool,
+    pub(crate) layer: Option<String>,
 }
 
 /// The [`Extras`] of an object. Boxed, as most objects have none.
@@ -658,6 +670,12 @@ impl ObjectExtras {
     /// Allocates the extras on first use.
     pub(crate) fn get_mut(&mut self) -> &mut Extras {
         self.0.get_or_insert_with(Box::default)
+    }
+
+    fn set_layer(&mut self, layer: Option<String>) {
+        if self.get().layer != layer {
+            self.get_mut().layer = layer;
+        }
     }
 
     fn set_hidden(&mut self, is_hidden: bool) {

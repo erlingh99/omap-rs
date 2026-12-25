@@ -974,6 +974,24 @@ fn what_templates_lose_is_reported() {
 }
 
 #[test]
+fn imported_objects_keep_their_layer() {
+    let layers = [Some("walls"), None, Some("contours\u{e9}"), Some("walls")];
+    let mut map = map().0;
+    for layer in layers {
+        let mut point = PointObject::new(None, Point::new(0., 0.));
+        point.set_layer(layer.map(str::to_owned));
+        add(&mut map, point);
+    }
+    let (map, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    let read: Vec<_> = map
+        .iter_all_objects()
+        .map(|object| object.layer())
+        .collect();
+    assert_eq!(read, layers);
+}
+
+#[test]
 fn a_hidden_object_stays_hidden() {
     let mut map = map().0;
     for is_hidden in [true, false] {

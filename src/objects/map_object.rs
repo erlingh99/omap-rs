@@ -75,6 +75,29 @@ impl MapObject {
         }
     }
 
+    /// The name of the layer the object was on in the file it was imported from,
+    /// such as a DXF file. OCAD keeps it.
+    pub fn layer(&self) -> Option<&str> {
+        match self {
+            Self::Point(o) => o.layer(),
+            Self::Line(o) => o.layer(),
+            Self::Area(o) => o.layer(),
+            Self::Text(o) => o.layer(),
+            Self::Rectangle(o) => o.layer(),
+        }
+    }
+
+    /// Sets the layer the object was imported from.
+    pub fn set_layer(&mut self, layer: Option<String>) {
+        match self {
+            Self::Point(o) => o.set_layer(layer),
+            Self::Line(o) => o.set_layer(layer),
+            Self::Area(o) => o.set_layer(layer),
+            Self::Text(o) => o.set_layer(layer),
+            Self::Rectangle(o) => o.set_layer(layer),
+        }
+    }
+
     /// Transform this object, preserving Bézier control points for line and
     /// area objects.
     pub fn transform<F>(&mut self, transform: F)

@@ -170,6 +170,16 @@ fn text_along_a_path_becomes_straight() {
 }
 
 #[test]
+fn the_layer_of_an_imported_object_is_left_out() {
+    let mut object = PointObject::new(None, Point::new(0., 0.));
+    object.set_layer(Some("walls".to_owned()));
+    let (map, warnings) = through("omap", &map_with(object));
+    assert_warns(&warnings, &["imported from"]);
+    let object = map.iter_all_objects().next().expect("is kept");
+    assert_eq!(object.layer(), None);
+}
+
+#[test]
 fn a_hidden_object_becomes_visible() {
     let mut object = PointObject::new(None, Point::new(0., 0.));
     object.set_hidden(true);

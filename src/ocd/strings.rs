@@ -18,6 +18,8 @@ pub mod kind {
     pub const COLOR: i32 = 9;
     /// A spot color separation.
     pub const SPOT_COLOR: i32 = 10;
+    /// The name of a layer of imported objects.
+    pub const IMPORT_LAYER: i32 = 13;
     /// The view: center, zoom and display modes.
     pub const VIEW: i32 = 1030;
     /// Scale and georeferencing.

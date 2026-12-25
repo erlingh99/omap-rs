@@ -16,6 +16,7 @@ use crate::objects::{
     BezierPath, HorizontalAlign, MapObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
 };
 use crate::ocd::geometry::write_rings;
+use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
 use crate::ocd::symbols::{WrittenSymbols, is_empty};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
@@ -40,18 +41,20 @@ const LINE_HEIGHT: f64 = 1.2;
 /// The objects as written, with their index entries.
 type ObjectItems = Vec<(ObjectIndexEntry, Vec<u8>)>;
 
-/// Write every object of `map`.
+/// Write every object of `map`, and the names of the layers they were imported
+/// from.
 pub fn write_objects(
     map: &Omap,
     symbols: &WrittenSymbols,
     warnings: &mut Warnings,
-) -> Result<ObjectItems> {
+) -> Result<(ObjectItems, Vec<ParameterString>)> {
     if map.parts.len() > 1 {
         warnings.map("OCAD has no map parts; the objects of every part were written together");
     }
     let no_symbol = BaseSymbol::new(NO_SYMBOL, 0);
     let mut symbol_traits: HashMap<SymbolId, SymbolTraits> = HashMap::new();
     let mut items = Vec::new();
+    let mut layers = Layers::default();
     for (index, object) in map.iter_all_objects().enumerate() {
         if !object.tags().is_empty() {
             warnings.map("object tags are not supported");
@@ -101,6 +104,10 @@ pub fn write_objects(
             warnings
                 .map("every pattern of an area turns with it in OCAD, also those that should not");
         }
+        let layer = match object.layer() {
+            Some(name) => layers.number(name)?,
+            None => 0,
+        };
         let font_size = match symbol {
             Some((_, Symbol::Text(text))) => text.font_size.get(),
             _ => 4.,
@@ -121,11 +128,35 @@ pub fn write_objects(
                 if object.is_hidden() {
                     entry.status = ObjectIndexEntry::HIDDEN;
                 }
+                entry.layer = layer;
                 items.push((entry, bytes));
             }
         }
     }
-    Ok(items)
+    Ok((items, layers.strings))
+}
+
+/// The layers that objects were imported from, numbered from 1.
+#[derive(Default)]
+struct Layers<'a> {
+    numbers: HashMap<&'a str, i16>,
+    strings: Vec<ParameterString>,
+}
+
+impl<'a> Layers<'a> {
+    /// The number of the layer called `name`.
+    fn number(&mut self, name: &'a str) -> Result<i16> {
+        if let Some(&number) = self.numbers.get(name) {
+            return Ok(number);
+        }
+        let number = i16::try_from(self.numbers.len() + 1)
+            .map_err(|_too_many| Error::TooMany("layers of imported objects"))?;
+        let mut string = ParameterString::new(kind::IMPORT_LAYER, name);
+        string.push('n', number);
+        self.strings.push(string);
+        self.numbers.insert(name, number);
+        Ok(number)
+    }
 }
 
 /// What the lines and areas a symbol draws mean for its objects.

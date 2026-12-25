@@ -4,6 +4,7 @@
 //! as Mapper reads it. An object's symbol decides what kind of object it
 //! becomes; an object without a symbol is placed by the file's object type.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 
 use binrw::{BinRead as _, binrw};
@@ -17,6 +18,7 @@ use crate::objects::{
 use crate::ocd::Result;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::ocd::geometry::{read_polygon, read_rings};
+use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::SymbolNumbers;
 use crate::ocd::units::{FileCoord, radians};
 use crate::symbols::{Symbol, SymbolRef, SymbolSet};
@@ -129,11 +131,13 @@ struct FileObject {
 /// Read every object in `file` that is not deleted, in file order.
 pub fn read_objects(
     file: &OcdFile,
+    strings: &[ParameterString],
     symbols: &SymbolSet,
     numbers: &SymbolNumbers,
     warnings: &mut Warnings,
 ) -> Result<Vec<MapObject>> {
     let entries: Vec<ObjectIndexEntry> = file.index(file.header().first_object_block, warnings)?;
+    let layers = layer_names(strings);
     let mut objects = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         if entry.encryption != 0 {
@@ -153,9 +157,6 @@ pub fn read_objects(
         if object.coords.iter().any(|coord| coord.has_virtual_gap()) {
             warnings.map("gaps made in single lines and borders of areas are not supported; they are drawn closed");
         }
-        if entry.layer > 0 {
-            warnings.map("the layers that objects were imported from are not supported");
-        }
         let mut reader = ObjectReader {
             symbols,
             numbers,
@@ -165,10 +166,29 @@ pub fn read_objects(
         let mut read = reader.map_objects(object);
         for object in &mut read {
             object.set_hidden(entry.status == ObjectIndexEntry::HIDDEN);
+            if entry.layer > 0 {
+                // One without a name goes by its number.
+                let name = layers.get(&entry.layer).cloned();
+                let name = name.unwrap_or_else(|| entry.layer.to_string());
+                file.count_read(name.len())?;
+                object.set_layer(Some(name));
+            }
         }
         objects.extend(read);
     }
     Ok(objects)
+}
+
+/// The names of the layers that objects were imported from, by number.
+fn layer_names(strings: &[ParameterString]) -> HashMap<i16, String> {
+    strings
+        .iter()
+        .filter(|string| string.kind == kind::IMPORT_LAYER)
+        .filter_map(|string| {
+            let (_, number) = string.fields().find(|(code, _)| *code == 'n')?;
+            Some((number.trim().parse().ok()?, string.first().to_owned()))
+        })
+        .collect()
 }
 
 fn read_object(file: &OcdFile, position: u32) -> Result<FileObject> {

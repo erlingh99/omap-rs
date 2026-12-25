@@ -77,7 +77,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     let strings = strings::read_strings(&file, &mut warnings)?;
     let (colors, color_numbers) = colors::read_colors(&strings);
     let (symbols, symbol_numbers) = symbols::read_symbols(&file, &color_numbers, &mut warnings)?;
-    let objects = objects::read_objects(&file, &symbols, &symbol_numbers, &mut warnings)?;
+    let objects = objects::read_objects(&file, &strings, &symbols, &symbol_numbers, &mut warnings)?;
 
     let (geo_referencing, grid_spacing) =
         georef::read_georef(&strings, DEFAULT_SCALE, &mut warnings);
@@ -123,7 +123,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
     let mut warnings = Warnings::default();
     let colors = ColorWriter::new(&map.color_set, &map.symbol_set)?;
     let written_symbols = symbols::write_symbols(map, &colors, &mut warnings)?;
-    let objects = objects::write_objects(map, &written_symbols, &mut warnings)?;
+    let (objects, layers) = objects::write_objects(map, &written_symbols, &mut warnings)?;
     colors::warn_about_rgb(&map.color_set, &mut warnings);
     let mut strings = colors.strings(&map.color_set);
     strings.push(georef::write_georef(
@@ -132,6 +132,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
         &mut warnings,
     ));
     strings.extend(templates::write_templates(&map.templates, &mut warnings));
+    strings.extend(layers);
     strings.extend(view::write_notes(&map.notes));
     strings.push(view::write_view(&map.view));
 
