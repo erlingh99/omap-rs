@@ -4,7 +4,6 @@ use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
 use crate::NonNegativeF64;
-use crate::arena::Arena;
 use crate::colors::{
     Cmyk, Color, ColorComponent, ColorId, ColorSet, ColorValues, MixedColor, MixedColorValues, Rgb,
     Source, SpotColor, SpotColorValues, SymbolColor,
@@ -60,7 +59,7 @@ impl ColorSet {
         let mut colors_and_components: Vec<_> =
             colors_and_components.into_iter().enumerate().collect();
         colors_and_components.sort_by_key(|(_, (priority, _, _))| *priority);
-        let mut color_set = Self(Arena::with_capacity(colors_and_components.len()));
+        let mut color_set = Self::new();
         let mut by_index = Vec::with_capacity(colors_and_components.len());
         let mut by_priority = Vec::with_capacity(colors_and_components.len());
         let mut all_components = Vec::with_capacity(colors_and_components.len());

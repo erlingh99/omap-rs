@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::{Symbol, SymbolKey};
+use super::Symbol;
 use crate::arena::Arena;
 use crate::references::{Reference, References};
 use crate::{
@@ -23,14 +23,14 @@ use crate::{
 ///
 /// # A handle belongs to one set
 ///
-/// Handles are slot keys, not pointers, so they carry no record of which set
+/// Handles are keys, not pointers, so they carry no record of which set
 /// minted them. Using one against a *different* [`SymbolSet`] is not caught:
-/// it resolves to whatever occupies that slot, which is an unrelated symbol
+/// it resolves to whatever has that key, which is an unrelated symbol
 /// rather than a `None`. Keep a handle with the [`crate::Omap`] it came from.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SymbolSet {
-    pub(crate) symbols: Arena<Symbol, SymbolKey>,
+    pub(crate) symbols: Arena<Symbol>,
     /// The name of the symbol set.
     pub name: String,
 }
@@ -76,7 +76,7 @@ macro_rules! impl_typed_accessors {
 impl SymbolSet {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            symbols: Arena::new(),
+            symbols: Arena::default(),
             name: name.into(),
         }
     }
@@ -229,10 +229,8 @@ impl SymbolSet {
 
     /// Get the symbol at a position.
     pub fn find_at(&self, index: usize) -> Option<SymbolRef<'_>> {
-        Some(SymbolRef::new(
-            SymbolId(self.symbols.id_at(index)?),
-            self.symbols.get_at(index)?,
-        ))
+        let (id, symbol) = self.symbols.get_at(index)?;
+        Some(SymbolRef::new(SymbolId(id), symbol))
     }
 
     /// Get the position of a symbol, or `None` if it is not in this set.
@@ -378,31 +376,12 @@ impl SymbolSet {
 
     /// Would adding `component` to `target` make the combined symbol
     /// definitions cyclic?
-    ///
-    /// One visited set, no raw pointers, no borrows, and no way to fail.
     pub fn would_cycle(&self, target: SymbolId, component: PathSymbolId) -> bool {
-        let mut visited = HashSet::new();
-        self.reaches(SymbolId::from(component), target, &mut visited)
-    }
-
-    fn reaches(&self, from: SymbolId, goal: SymbolId, visited: &mut HashSet<SymbolId>) -> bool {
-        if from == goal {
-            return true;
-        }
-        if !visited.insert(from) {
-            return false;
-        }
-        let components: Vec<SymbolId> = match self.get(from).map(|symbol| symbol.symbol()) {
-            Some(Symbol::CombinedArea(symbol)) => {
-                symbol.public_components().map(Into::into).collect()
-            }
-            Some(Symbol::CombinedLine(symbol)) => {
-                symbol.public_components().map(Into::into).collect()
-            }
-            _ => return false,
-        };
-        components
-            .into_iter()
-            .any(|next| self.reaches(next, goal, visited))
+        let component = SymbolId::from(component);
+        component == target
+            || self.get(component).is_some_and(|symbol| {
+                self.symbols_reached_by(symbol.symbol())
+                    .any(|(id, _)| id == target)
+            })
     }
 }

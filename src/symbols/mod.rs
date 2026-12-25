@@ -13,7 +13,6 @@ mod text_symbol;
 
 pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern, Irregularity};
 pub use combined_symbol::{CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component};
-pub(crate) use ids::SymbolKey;
 pub use ids::{
     AreaPathSymbolId, AreaSymbolId, CombinedAreaSymbolId, CombinedLineSymbolId, LinePathSymbolId,
     LineSymbolId, PathSymbolId, PointSymbolId, RectangleSymbolId, SymbolId, SymbolKind,

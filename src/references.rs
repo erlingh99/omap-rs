@@ -18,13 +18,13 @@
 
 use std::collections::HashSet;
 
-use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor};
+use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
     Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol, LineSymbolBorder,
     PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId, SwitchedOffSymbols, Symbol,
-    SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
+    SymbolId, SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color or symbol a value refers to.
@@ -36,23 +36,23 @@ pub enum Reference {
 
 /// The handles still present in each set.
 pub struct Live {
-    symbols: HashSet<SymbolKey>,
-    colors: HashSet<ColorKey>,
+    symbols: HashSet<SymbolId>,
+    colors: HashSet<ColorId>,
 }
 
 impl Live {
     /// The handles in the two sets now.
     pub(crate) fn of(color_set: &ColorSet, symbol_set: &SymbolSet) -> Self {
         Self {
-            symbols: symbol_set.ids().map(|id| id.0).collect(),
-            colors: color_set.ids().map(|id| id.0).collect(),
+            symbols: symbol_set.ids().collect(),
+            colors: color_set.ids().collect(),
         }
     }
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.contains(&id.0),
-            Reference::Symbol(id) => self.symbols.contains(&id.0),
+            Reference::Color(id) => self.colors.contains(&id),
+            Reference::Symbol(id) => self.symbols.contains(&id),
         }
     }
 
