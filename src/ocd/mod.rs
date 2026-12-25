@@ -83,7 +83,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
 const WRITTEN_VERSION: u16 = 12;
 
 /// Write `map` in the OCAD format, version 12, and return what the file
-/// could not hold of it. Symbols and objects are not written yet.
+/// could not hold of it. Objects are not written yet.
 ///
 /// The format cannot hold a reference to a removed color or symbol, so the
 /// map is written as [`Omap::prune_dangling_references`] would leave it. The
@@ -100,6 +100,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
 
     let mut warnings = Warnings::default();
     let colors = ColorWriter::new(&map.color_set, &map.symbol_set)?;
+    let written_symbols = symbols::write_symbols(map, &colors, &mut warnings)?;
     colors::warn_about_rgb(&map.color_set, &mut warnings);
     let mut strings = colors.strings(&map.color_set);
     strings.push(georef::write_georef(
@@ -118,6 +119,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
         ..FileHeader::default()
     };
     header.first_string_block = layout.add_index(strings::string_items(&strings)?)?;
+    header.first_symbol_block = layout.add_index(written_symbols.items)?;
     writer.write_all(&layout.finish(&header)?)?;
     writer.flush()?;
     Ok(warnings.into_vec())

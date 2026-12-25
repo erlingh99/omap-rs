@@ -9,16 +9,18 @@ use std::io::Cursor;
 
 use binrw::BinRead as _;
 
-use super::raw::{AreaTail, BaseSymbol, Element, read_elements};
+use super::point::data_size;
+use super::raw::{AreaTail, BaseSymbol, Element, read_elements, symbol_type};
+use super::write::{NO_MINIMUM_SIZE, SymbolBytes, Writer, units_u16};
 use super::{ReadSymbol, Reader};
-use crate::NonNegativeF64;
 use crate::colors::SymbolColor;
 use crate::ocd::Result;
-use crate::ocd::units::{length, radians};
+use crate::ocd::units::{length, radians, to_tenths_of_degree};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, ClippingOption, CombinedAreaSymbol, FillPattern,
     PublicOrPrivateSymbol, SymbolCommon,
 };
+use crate::{Code, NonNegativeF64};
 
 impl Reader<'_> {
     pub(super) fn area_symbol(
@@ -117,5 +119,191 @@ impl Reader<'_> {
                 length(f64::from(tail.structure_width) / 2.),
             ));
         }
+    }
+}
+
+impl Writer<'_> {
+    /// An area symbol, with `border` the number of its border line.
+    pub(super) fn area_symbol(
+        &mut self,
+        number: i32,
+        common: &SymbolCommon,
+        area: &AreaSymbol,
+        border: Option<i32>,
+    ) -> Result<usize> {
+        let code = common.code;
+        let mut bytes = self.start(number, symbol_type::AREA, common);
+        if area.is_rotatable {
+            bytes.base.flags |= BaseSymbol::ROTATABLE;
+        }
+        if area.minimum_area.get() > 0. {
+            self.warnings.map(NO_MINIMUM_SIZE);
+        }
+        let mut tail = AreaTail::default();
+        if let Some(color) = self.color(&mut bytes, area.color) {
+            tail.fill_on = 1;
+            tail.fill_color = color;
+        }
+        if let Some(border) = border {
+            tail.border_on = 1;
+            tail.border_symbol = border;
+        }
+        let mut hatches = Vec::new();
+        let mut structures = Vec::new();
+        for pattern in &area.patterns {
+            match pattern {
+                FillPattern::LinePattern { .. } => hatches.push(pattern),
+                FillPattern::PointPattern { .. } => structures.push(pattern),
+            }
+        }
+        self.hatching(&mut bytes, code, &hatches, &mut tail);
+        let elements = self.structure(&mut bytes, code, &structures, &mut tail)?;
+        bytes.append(&tail)?;
+        bytes.append(&elements)?;
+        self.finish(bytes, 0)
+    }
+
+    fn hatching(
+        &mut self,
+        bytes: &mut SymbolBytes,
+        code: Code,
+        hatches: &[&FillPattern],
+        tail: &mut AreaTail,
+    ) {
+        let mut lines: Vec<_> = hatches
+            .iter()
+            .filter_map(|pattern| match pattern {
+                FillPattern::LinePattern {
+                    angle,
+                    line_spacing,
+                    line_offset,
+                    line_color,
+                    line_width,
+                    ..
+                } => Some((
+                    *angle,
+                    *line_spacing,
+                    *line_offset,
+                    *line_color,
+                    *line_width,
+                )),
+                FillPattern::PointPattern { .. } => None,
+            })
+            .collect();
+        // One that draws nothing does not take the place of one that does.
+        lines.retain(|&(_, _, _, color, width)| {
+            units_u16(width.get()) > 0 && self.colors.number(color).is_some()
+        });
+        let mut lines = lines.into_iter();
+        let Some((angle, spacing, offset, color, width)) = lines.next() else {
+            return;
+        };
+        let Some(color_number) = self.color(bytes, color) else {
+            return;
+        };
+        let mut has_offset = offset.get() != 0.;
+        tail.hatch_mode = 1;
+        tail.hatch_color = color_number;
+        tail.hatch_line_width = units_u16(width.get());
+        tail.hatch_distance = units_u16(spacing.get());
+        tail.hatch_angle_1 = to_tenths_of_degree(angle);
+        if let Some((second_angle, second_spacing, second_offset, second_color, second_width)) =
+            lines.next()
+        {
+            if second_color == color && second_spacing == spacing && second_width == width {
+                tail.hatch_mode = AreaTail::HATCH_CROSS;
+                tail.hatch_angle_2 = to_tenths_of_degree(second_angle);
+                has_offset |= second_offset.get() != 0.;
+            } else {
+                self.warnings
+                    .symbol(code, "a hatch unlike the first was dropped");
+            }
+        }
+        if lines.next().is_some() {
+            self.warnings
+                .symbol(code, "hatches beyond two were dropped");
+        }
+        if has_offset {
+            self.warnings.symbol(code, "a hatch's offset was dropped");
+        }
+    }
+
+    fn structure(
+        &mut self,
+        bytes: &mut SymbolBytes,
+        code: Code,
+        structures: &[&FillPattern],
+        tail: &mut AreaTail,
+    ) -> Result<Vec<Element>> {
+        let mut points: Vec<_> = structures
+            .iter()
+            .filter_map(|pattern| match pattern {
+                FillPattern::PointPattern {
+                    clip_options,
+                    angle,
+                    line_spacing,
+                    line_offset,
+                    offset_along_line,
+                    point_distance,
+                    point,
+                    ..
+                } => Some((
+                    *clip_options,
+                    *angle,
+                    *line_spacing,
+                    *line_offset,
+                    *offset_along_line,
+                    *point_distance,
+                    point,
+                )),
+                FillPattern::LinePattern { .. } => None,
+            })
+            .collect();
+        // One that draws nothing does not take the place of one that does.
+        points.retain(|&(.., point)| !super::point::is_empty(point));
+        let Some(&(clip, angle, spacing, offset, along, distance, point)) = points.first() else {
+            return Ok(Vec::new());
+        };
+        let elements = self.elements(bytes, code, point, geo_types::Coord::zero())?;
+        let second_elements = match points.get(1) {
+            Some(&(.., second)) => {
+                // Only to compare: its colors do not count as used.
+                let mut unused = self.start(0, symbol_type::AREA, &SymbolCommon::default());
+                self.elements(&mut unused, code, second, geo_types::Coord::zero())?
+            }
+            None => Vec::new(),
+        };
+        let shifted = points.get(1).is_some_and(|&(c, a, s, o, al, d, _)| {
+            second_elements == elements
+                && std::mem::discriminant(&c) == std::mem::discriminant(&clip)
+                && (a - angle).abs() < 1e-9
+                && s == spacing
+                && d == distance
+                && (o.get() - spacing.get() / 2.).abs() < 0.005
+                && (al.get() - distance.get() / 2.).abs() < 0.005
+        });
+        if offset.get() != 0. || along.get() != 0. {
+            self.warnings
+                .symbol(code, "a structure's offsets were dropped");
+        }
+        if points.len() > if shifted { 2 } else { 1 } {
+            self.warnings
+                .symbol(code, "structures beyond the first were dropped");
+        }
+        tail.structure_mode = if shifted {
+            AreaTail::STRUCTURE_SHIFTED
+        } else {
+            AreaTail::STRUCTURE_ALIGNED
+        };
+        tail.structure_draw = clip as u8;
+        tail.structure_width = units_u16(distance.get());
+        tail.structure_height = units_u16(if shifted {
+            spacing.get() / 2.
+        } else {
+            spacing.get()
+        });
+        tail.structure_angle = to_tenths_of_degree(angle);
+        tail.data_size = data_size(&elements)?;
+        Ok(elements)
     }
 }

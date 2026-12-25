@@ -47,6 +47,11 @@ impl BezierPolygon {
         }
     }
 
+    /// Every ring, the exterior first.
+    pub fn rings(&self) -> impl Iterator<Item = &BezierPath> {
+        std::iter::once(&self.exterior).chain(&self.interiors)
+    }
+
     /// Fit smooth Bézier paths to every ring within `allowed_error`.
     ///
     /// Every fitted vertex initially has its forced dash-point state disabled.

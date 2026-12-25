@@ -247,6 +247,18 @@ impl ColorWriter {
         })
     }
 
+    /// The number `color` is written under, or `None` for no color.
+    pub fn number(&self, color: SymbolColor) -> Option<u16> {
+        match color {
+            SymbolColor::Color(id) => self.numbers.get(&id).copied(),
+            SymbolColor::RegistrationBlack => {
+                self.registration_used.set(true);
+                Some(REGISTRATION_NUMBER)
+            }
+            SymbolColor::NoColor => None,
+        }
+    }
+
     /// The color and separation records, once the symbols have asked for
     /// every number they need.
     pub fn strings(&self, colors: &ColorSet) -> Vec<ParameterString> {
@@ -365,8 +377,23 @@ fn tenths(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::colors::ColorSet;
+    use crate::colors::{ColorSet, SymbolColor};
     use crate::ocd::Result;
+
+    #[test]
+    fn a_spot_color_a_symbol_cannot_use_is_only_a_separation() -> Result<()> {
+        use crate::colors::{Cmyk, MixedColor, SpotColor};
+        let mut colors = ColorSet::new();
+        let middle = colors.push(SpotColor::new("Middle", "Middle", Cmyk::default()));
+        let mixed = colors.push(MixedColor::new("Mixed", Vec::new()));
+        let trailing = colors.push(SpotColor::new("Trailing", "Trailing", Cmyk::default()));
+        let writer = super::ColorWriter::new(&colors, &crate::symbols::SymbolSet::new(""))?;
+        assert_eq!(writer.number(SymbolColor::Color(middle)), Some(1));
+        assert_eq!(writer.number(SymbolColor::Color(mixed)), Some(2));
+        assert_eq!(writer.number(SymbolColor::Color(trailing)), None);
+        assert_eq!(writer.number(SymbolColor::NoColor), None);
+        Ok(())
+    }
 
     #[test]
     fn a_color_keeps_its_opacity() -> Result<()> {

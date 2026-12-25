@@ -6,17 +6,21 @@ use std::io::Cursor;
 use binrw::BinRead as _;
 use geo_types::{Coord, Point};
 
-use super::raw::{BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements};
-use super::{PLAIN_LINE_STYLES, Reader, read_line_style};
-use crate::Code;
+use super::line::is_dashed;
+use super::raw::{
+    BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements, symbol_type,
+};
+use super::write::{SymbolBytes, Writer, has_point_symbols, units_i16};
+use super::{BEVEL_FLAT, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
 use crate::colors::SymbolColor;
 use crate::objects::{AreaObject, LineObject, PointObject};
-use crate::ocd::Result;
-use crate::ocd::geometry::{read_polygon, read_rings};
-use crate::ocd::units::length;
+use crate::ocd::geometry::{read_polygon, read_rings, write_rings};
+use crate::ocd::units::{FileCoord, length, to_units};
+use crate::ocd::{Error, Result};
 use crate::symbols::{
     AreaSymbol, CapStyle, Element, JoinStyle, LineSymbol, PointSymbol, SymbolCommon,
 };
+use crate::{Code, Transformable as _};
 
 impl Reader<'_> {
     /// A point symbol.
@@ -156,4 +160,188 @@ pub fn is_empty(symbol: &PointSymbol) -> bool {
     symbol.elements.is_empty()
         && (symbol.inner_color == SymbolColor::NoColor || symbol.inner_radius.get() <= 0.)
         && (symbol.outer_color == SymbolColor::NoColor || symbol.outer_width.get() <= 0.)
+}
+
+impl Writer<'_> {
+    pub(super) fn point_symbol(
+        &mut self,
+        number: i32,
+        common: &SymbolCommon,
+        point: &PointSymbol,
+    ) -> Result<usize> {
+        let mut bytes = self.start(number, symbol_type::POINT, common);
+        if point.is_rotatable {
+            bytes.base.flags |= BaseSymbol::ROTATABLE;
+        }
+        let elements = self.elements(&mut bytes, common.code, point, Coord::zero())?;
+        bytes.append(&PointTail {
+            data_size: data_size(&elements)?,
+            reserved: 0,
+        })?;
+        bytes.append(&elements)?;
+        self.finish(bytes, extent(&elements))
+    }
+
+    /// The style of a line in a point symbol: its own, or the nearest there is.
+    fn element_line_style(&mut self, code: Code, line: &LineSymbol) -> u16 {
+        let (cap, join) = (line.cap_style, line.join_style);
+        let style = |cap, join| line_style(PLAIN_LINE_STYLES, cap, join);
+        let nearest = style(cap, join).or_else(|| {
+            self.warnings.symbol(
+                code,
+                "an element line's caps and joins have no OCAD style; the nearest was used",
+            );
+            if cap == CapStyle::Round || join == JoinStyle::Round {
+                style(CapStyle::Round, JoinStyle::Round)
+            } else {
+                style(CapStyle::Flat, join)
+            }
+        });
+        nearest.unwrap_or(BEVEL_FLAT)
+    }
+
+    /// The elements that draw `point`, placed at `offset`.
+    pub(super) fn elements(
+        &mut self,
+        bytes: &mut SymbolBytes,
+        code: Code,
+        point: &PointSymbol,
+        offset: Coord,
+    ) -> Result<Vec<FileElement>> {
+        let mut elements = Vec::new();
+        let at = FileCoord::from_coord(offset)?;
+        if point.inner_radius.get() > 0.
+            && let Some(color) = self.color(bytes, point.inner_color)
+        {
+            let header = ElementHeader {
+                element_type: ElementHeader::DOT,
+                color,
+                diameter: units_i16(2. * point.inner_radius.get()),
+                ..ElementHeader::default()
+            };
+            elements.push(element_of(header, vec![at])?);
+        }
+        if point.outer_width.get() > 0.
+            && let Some(color) = self.color(bytes, point.outer_color)
+        {
+            let header = ElementHeader {
+                element_type: ElementHeader::CIRCLE,
+                color,
+                line_width: units_i16(point.outer_width.get()),
+                diameter: units_i16(2. * point.inner_radius.get() + point.outer_width.get()),
+                ..ElementHeader::default()
+            };
+            elements.push(element_of(header, vec![at])?);
+        }
+        for element in &point.elements {
+            match element {
+                Element::Point { symbol, object } => {
+                    if !symbol.elements.is_empty() || object.rotation != 0. {
+                        self.warnings.symbol(
+                            code,
+                            "an embedded point symbol's own rotation and elements were dropped",
+                        );
+                    }
+                    let position = offset + object.geometry.0;
+                    let flat = PointSymbol {
+                        elements: Vec::new(),
+                        ..(**symbol).clone()
+                    };
+                    elements.extend(self.elements(bytes, code, &flat, position)?);
+                }
+                Element::Line { symbol, object } => {
+                    let Some(color) = self.color(bytes, symbol.color) else {
+                        continue;
+                    };
+                    if symbol.border.is_some() || is_dashed(symbol) || has_point_symbols(symbol) {
+                        self.warnings.symbol(
+                            code,
+                            "an element line's dashes, borders and symbols were dropped",
+                        );
+                    }
+                    let flags = self.element_line_style(code, symbol);
+                    let shifted = object.geometry.clone().transform(|c| c + offset);
+                    // OCAD knows holes only in areas, so one line per path.
+                    for path in [&shifted] {
+                        let coords = write_rings([path], FileCoord::CORNER_POINT)?;
+                        if coords.is_empty() {
+                            continue;
+                        }
+                        let header = ElementHeader {
+                            element_type: ElementHeader::LINE,
+                            flags,
+                            color,
+                            line_width: units_i16(symbol.line_width.get()),
+                            ..ElementHeader::default()
+                        };
+                        elements.push(element_of(header, coords)?);
+                    }
+                }
+                Element::Area { symbol, object } => {
+                    let Some(color) = self.color(bytes, symbol.color) else {
+                        continue;
+                    };
+                    if !symbol.patterns.is_empty() {
+                        self.warnings
+                            .symbol(code, "an element area's patterns were dropped");
+                    }
+                    let shifted = object.geometry.clone().transform(|c| c + offset);
+                    let coords = write_rings(shifted.rings(), FileCoord::CORNER_POINT)?;
+                    if coords.is_empty() {
+                        continue;
+                    }
+                    let header = ElementHeader {
+                        element_type: ElementHeader::AREA,
+                        color,
+                        ..ElementHeader::default()
+                    };
+                    elements.push(element_of(header, coords)?);
+                }
+            }
+        }
+        Ok(elements)
+    }
+}
+
+/// An element whose header says how many coordinates it has.
+fn element_of(mut header: ElementHeader, coords: Vec<FileCoord>) -> Result<FileElement> {
+    header.coord_count =
+        u16::try_from(coords.len()).map_err(|_too_many| Error::TooMany("element coordinates"))?;
+    Ok(FileElement { header, coords })
+}
+
+/// The data size of `elements`, in 8-byte units.
+pub(super) fn data_size(elements: &[FileElement]) -> Result<u16> {
+    let units: usize = elements
+        .iter()
+        .map(|element| 2 + element.coords.len())
+        .sum();
+    u16::try_from(units).map_err(|_too_large| Error::TooMany("point symbol elements"))
+}
+
+/// How far `elements` reach from the origin, in file units.
+pub(super) fn extent<'a>(elements: impl IntoIterator<Item = &'a FileElement>) -> i32 {
+    elements
+        .into_iter()
+        .map(|element| {
+            let reach = element
+                .coords
+                .iter()
+                .map(|coord| {
+                    let coord = coord.coord();
+                    to_units(coord.x.hypot(coord.y))
+                })
+                .fold(0., f64::max);
+            let line_width = f64::from(element.header.line_width);
+            let diameter = f64::from(element.header.diameter);
+            // A circle's diameter is to the middle of its ring.
+            let width = match element.header.element_type {
+                ElementHeader::CIRCLE => f64::midpoint(diameter, line_width),
+                ElementHeader::DOT => diameter / 2.,
+                _ => line_width / 2.,
+            };
+            reach + width
+        })
+        .fold(0., f64::max)
+        .ceil() as i32
 }

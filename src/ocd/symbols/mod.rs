@@ -11,6 +11,7 @@ mod point;
 pub mod raw;
 mod rectangle;
 mod text;
+mod write;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -30,6 +31,7 @@ use crate::warning::{Warning, Warnings};
 pub use line::is_dashed;
 pub use point::is_empty;
 use raw::{BaseSymbol, symbol_type};
+pub use write::write_symbols;
 
 /// A symbol index entry: the symbol's file position.
 #[binrw]
@@ -192,6 +194,10 @@ fn common(base: &BaseSymbol) -> SymbolCommon {
     }
 }
 
+/// The line style for bevel joins and flat caps, which others are read or
+/// written as if they have to.
+const BEVEL_FLAT: u16 = 0;
+
 /// Line styles and the caps and joins they stand for. The ones that framing and
 /// the lines in point symbols can have come first.
 const LINE_STYLES: [(u16, CapStyle, JoinStyle); 6] = [
@@ -213,6 +219,19 @@ fn read_line_style(
 ) -> Option<(CapStyle, JoinStyle)> {
     let style = styles.iter().find(|style| style.0 == number)?;
     Some((style.1, style.2))
+}
+
+/// The one of `styles` with these caps and joins. OCAD has no square caps and no
+/// flat caps with round joins.
+fn line_style(
+    styles: &[(u16, CapStyle, JoinStyle)],
+    cap: CapStyle,
+    join: JoinStyle,
+) -> Option<u16> {
+    styles
+        .iter()
+        .find(|style| (style.1, style.2) == (cap, join))
+        .map(|style| style.0)
 }
 
 /// Point the area symbol `id` at its border, the symbol `named`. Returns whether

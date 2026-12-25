@@ -4,7 +4,10 @@
 //! then its end point. The first point of a hole carries the hole flag, which
 //! starts a new ring.
 
+use linestring2bezier::BezierSegment;
+
 use crate::objects::{BezierPath, BezierPolygon, PathBuilder};
+use crate::ocd::Result;
 use crate::ocd::units::FileCoord;
 
 /// The rings `coords` describe, each as a Bézier path; empty rings are left
@@ -43,9 +46,48 @@ pub fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
     BezierPolygon::new(exterior, rings.collect()).ok()
 }
 
+/// The coordinates of `rings`, each after the first starting a hole. Dash
+/// points get `dash_flag` on y.
+pub fn write_rings<'a>(
+    rings: impl IntoIterator<Item = &'a BezierPath>,
+    dash_flag: i32,
+) -> Result<Vec<FileCoord>> {
+    let mut coords = Vec::new();
+    for (ring_index, ring) in rings.into_iter().enumerate() {
+        let is_dash_point = ring.vertex_is_dash_point();
+        let mut segments = ring.geometry().segments();
+        let Some(first) = segments.next() else {
+            continue;
+        };
+        let mut start = FileCoord::from_coord(first.start())?;
+        if ring_index > 0 {
+            start.y |= FileCoord::HOLE_START;
+        }
+        if is_dash_point.first() == Some(&true) {
+            start.y |= dash_flag;
+        }
+        coords.push(start);
+        for (index, segment) in std::iter::once(first).chain(segments).enumerate() {
+            if let BezierSegment::Bezier(curve) = segment {
+                let mut first = FileCoord::from_coord(curve.handle1)?;
+                first.x |= FileCoord::FIRST_CONTROL_POINT;
+                let mut second = FileCoord::from_coord(curve.handle2)?;
+                second.x |= FileCoord::SECOND_CONTROL_POINT;
+                coords.extend([first, second]);
+            }
+            let mut end = FileCoord::from_coord(segment.end())?;
+            if is_dash_point.get(index + 1) == Some(&true) {
+                end.y |= dash_flag;
+            }
+            coords.push(end);
+        }
+    }
+    Ok(coords)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::read_polygon;
+    use super::{read_polygon, read_rings};
     use crate::ocd::units::FileCoord;
 
     fn point(x: i32, y: i32) -> FileCoord {
@@ -59,6 +101,28 @@ mod tests {
         coord.x |= x_flags;
         coord.y |= y_flags;
         coord
+    }
+
+    #[test]
+    fn control_points_make_a_curve_and_flags_mark_dash_points() {
+        let coords = [
+            point(0, 0),
+            flagged(point(100, 0), FileCoord::FIRST_CONTROL_POINT, 0),
+            flagged(point(200, 100), FileCoord::SECOND_CONTROL_POINT, 0),
+            flagged(point(200, 200), 0, FileCoord::DASH_POINT),
+            flagged(point(0, 200), 0, FileCoord::CORNER_POINT),
+        ];
+        let rings = read_rings(&coords);
+        assert_eq!(rings.len(), 1);
+        let path = &rings[0];
+        assert_eq!(path.num_segments(), 2);
+        assert!(
+            path.geometry()
+                .segments()
+                .next()
+                .is_some_and(|s| s.is_bezier_curve())
+        );
+        assert_eq!(path.vertex_is_dash_point(), [false, true, true]);
     }
 
     #[test]
