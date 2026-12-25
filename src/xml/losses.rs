@@ -5,8 +5,8 @@
 
 use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, FillPattern, FramingMode, JoinStyle, LineSymbol, OuterDashes,
-    Symbol, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
+    OuterDashes, PointSymbol, Symbol, TextSymbol,
 };
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
@@ -73,20 +73,36 @@ fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
             }
             issues
         }
-        Symbol::Point(_) => Vec::new(),
+        Symbol::Point(point) => point_issues(point),
     }
 }
 
-fn area_issues(area: &AreaSymbol) -> Vec<&'static str> {
-    let is_irregular = |pattern: &FillPattern| match pattern {
-        FillPattern::PointPattern { irregularity, .. } => !irregularity.is_regular(),
-        FillPattern::LinePattern { .. } => false,
+/// What Mapper lacks of the symbols in `point`.
+fn point_issues(point: &PointSymbol) -> Vec<&'static str> {
+    let element_issues = |element: &Element| match element {
+        Element::Point { symbol, .. } => point_issues(symbol),
+        Element::Line { symbol, .. } => line_issues(symbol),
+        Element::Area { symbol, .. } => area_issues(symbol),
     };
-    if area.patterns.iter().any(is_irregular) {
-        vec!["an irregular pattern was made regular"]
-    } else {
-        Vec::new()
+    point.elements.iter().flat_map(element_issues).collect()
+}
+
+fn area_issues(area: &AreaSymbol) -> Vec<&'static str> {
+    let mut issues = Vec::new();
+    for pattern in &area.patterns {
+        if let FillPattern::PointPattern {
+            irregularity,
+            point,
+            ..
+        } = pattern
+        {
+            if !irregularity.is_regular() {
+                issues.push("an irregular pattern was made regular");
+            }
+            issues.extend(point_issues(point));
+        }
     }
+    issues
 }
 
 fn text_issues(text: &TextSymbol) -> Vec<&'static str> {
@@ -139,6 +155,18 @@ fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
     {
         issues.push("point symbols that are switched off were left out");
     }
+    let along = [
+        &line.start_symbol,
+        &line.mid_symbol,
+        &line.end_symbol,
+        &line.dash_symbol,
+    ];
+    issues.extend(
+        along
+            .into_iter()
+            .flatten()
+            .flat_map(|symbol| point_issues(symbol)),
+    );
     issues
 }
 
