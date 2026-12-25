@@ -1,7 +1,7 @@
 //! Area symbols and their fill patterns.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::BytesStart;
 
 use crate::Code;
 use crate::colors::ColorSet;
@@ -61,77 +61,54 @@ impl FillPattern {
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
+        let (Self::LinePattern {
+            angle,
+            rotatable,
+            line_spacing,
+            line_offset,
+            ..
+        }
+        | Self::PointPattern {
+            angle,
+            rotatable,
+            line_spacing,
+            line_offset,
+            ..
+        }) = self;
+        let pattern_type = match self {
+            Self::LinePattern { .. } => 1,
+            Self::PointPattern { .. } => 2,
+        };
+        let tag = Tag::new("pattern")
+            .attr("type", pattern_type)
+            .attr("angle", angle)
+            .flag("rotatable", *rotatable)
+            .length("line_spacing", *line_spacing)?
+            .length("line_offset", *line_offset)?;
         match self {
             Self::LinePattern {
-                angle,
-                line_spacing,
-                line_offset,
                 line_color,
                 line_width,
-                rotatable,
-            } => {
-                let mut bs = BytesStart::new("pattern")
-                    .with_attributes([("type", "1"), ("angle", angle.to_string().as_str())]);
-                if *rotatable {
-                    bs.push_attribute(("rotatable", "true"));
-                }
-                bs.push_attribute((
-                    "line_spacing",
-                    line_spacing.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "line_offset",
-                    line_offset.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute(("offset_along_line", "0"));
-                bs.push_attribute(("color", line_color.to_index(color_set).to_string().as_str()));
-                bs.push_attribute((
-                    "line_width",
-                    line_width.to_file_value()?.to_string().as_str(),
-                ));
-                writer.write_event(Event::Empty(bs))?;
-            }
+                ..
+            } => tag
+                .attr("offset_along_line", 0)
+                .attr("color", line_color.to_index(color_set))
+                .length("line_width", *line_width)?
+                .empty(writer),
             Self::PointPattern {
                 clip_options,
-                angle,
-                line_spacing,
-                line_offset,
                 offset_along_line,
                 point_distance,
                 point,
-                irregularity: _,
-                rotatable,
+                ..
             } => {
-                let mut bs = BytesStart::new("pattern")
-                    .with_attributes([("type", "2"), ("angle", angle.to_string().as_str())]);
-                if *clip_options as u8 > 0 {
-                    bs.push_attribute(("no_clipping", (*clip_options as u8).to_string().as_str()));
-                }
-                if *rotatable {
-                    bs.push_attribute(("rotatable", "true"));
-                }
-                bs.push_attribute((
-                    "line_spacing",
-                    line_spacing.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "line_offset",
-                    line_offset.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "offset_along_line",
-                    offset_along_line.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "point_distance",
-                    point_distance.to_file_value()?.to_string().as_str(),
-                ));
-                writer.write_event(Event::Start(bs))?;
-                point.write(writer, color_set)?;
-                writer.write_event(Event::End(BytesEnd::new("pattern")))?;
+                let clip_options = *clip_options as u8;
+                tag.optional("no_clipping", (clip_options != 0).then_some(clip_options))
+                    .length("offset_along_line", *offset_along_line)?
+                    .length("point_distance", *point_distance)?
+                    .content(writer, |writer| point.write(writer, color_set))
             }
         }
-        Ok(())
     }
 }
 
