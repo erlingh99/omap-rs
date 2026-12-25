@@ -2,13 +2,13 @@
 
 use omap::geo_types::{Coord, LineString, Point};
 use omap::objects::{
-    BezierPath, HorizontalAlign, LineObject, MapObject, PointObject, TextGeometry, TextObject,
-    VertexMarks,
+    BezierPath, HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry,
+    TextObject, VertexMarks,
 };
 use omap::symbols::{
     AreaSymbol, ClippingOption, DashStyle, FillPattern, Framing, FramingMode, Irregularity,
-    JoinStyle, LineSymbol, OuterDashes, PointSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols,
-    TextSymbol,
+    JoinStyle, LineSymbol, OuterDashes, PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards,
+    Shrinking, SwitchedOffSymbols, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -103,6 +103,36 @@ fn an_irregular_pattern_becomes_regular() {
     );
     assert_warns(&warnings, &["irregular pattern"]);
     assert_eq!(read, area(Irregularity::default()).into());
+}
+
+/// A line has no grid, but can go around rounded corners.
+#[test]
+fn a_rectangle_becomes_a_closed_line() {
+    for (corner_radius, vertices) in [(0., 5), (2., 9), (100., 9)] {
+        let mut symbol = RectangleSymbol::new(code(), "frame");
+        symbol.corner_radius = mm(corner_radius);
+        symbol.grid = Some(RectangleGrid {
+            cell_width: mm(1.),
+            cell_height: mm(1.),
+            numbering: None,
+        });
+        let mut map = empty_map();
+        let symbol = map.symbol_set.add_rectangle_symbol(symbol);
+        let mut rectangle = RectangleObject::new(Some(symbol), Coord::zero(), mm(20.), mm(10.), 0.);
+        let _old = rectangle.tags_mut().insert("key".to_owned(), String::new());
+        add(&mut map, rectangle);
+
+        let (map, warnings) = through("omap", &map);
+        assert_warns(&warnings, &["became a line symbol", "the grid"]);
+        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+            panic!("no line");
+        };
+        assert!(line.symbol.is_some());
+        assert_eq!(line.tags().len(), 1);
+        let path = line.geometry.first();
+        assert!(path.is_closed());
+        assert_eq!(path.num_vertices(), vertices);
+    }
 }
 
 /// It is put where it is aligned to, in the direction of the path there.

@@ -209,6 +209,7 @@ pub fn write_symbols(
             Symbol::Point(point) => writer.point_symbol(number, common, point)?,
             Symbol::Line(line) => writer.line_symbol(number, common, LineParts::single(line))?,
             Symbol::Area(area) => writer.area_symbol(number, common, area, None)?,
+            Symbol::Rectangle(rectangle) => writer.rectangle_symbol(number, common, rectangle)?,
             Symbol::Text(text) => {
                 let variants = variants.get(&id).map_or(&[][..], Vec::as_slice);
                 let written = writer.text_symbol(number, common, text, variants)?;

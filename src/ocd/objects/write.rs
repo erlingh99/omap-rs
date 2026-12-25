@@ -166,7 +166,7 @@ impl SymbolTraits {
                         }
                     }
                 }
-                Symbol::Point(_) | Symbol::Text(_) => (),
+                Symbol::Point(_) | Symbol::Text(_) | Symbol::Rectangle(_) => (),
             }
         }
         let is_dashed = lines.iter().any(|line| line.is_dashed);
@@ -196,7 +196,7 @@ fn has_both_marks(object: &MapObject) -> bool {
     match object {
         MapObject::Line(line) => line.geometry.iter().any(has_both),
         MapObject::Area(area) => area.geometry.rings().any(has_both),
-        MapObject::Point(_) | MapObject::Text(_) => false,
+        MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => false,
     }
 }
 
@@ -240,6 +240,12 @@ fn write_object(
             header.object_type = object_type::AREA;
             header.angle = to_tenths_of_degree(area.pattern_rotation.rotation);
             vec![write_rings(area.geometry.rings(), both)?]
+        }
+        MapObject::Rectangle(rectangle) => {
+            header.object_type = object_type::RECTANGLE;
+            header.angle = to_tenths_of_degree(rectangle.rotation());
+            let corners = rectangle.corners.into_iter();
+            vec![corners.map(FileCoord::from_coord).collect::<Result<_>>()?]
         }
         MapObject::Text(object) => {
             if !matches!(object.geometry, TextGeometry::Path(_)) {

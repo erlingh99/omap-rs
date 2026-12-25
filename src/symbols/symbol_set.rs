@@ -8,7 +8,7 @@ use crate::{
     symbols::{
         AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
         CombinedLineSymbolId, Component, LineShape, LineSymbol, PathSymbolId, PointSymbol,
-        SymbolId, SymbolRef, TextSymbol,
+        RectangleSymbol, SymbolId, SymbolRef, TextSymbol,
     },
 };
 
@@ -171,6 +171,16 @@ impl SymbolSet {
         CombinedLineSymbolId,
         CombinedLineSymbol,
         CombinedLine
+    );
+
+    impl_typed_accessors!(
+        add_rectangle_symbol,
+        rectangle_symbol,
+        rectangle_symbol_mut,
+        iter_rectangle_symbols,
+        RectangleSymbolId,
+        RectangleSymbol,
+        Rectangle
     );
 
     /// Remove and return the [`Symbol`] the handle names.

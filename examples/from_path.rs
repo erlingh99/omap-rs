@@ -76,13 +76,14 @@ fn main() -> omap::Result<()> {
                             .expect("the example area exterior has at least one coordinate");
                     num_coords += exterior.0.len();
                 }
+                // The example map has none.
+                MapObject::Rectangle(_) => (),
                 MapObject::Text(object) => {
                     // Text along a path has no anchor.
-                    let Some(anchor) = object.geometry.anchor_coord() else {
-                        continue;
-                    };
-                    mean_pos = mean_pos + *anchor;
-                    num_coords += 1;
+                    if let Some(anchor) = object.geometry.anchor_coord() {
+                        mean_pos = mean_pos + *anchor;
+                        num_coords += 1;
+                    }
                 }
             }
         }

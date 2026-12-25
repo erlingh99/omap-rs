@@ -7,12 +7,12 @@
 use std::io::Cursor;
 
 use binrw::{BinRead as _, binrw};
-use geo_types::{Coord, LineString, Point};
+use geo_types::{Coord, Point};
 
 use crate::NonNegativeF64;
 use crate::objects::{
-    AreaObject, LineObject, MapObject, PointObject, TextGeometry, TextObject, VerticalAlign,
-    WrapBox,
+    AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject,
+    VerticalAlign, WrapBox,
 };
 use crate::ocd::Result;
 use crate::ocd::file::{IndexEntry, OcdFile};
@@ -234,10 +234,7 @@ impl<'a> ObjectReader<'a> {
         let symbol = self.symbol(object.header.symbol);
         let object_type = match symbol.map(|symbol| symbol.symbol()) {
             Some(Symbol::Point(_)) => object_type::POINT,
-            // A rectangle symbol was read as a line symbol.
-            Some(Symbol::Line(_)) if object.header.object_type == object_type::RECTANGLE => {
-                object_type::RECTANGLE
-            }
+            Some(Symbol::Rectangle(_)) => object_type::RECTANGLE,
             Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => object_type::LINE,
             Some(Symbol::Area(_) | Symbol::CombinedArea(_)) => object_type::AREA,
             Some(Symbol::Text(text)) if text.follows_path => object_type::LINE_TEXT,
@@ -278,11 +275,8 @@ impl<'a> ObjectReader<'a> {
                 .coords
                 .first_chunk::<4>()
                 .map(|corners| {
-                    let symbol = symbol.and_then(SymbolRef::as_line_path);
-                    let corners = corners.iter().rev().map(|coord| coord.coord());
-                    let mut outline: LineString = corners.collect();
-                    outline.close();
-                    LineObject::new(symbol, outline).into()
+                    let symbol = symbol.and_then(SymbolRef::as_rectangle);
+                    RectangleObject::from_corners(symbol, corners.map(FileCoord::coord)).into()
                 })
                 .into_iter()
                 .collect(),

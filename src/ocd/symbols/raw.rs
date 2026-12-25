@@ -402,6 +402,19 @@ pub struct RectangleTail {
 impl RectangleTail {
     /// Grid flag: the rectangle has a grid.
     pub const GRID_ON: u16 = 0x01;
+    /// Grid flag: the cells are numbered. The documentation says from the
+    /// bottom, but OCAD Viewer starts at the top.
+    pub const NUMBERED: u16 = 0x02;
+    /// Grid flag: the numbers start at the bottom. Not documented, but OCAD
+    /// Viewer draws it so.
+    pub const FROM_BOTTOM: u16 = 0x04;
+
+    /// Line style: round caps, so round joins.
+    pub const ROUND: u16 = 0;
+    /// Line style: flat caps. Taken to join with a bevel, as in line symbols.
+    pub const BEVEL: u16 = 1;
+    /// Line style: flat caps. Taken to join with a miter, as in line symbols.
+    pub const MITER: u16 = 4;
 }
 
 /// A point symbol element's header; its coordinates follow it.

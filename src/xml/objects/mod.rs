@@ -4,6 +4,7 @@ mod area;
 mod line;
 mod map_object;
 mod point;
+mod rectangle;
 mod text;
 
 use geo_types::Coord;
@@ -58,7 +59,7 @@ pub(in crate::xml) fn geometry_is_empty(object: &MapObject) -> bool {
         MapObject::Line(object) => object.geometry.is_empty(),
         MapObject::Area(object) => object.geometry.is_empty(),
         MapObject::Text(object) => object.geometry.is_empty(),
-        MapObject::Point(_) => false,
+        MapObject::Point(_) | MapObject::Rectangle(_) => false,
     }
 }
 

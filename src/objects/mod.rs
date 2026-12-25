@@ -26,6 +26,7 @@ macro_rules! extras_accessors {
 mod area_object;
 mod line_object;
 mod point_object;
+mod rectangle_object;
 mod text_object;
 
 mod map_object;
@@ -38,6 +39,7 @@ pub use linestring2bezier::{BezierSegment, BezierString};
 pub use area_object::{AreaObject, BezierPolygon, FlattenedPolygon, PatternRotation};
 pub use line_object::{BezierPaths, LineObject};
 pub use point_object::PointObject;
+pub use rectangle_object::RectangleObject;
 pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 
 pub use map_object::MapObject;

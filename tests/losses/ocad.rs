@@ -2,15 +2,15 @@ use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
     AreaObject, BezierPath, BezierPaths, BezierPolygon, BezierSegment, BezierString,
-    HorizontalAlign, LineObject, MapObject, PointObject, TextGeometry, TextObject, VertexMarks,
-    VerticalAlign, WrapBox,
+    HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject,
+    VertexMarks, VerticalAlign, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
-    FramingMode, Irregularity, JoinStyle, LineBelow, LineShape, LineSymbol, LineSymbolBorder,
-    MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, ShrinkTowards, Shrinking,
-    SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
+    FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LineShape, LineSymbol,
+    LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, RectangleGrid,
+    RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -780,6 +780,12 @@ fn icons_show_what_symbols_draw() {
     assert!(text.iter().flatten().any(|&pixel| pixel == RED));
     assert_eq!(text[0][0], WHITE);
 
+    let mut thick = RectangleSymbol::new(code(), "thick");
+    thick.color = red;
+    thick.line_width = mm(3.);
+    let thick = icon(thick, &map);
+    assert_eq!((thick[11][3], thick[11][11]), (RED, WHITE));
+
     let nothing = icon(AreaSymbol::new(code(), "nothing"), &map);
     assert!(nothing.iter().flatten().all(|&pixel| pixel == WHITE));
 }
@@ -982,6 +988,57 @@ fn a_hidden_object_stays_hidden() {
         .map(|object| object.is_hidden())
         .collect();
     assert_eq!(hidden, [true, false]);
+}
+
+#[test]
+fn a_rectangle_keeps_its_grid_and_corners() {
+    let (map, black) = map();
+    let numbering = |from_bottom| {
+        Some(GridNumbering {
+            from_bottom,
+            unnumbered_cells: 2,
+            unnumbered_text: "St".to_owned(),
+            // 10 points.
+            font_size: mm(10. * 25.4 / 72.),
+        })
+    };
+    let mut symbol = RectangleSymbol::new(code(), "grid");
+    symbol.color = black;
+    symbol.line_width = mm(0.2);
+    symbol.corner_radius = mm(1.);
+    // The flags of the grid are those OCAD Viewer draws so.
+    for (join_style, rotation, numbering, flags) in [
+        (JoinStyle::Round, 0., None, 1),
+        (JoinStyle::Bevel, 1., numbering(false), 3),
+        (JoinStyle::Miter, -2., numbering(true), 7),
+    ] {
+        symbol.grid = Some(RectangleGrid {
+            cell_width: mm(6.),
+            cell_height: mm(5.),
+            numbering,
+        });
+        symbol.join_style = join_style;
+        assert_kept(symbol.clone(), &map);
+
+        let mut map = map.clone();
+        let id = map.symbol_set.add_rectangle_symbol(symbol.clone());
+        let corner = coord! { x: 1., y: 2. };
+        let rectangle = RectangleObject::new(Some(id), corner, mm(30.), mm(20.), rotation);
+        add(&mut map, rectangle.clone());
+        let bytes = written(&map);
+        assert_eq!(bytes[symbol_at(&bytes) + 796 + 6], flags);
+
+        let (map, warnings) = through("ocd", &map);
+        assert_warns(&warnings, &[]);
+        let Some(MapObject::Rectangle(read)) = map.iter_all_objects().next() else {
+            panic!("no rectangle");
+        };
+        assert!(read.symbol.is_some());
+        for (read, corner) in read.corners.iter().zip(rectangle.corners) {
+            let off = *read - corner;
+            assert!(off.x.abs() <= 0.005 + 1e-9 && off.y.abs() <= 0.005 + 1e-9);
+        }
+    }
 }
 
 /// Where a file with one line has what the tests change.

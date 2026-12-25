@@ -22,8 +22,8 @@ use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor}
 use crate::objects::MapObject;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CombinedSymbol, Component, Element, FillPattern,
-    LineSymbol, PointSymbol, Shape, SwitchedOffSymbols, Symbol, SymbolId, SymbolKey, SymbolSet,
-    TextSymbol,
+    LineSymbol, PointSymbol, RectangleSymbol, Shape, SwitchedOffSymbols, Symbol, SymbolId,
+    SymbolKey, SymbolSet, TextSymbol,
 };
 
 /// A color or symbol a value refers to.
@@ -338,6 +338,16 @@ impl References for TextSymbol {
     }
 }
 
+impl References for RectangleSymbol {
+    fn references(&self, visit: &mut impl FnMut(Reference)) {
+        self.color.references(visit);
+    }
+
+    fn prune(&mut self, live: &Live) {
+        self.color.prune(live);
+    }
+}
+
 impl References for AreaOrLineSymbol {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         match self {
@@ -389,6 +399,7 @@ impl References for Symbol {
             Self::Area(symbol) => symbol.references(visit),
             Self::Point(symbol) => symbol.references(visit),
             Self::Text(symbol) => symbol.references(visit),
+            Self::Rectangle(symbol) => symbol.references(visit),
             Self::CombinedArea(symbol) => symbol.references(visit),
             Self::CombinedLine(symbol) => symbol.references(visit),
         }
@@ -400,6 +411,7 @@ impl References for Symbol {
             Self::Area(symbol) => symbol.prune(live),
             Self::Point(symbol) => symbol.prune(live),
             Self::Text(symbol) => symbol.prune(live),
+            Self::Rectangle(symbol) => symbol.prune(live),
             Self::CombinedArea(symbol) => symbol.prune(live),
             Self::CombinedLine(symbol) => symbol.prune(live),
         }
@@ -420,6 +432,7 @@ impl References for MapObject {
                 Self::Line(object) => object.symbol = None,
                 Self::Area(object) => object.symbol = None,
                 Self::Text(object) => object.symbol = None,
+                Self::Rectangle(object) => object.symbol = None,
             }
         }
     }
@@ -442,7 +455,7 @@ mod tests {
             AreaOrLineSymbol, AreaSymbol, BorderStyle, ClippingOption, CombinedAreaSymbol,
             Component, Element, FillPattern, Framing, FramingMode, Irregularity, LineBelow,
             LineSymbol, LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId,
-            SwitchedOffSymbols, Symbol, SymbolSet, TextSymbol,
+            RectangleSymbol, SwitchedOffSymbols, Symbol, SymbolSet, TextSymbol,
         },
     };
 
@@ -625,6 +638,9 @@ mod tests {
         assert_prunes_all(Symbol::Line(Box::new(line(&gone))), live, line_refs);
         assert_prunes_all(Symbol::Area(Box::new(area(&gone))), live, area_refs);
         assert_prunes_all(Symbol::Text(Box::new(text(&gone))), live, 4);
+        let mut rectangle = RectangleSymbol::new(Code::default(), "rectangle");
+        rectangle.color = color(&gone);
+        assert_prunes_all(Symbol::Rectangle(Box::new(rectangle)), live, 1);
         assert_prunes_all(
             Symbol::CombinedArea(Box::new(combined(&gone))),
             live,

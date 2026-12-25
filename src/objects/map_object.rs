@@ -1,7 +1,7 @@
-use super::{AreaObject, LineObject, PointObject, Tags, TextObject};
+use super::{AreaObject, LineObject, PointObject, RectangleObject, Tags, TextObject};
 use crate::{Result, symbols::SymbolId};
 
-/// A map object that can be a point, line, area, or text.
+/// A map object that can be a point, line, area, text or rectangle.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MapObject {
@@ -13,6 +13,8 @@ pub enum MapObject {
     Area(AreaObject),
     /// A text object.
     Text(TextObject),
+    /// A rectangle.
+    Rectangle(RectangleObject),
 }
 
 impl MapObject {
@@ -24,6 +26,7 @@ impl MapObject {
             Self::Line(object) => object.symbol.map(Into::into),
             Self::Area(object) => object.symbol.map(Into::into),
             Self::Text(object) => object.symbol.map(Into::into),
+            Self::Rectangle(object) => object.symbol.map(Into::into),
         }
     }
 
@@ -34,6 +37,7 @@ impl MapObject {
             Self::Line(o) => o.tags(),
             Self::Area(o) => o.tags(),
             Self::Text(o) => o.tags(),
+            Self::Rectangle(o) => o.tags(),
         }
     }
 
@@ -44,6 +48,7 @@ impl MapObject {
             Self::Line(o) => o.tags_mut(),
             Self::Area(o) => o.tags_mut(),
             Self::Text(o) => o.tags_mut(),
+            Self::Rectangle(o) => o.tags_mut(),
         }
     }
 
@@ -55,6 +60,7 @@ impl MapObject {
             Self::Line(o) => o.is_hidden(),
             Self::Area(o) => o.is_hidden(),
             Self::Text(o) => o.is_hidden(),
+            Self::Rectangle(o) => o.is_hidden(),
         }
     }
 
@@ -65,6 +71,7 @@ impl MapObject {
             Self::Line(o) => o.set_hidden(is_hidden),
             Self::Area(o) => o.set_hidden(is_hidden),
             Self::Text(o) => o.set_hidden(is_hidden),
+            Self::Rectangle(o) => o.set_hidden(is_hidden),
         }
     }
 
@@ -79,6 +86,7 @@ impl MapObject {
             Self::Line(object) => object.transform(transform),
             Self::Area(object) => object.transform(transform),
             Self::Text(object) => object.transform(transform),
+            Self::Rectangle(object) => object.transform(transform),
         }
     }
 
@@ -98,6 +106,7 @@ impl MapObject {
             Self::Line(object) => object.try_transform(transform),
             Self::Area(object) => object.try_transform(transform),
             Self::Text(object) => object.try_transform(transform),
+            Self::Rectangle(object) => object.try_transform(transform),
         }
     }
 }
@@ -123,6 +132,12 @@ impl From<PointObject> for MapObject {
 impl From<TextObject> for MapObject {
     fn from(value: TextObject) -> Self {
         Self::Text(value)
+    }
+}
+
+impl From<RectangleObject> for MapObject {
+    fn from(value: RectangleObject) -> Self {
+        Self::Rectangle(value)
     }
 }
 

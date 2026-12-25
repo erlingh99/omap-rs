@@ -44,6 +44,7 @@ impl MapObject {
             Self::Line(line_object) => line_object.write(writer, symbol_set)?,
             Self::Area(area_object) => area_object.write(writer, symbol_set)?,
             Self::Text(text_object) => text_object.write(writer, symbol_set)?,
+            Self::Rectangle(rectangle) => rectangle.write(writer, symbol_set)?,
         }
         Ok(())
     }

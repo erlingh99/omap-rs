@@ -10,7 +10,7 @@ use std::io::Cursor;
 use geo_types::Coord;
 
 use super::point::extent;
-use super::raw::{AreaTail, Element, ElementHeader, LineTail};
+use super::raw::{AreaTail, Element, ElementHeader, LineTail, RectangleTail};
 use crate::NonNegativeF64;
 use crate::ocd::geometry::read_rings;
 use crate::ocd::units::{mm, radians};
@@ -316,6 +316,13 @@ impl Picture {
             pixel: PIXEL.max(mm(extent(elements)) / (SIDE as f64 / 2. - 1.)),
             ..Self::new(shapes(elements))
         }
+    }
+
+    pub(super) fn rectangle(tail: &RectangleTail) -> Self {
+        // Thin enough to leave the inside open.
+        let half_width = (mm(tail.line_width) / 2.).min(0.4);
+        let corners = [(-1.4, -1.), (1.4, -1.), (1.4, 1.), (-1.4, 1.), (-1.4, -1.)];
+        Self::new(vec![stroke(tail.line_color, &corners, half_width)])
     }
 
     /// The letter A.

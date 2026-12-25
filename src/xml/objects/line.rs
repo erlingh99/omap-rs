@@ -31,7 +31,7 @@ impl LineObject {
         self.write_content(writer, None)
     }
 
-    fn write_content<W: std::io::Write>(
+    pub(super) fn write_content<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_index: Option<i32>,

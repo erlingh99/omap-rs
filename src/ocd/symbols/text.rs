@@ -26,7 +26,7 @@ use crate::symbols::{
 use crate::{Code, NonNegativeF64, Omap};
 
 /// Millimetres in a typographic point.
-const MM_PER_POINT: f64 = 25.4 / 72.;
+pub(super) const MM_PER_POINT: f64 = 25.4 / 72.;
 
 impl Reader<'_> {
     pub(super) fn text_symbol(

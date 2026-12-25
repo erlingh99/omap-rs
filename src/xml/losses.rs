@@ -63,6 +63,13 @@ fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
             .collect(),
         Symbol::Text(text) => text_issues(text),
         Symbol::Area(area) => area_issues(area),
+        Symbol::Rectangle(rectangle) => {
+            let mut issues = vec!["a rectangle symbol became a line symbol"];
+            if rectangle.grid.is_some() {
+                issues.push("the grid of the rectangles was left out");
+            }
+            issues
+        }
         Symbol::Point(_) => Vec::new(),
     }
 }
@@ -137,6 +144,6 @@ fn paths(object: &MapObject) -> Vec<&BezierPath> {
     match object {
         MapObject::Line(line) => line.geometry.iter().collect(),
         MapObject::Area(area) => area.geometry.rings().collect(),
-        MapObject::Point(_) | MapObject::Text(_) => Vec::new(),
+        MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => Vec::new(),
     }
 }
