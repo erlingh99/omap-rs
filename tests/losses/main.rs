@@ -1,14 +1,21 @@
 //! What a format has no place for is reported when a map is written, and what it
 //! has is kept.
 
-#![cfg(feature = "ocd")]
+#![cfg(any(feature = "xml", feature = "ocd"))]
 
+#[cfg(feature = "xml")]
+mod mapper;
+#[cfg(feature = "ocd")]
 mod ocad;
 
 use omap::objects::MapObject;
 use omap::symbols::Symbol;
 use omap::{Code, NonNegativeF64, Omap, format};
 
+#[cfg_attr(
+    not(feature = "ocd"),
+    expect(dead_code, reason = "only the OCAD tests need it yet")
+)]
 fn mm(value: f64) -> NonNegativeF64 {
     NonNegativeF64::clamped_from(value)
 }
@@ -39,6 +46,10 @@ fn through(extension: &str, map: &Omap) -> (Omap, Vec<String>) {
 }
 
 /// `symbol`, as the only one of `map`, through a file with `extension`.
+#[cfg_attr(
+    not(feature = "ocd"),
+    expect(dead_code, reason = "only the OCAD tests need it yet")
+)]
 fn symbol_through(extension: &str, symbol: impl Into<Symbol>, map: &Omap) -> (Symbol, Vec<String>) {
     let mut map = map.clone();
     let _id = map.symbol_set.add_symbol(symbol);

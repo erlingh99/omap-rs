@@ -79,7 +79,7 @@ impl IntoIterator for BezierPaths {
     }
 }
 
-/// Every path is transformed; topology and dash-point metadata are kept.
+/// Every path is transformed; topology and marks are kept.
 impl Transformable for BezierPaths {
     fn try_transform<E>(self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<Self, E> {
         Ok(Self {
@@ -165,7 +165,7 @@ impl LineObject {
         Ok(())
     }
 
-    /// Transform the geometry while preserving curves and dash points.
+    /// Transform the geometry while preserving curves and marks.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(Coord) -> Coord,
@@ -178,7 +178,7 @@ impl LineObject {
             std::mem::replace(&mut self.geometry, BezierPath::empty().into()).transform(transform);
     }
 
-    /// Try to transform the geometry while preserving curves and dash points.
+    /// Try to transform the geometry while preserving curves and marks.
     ///
     /// # Errors
     ///
@@ -199,7 +199,7 @@ impl LineObject {
         Ok(())
     }
 
-    /// Reverse every path while keeping dash flags attached to their vertices.
+    /// Reverse every path while keeping marks attached to their vertices.
     pub fn reverse(&mut self) {
         self.geometry.iter_mut().for_each(BezierPath::reverse);
     }
@@ -212,7 +212,7 @@ mod tests {
     use super::LineObject;
     use crate::{
         NonNegativeF64, Result,
-        objects::{BezierPath, BezierSegment, FlattenedPath},
+        objects::{BezierPath, BezierSegment, FlattenedPath, VertexMarks},
     };
 
     #[test]
@@ -262,7 +262,7 @@ mod tests {
     fn replacing_with_flattened_geometry_makes_straight_segments() -> Result<()> {
         let flattened = FlattenedPath::new(
             vec![(0., 0.), (1., 0.), (2., 0.)].into(),
-            vec![true, false, true],
+            vec![VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH],
         )?;
         let mut line = LineObject::new(None, flattened.clone());
         assert!(
@@ -275,8 +275,8 @@ mod tests {
 
         line.geometry = flattened.into();
         assert_eq!(
-            line.geometry.first().vertex_is_dash_point(),
-            [true, false, true]
+            line.geometry.first().vertex_marks(),
+            [VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH]
         );
         assert_eq!(
             line.geometry.first().num_vertices(),

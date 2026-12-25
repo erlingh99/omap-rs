@@ -9,6 +9,7 @@ use binrw::binrw;
 use geo_types::Coord;
 
 use crate::NonNegativeF64;
+use crate::objects::VertexMarks;
 use crate::ocd::{Error, Result};
 
 /// File length units in one millimetre.
@@ -119,15 +120,12 @@ impl FileCoord {
         self.x & Self::VIRTUAL_GAP != 0
     }
 
-    /// The flags that make this a corner point or a dash point, if any.
-    pub fn dash_flags(self) -> i32 {
-        self.y & (Self::DASH_POINT | Self::CORNER_POINT)
-    }
-
-    /// Whether this is a dash point. Corner points count too, as Mapper reads
-    /// them.
-    pub fn is_dash_point(self) -> bool {
-        self.dash_flags() != 0
+    /// Whether this is a corner point or a dash point.
+    pub fn marks(self) -> VertexMarks {
+        VertexMarks {
+            is_corner: self.y & Self::CORNER_POINT != 0,
+            is_dash_point: self.y & Self::DASH_POINT != 0,
+        }
     }
 }
 
@@ -145,6 +143,7 @@ fn value(component: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{FileCoord, radians, to_tenths_of_degree};
+    use crate::objects::VertexMarks;
     use geo_types::Coord;
 
     #[test]
@@ -155,7 +154,7 @@ mod tests {
         };
         assert_eq!(file.coord(), Coord { x: 12.34, y: -0.5 });
         assert!(file.is_first_control_point());
-        assert!(file.is_dash_point());
+        assert_eq!(file.marks(), VertexMarks::DASH_POINT);
         assert_eq!(
             FileCoord::from_coord(Coord { x: 12.34, y: -0.5 })?,
             FileCoord {

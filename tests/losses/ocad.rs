@@ -2,7 +2,7 @@ use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
     AreaObject, BezierPath, BezierPaths, BezierPolygon, LineObject, MapObject, PointObject,
-    TextGeometry, TextObject, VerticalAlign, WrapBox,
+    TextGeometry, TextObject, VertexMarks, VerticalAlign, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
@@ -720,29 +720,34 @@ fn a_point_symbol_that_is_switched_off_is_left_out() {
     assert!(!has_start(&map));
 }
 
-/// The dash points of the first object, a line.
-fn dash_points_of_first_line(map: &Omap) -> Vec<bool> {
+/// The marks of the vertices of the first object, a line.
+fn marks_of_first_line(map: &Omap) -> Vec<VertexMarks> {
     match map.iter_all_objects().next() {
-        Some(MapObject::Line(line)) => line.geometry.first().vertex_is_dash_point().to_vec(),
+        Some(MapObject::Line(line)) => line.geometry.first().vertex_marks().to_vec(),
         other => panic!("not a line: {other:?}"),
     }
 }
 
 #[test]
-fn corner_and_dash_points_that_would_change_are_reported() {
+fn corner_points_and_dash_points_stay_apart() {
     const CORNER: u8 = 1;
     const DASH: u8 = 8;
-    for (flag, expected) in [
-        (CORNER, &[][..]),
-        (DASH, &["corner points and dash points"]),
-    ] {
-        let mut file = line_file();
-        // The lowest byte of the second point's y.
-        file.bytes[file.coords + 8 + 4] |= flag;
-        let (map, warnings) = read_warnings(&file.bytes);
-        assert_warns(&warnings, expected);
-        assert_eq!(dash_points_of_first_line(&map), [false, true, false]);
-    }
+    let mut file = line_file();
+    // The lowest byte of the y of each point.
+    file.bytes[file.coords + 4] |= CORNER;
+    file.bytes[file.coords + 8 + 4] |= DASH;
+    let (map, warnings) = read_warnings(&file.bytes);
+    assert_warns(&warnings, &[]);
+    let marks = [
+        VertexMarks::CORNER,
+        VertexMarks::DASH_POINT,
+        VertexMarks::NONE,
+    ];
+    assert_eq!(marks_of_first_line(&map), marks);
+
+    let (map, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    assert_eq!(marks_of_first_line(&map), marks);
 }
 
 #[test]
@@ -760,6 +765,30 @@ fn borders_and_gaps_along_a_part_of_a_line_are_reported() {
         let (_, warnings) = read_warnings(&file.bytes);
         assert_warns(&warnings, &[expected]);
     }
+}
+
+/// A dash point in Mapper is both. OCAD has to make it one of them.
+#[test]
+fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
+    let (map, black) = map();
+    let plain = LineSymbol::new(code(), "line")
+        .with_color(black)
+        .with_line_width(mm(0.3));
+    let dashed = plain.clone().with_dash_style(DashStyle::default());
+    let written = |line: LineSymbol| {
+        let mut map = map.clone();
+        let symbol = map.symbol_set.add_line_symbol(line);
+        let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (5., 0.)]));
+        assert!(path.set_vertex_marks(0, VertexMarks::BOTH));
+        add(&mut map, LineObject::new(Some(symbol.into()), path));
+        let (map, warnings) = through("ocd", &map);
+        (marks_of_first_line(&map)[0], warnings)
+    };
+    assert_eq!(written(plain), (VertexMarks::CORNER, vec![]));
+    assert_eq!(written(dashed.clone()), (VertexMarks::DASH_POINT, vec![]));
+    let (marks, warnings) = written(dashed.with_dash_symbol(dot(black, 0.2)));
+    assert_eq!(marks, VertexMarks::CORNER);
+    assert_warns(&warnings, &["either a corner point or a dash point"]);
 }
 
 /// OCAD knows holes only in areas, so each path of a line is an object.
@@ -802,7 +831,7 @@ fn empty_point_symbols_on_a_line_make_no_difference() {
         let mut map = empty_map();
         let symbol = map.symbol_set.add_line_symbol(line);
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
-        assert!(path.set_vertex_is_dash_point(0, true));
+        assert!(path.set_vertex_marks(0, VertexMarks::BOTH));
         add(&mut map, LineObject::new(Some(symbol.into()), path));
         written(&map)
     };

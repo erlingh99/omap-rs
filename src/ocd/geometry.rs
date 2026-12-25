@@ -6,7 +6,7 @@
 
 use linestring2bezier::BezierSegment;
 
-use crate::objects::{BezierPath, BezierPolygon, PathBuilder};
+use crate::objects::{BezierPath, BezierPolygon, PathBuilder, VertexMarks};
 use crate::ocd::Result;
 use crate::ocd::units::FileCoord;
 
@@ -23,14 +23,10 @@ pub fn read_rings(coords: &[FileCoord]) -> Vec<BezierPath> {
         rest = if coord.is_first_control_point()
             && let [second, end, after @ ..] = after
         {
-            ring.curve_to(
-                (coord.coord(), second.coord()),
-                end.coord(),
-                end.is_dash_point(),
-            );
+            ring.curve_to((coord.coord(), second.coord()), end.coord(), end.marks());
             after
         } else {
-            ring.line_to(coord.coord(), coord.is_dash_point());
+            ring.line_to(coord.coord(), coord.marks());
             after
         };
     }
@@ -51,15 +47,22 @@ pub fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
     BezierPolygon::new(exterior, rings.collect()).ok()
 }
 
-/// The coordinates of `rings`, each after the first starting a hole. Dash
-/// points get `dash_flag` on y.
+/// The coordinates of `rings`, each after the first starting a hole. A
+/// vertex that is both a corner and a dash point can only be one of them in
+/// OCAD, and gets the flag `both`.
 pub fn write_rings<'a>(
     rings: impl IntoIterator<Item = &'a BezierPath>,
-    dash_flag: i32,
+    both: i32,
 ) -> Result<Vec<FileCoord>> {
+    let flag = |marks: VertexMarks| match marks {
+        VertexMarks::NONE => 0,
+        VertexMarks::CORNER => FileCoord::CORNER_POINT,
+        VertexMarks::DASH_POINT => FileCoord::DASH_POINT,
+        VertexMarks::BOTH => both,
+    };
     let mut coords = Vec::new();
     for (ring_index, ring) in rings.into_iter().enumerate() {
-        let is_dash_point = ring.vertex_is_dash_point();
+        let marks = ring.vertex_marks();
         let mut segments = ring.geometry().segments();
         let Some(first) = segments.next() else {
             continue;
@@ -68,9 +71,7 @@ pub fn write_rings<'a>(
         if ring_index > 0 {
             start.y |= FileCoord::HOLE_START;
         }
-        if is_dash_point.first() == Some(&true) {
-            start.y |= dash_flag;
-        }
+        start.y |= flag(marks.first().copied().unwrap_or_default());
         coords.push(start);
         for (index, segment) in std::iter::once(first).chain(segments).enumerate() {
             if let BezierSegment::Bezier(curve) = segment {
@@ -81,9 +82,7 @@ pub fn write_rings<'a>(
                 coords.extend([first, second]);
             }
             let mut end = FileCoord::from_coord(segment.end())?;
-            if is_dash_point.get(index + 1) == Some(&true) {
-                end.y |= dash_flag;
-            }
+            end.y |= flag(marks.get(index + 1).copied().unwrap_or_default());
             coords.push(end);
         }
     }
@@ -93,6 +92,7 @@ pub fn write_rings<'a>(
 #[cfg(test)]
 mod tests {
     use super::{read_polygon, read_rings};
+    use crate::objects::VertexMarks;
     use crate::ocd::units::FileCoord;
 
     fn point(x: i32, y: i32) -> FileCoord {
@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn control_points_make_a_curve_and_flags_mark_dash_points() {
+    fn control_points_make_a_curve_and_flags_mark_vertices() {
         let coords = [
             point(0, 0),
             flagged(point(100, 0), FileCoord::FIRST_CONTROL_POINT, 0),
@@ -127,7 +127,14 @@ mod tests {
                 .next()
                 .is_some_and(|s| s.is_bezier_curve())
         );
-        assert_eq!(path.vertex_is_dash_point(), [false, true, true]);
+        assert_eq!(
+            path.vertex_marks(),
+            [
+                VertexMarks::NONE,
+                VertexMarks::DASH_POINT,
+                VertexMarks::CORNER
+            ]
+        );
     }
 
     #[test]

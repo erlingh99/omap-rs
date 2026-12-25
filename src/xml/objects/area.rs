@@ -145,7 +145,10 @@ mod tests {
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::AreaObject;
-    use crate::{NonNegativeF64, objects::BezierSegment};
+    use crate::{
+        NonNegativeF64,
+        objects::{BezierSegment, VertexMarks},
+    };
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -165,8 +168,13 @@ mod tests {
             assert_eq!(ring.num_vertices(), ring.num_segments() + 1);
         }
         assert_eq!(
-            area.geometry.exterior().vertex_is_dash_point(),
-            [true, false, false, true]
+            area.geometry.exterior().vertex_marks(),
+            [
+                VertexMarks::BOTH,
+                VertexMarks::NONE,
+                VertexMarks::NONE,
+                VertexMarks::BOTH
+            ]
         );
 
         let flattened = area.flatten(NonNegativeF64::clamped_from(0.1))?;
@@ -175,7 +183,7 @@ mod tests {
             assert_eq!(ring.num_vertices(), ring.num_segments() + 1);
         }
         assert_eq!(
-            flattened.exterior().vertex_is_dash_point().len(),
+            flattened.exterior().vertex_marks().len(),
             flattened.exterior().geometry().0.len()
         );
 

@@ -10,12 +10,14 @@ use std::io::Cursor;
 use binrw::BinWrite as _;
 use geo_types::Coord;
 
-use super::{ObjectHeader, ObjectIndexEntry, dash_flag, object_type};
+use super::{ObjectHeader, ObjectIndexEntry, object_type};
 use crate::Omap;
-use crate::objects::{HorizontalAlign, MapObject, TextGeometry, TextObject, VerticalAlign};
+use crate::objects::{
+    BezierPath, HorizontalAlign, MapObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
+};
 use crate::ocd::geometry::write_rings;
-use crate::ocd::symbols::WrittenSymbols;
 use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
+use crate::ocd::symbols::{WrittenSymbols, is_empty};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
 use crate::ocd::{Error, Result};
 use crate::symbols::{AreaOrLineSymbol, FillPattern, Symbol, SymbolId, SymbolSet};
@@ -90,6 +92,9 @@ pub fn write_objects(
                 .entry(id)
                 .or_insert_with(|| SymbolTraits::of(symbol, &map.symbol_set))
         });
+        if traits.is_mark_lost && has_both_marks(object) {
+            warnings.map("a point is either a corner point or a dash point in OCAD; those that are both on a dashed line with a dash symbol were written as corner points");
+        }
         if traits.has_fixed_pattern
             && matches!(object, MapObject::Area(area) if area.pattern_rotation.rotation != 0.)
         {
@@ -101,8 +106,14 @@ pub fn write_objects(
             _ => 4.,
         };
         for symbol in written_as {
-            let written =
-                write_object(object, symbol, traits.dash_flag, font_size, index, warnings)?;
+            let written = write_object(
+                object,
+                symbol,
+                traits.both_marks,
+                font_size,
+                index,
+                warnings,
+            )?;
             if written.is_empty() {
                 warnings.map("lines, areas and texts without any geometry were left out");
             }
@@ -112,11 +123,15 @@ pub fn write_objects(
     Ok(items)
 }
 
-/// What a symbol means for its objects.
+/// What the lines and areas a symbol draws mean for its objects.
 #[derive(Clone, Copy)]
 struct SymbolTraits {
-    /// The flag of its dash points.
-    dash_flag: i32,
+    /// The flag of a vertex that is both a corner and a dash point, which OCAD
+    /// has no way to say. As Mapper chooses it: a dash point on a dashed line
+    /// without a dash symbol, a corner point otherwise.
+    both_marks: i32,
+    /// Whether the mark it does not get would make a difference.
+    is_mark_lost: bool,
     /// Whether a pattern does not turn with the object.
     has_fixed_pattern: bool,
 }
@@ -124,28 +139,43 @@ struct SymbolTraits {
 impl SymbolTraits {
     /// Of an object without a symbol.
     const NONE: Self = Self {
-        dash_flag: FileCoord::CORNER_POINT,
+        both_marks: FileCoord::CORNER_POINT,
+        is_mark_lost: false,
         has_fixed_pattern: false,
     };
 
     fn of(symbol: &Symbol, symbols: &SymbolSet) -> Self {
+        let mut lines = Vec::new();
         let mut areas = Vec::new();
         let reached = symbols.symbols_reached_by(symbol).map(|(_, part)| part);
         for symbol in std::iter::once(symbol).chain(reached) {
             match symbol {
+                Symbol::Line(line) => lines.push(&**line),
                 Symbol::Area(area) => areas.push(&**area),
+                Symbol::CombinedLine(combined) => lines.extend(combined.private_components()),
                 Symbol::CombinedArea(combined) => {
                     for part in combined.private_components() {
-                        if let AreaOrLineSymbol::Area(area) = part {
-                            areas.push(area);
+                        match part {
+                            AreaOrLineSymbol::Line(line) => lines.push(line),
+                            AreaOrLineSymbol::Area(area) => areas.push(area),
                         }
                     }
                 }
-                _ => (),
+                Symbol::Point(_) | Symbol::Text(_) => (),
             }
         }
+        let is_dashed = lines.iter().any(|line| line.is_dashed);
+        let has_dash_symbol = lines
+            .iter()
+            .filter_map(|line| line.dash_symbol.as_deref())
+            .any(|dash_symbol| !is_empty(dash_symbol));
         Self {
-            dash_flag: dash_flag(Some(symbol)),
+            both_marks: if is_dashed && !has_dash_symbol {
+                FileCoord::DASH_POINT
+            } else {
+                FileCoord::CORNER_POINT
+            },
+            is_mark_lost: is_dashed && has_dash_symbol,
             has_fixed_pattern: areas.iter().flat_map(|area| &area.patterns).any(|pattern| {
                 match pattern {
                     FillPattern::LinePattern { rotatable, .. }
@@ -156,13 +186,22 @@ impl SymbolTraits {
     }
 }
 
+fn has_both_marks(object: &MapObject) -> bool {
+    let has_both = |path: &BezierPath| path.vertex_marks().contains(&VertexMarks::BOTH);
+    match object {
+        MapObject::Line(line) => line.geometry.iter().any(has_both),
+        MapObject::Area(area) => area.geometry.rings().any(has_both),
+        MapObject::Point(_) | MapObject::Text(_) => false,
+    }
+}
+
 /// `object` written under `symbol`: one object, or, for a line or an area drawn by
 /// a line symbol, one per path, since OCAD knows holes only in areas. None if it
 /// has no geometry.
 fn write_object(
     object: &MapObject,
     symbol: &BaseSymbol,
-    dash_flag: i32,
+    both: i32,
     font_size: f64,
     index: usize,
     warnings: &mut Warnings,
@@ -182,20 +221,20 @@ fn write_object(
             header.object_type = object_type::LINE;
             let paths = line.geometry.iter();
             paths
-                .map(|path| write_rings([path], dash_flag))
+                .map(|path| write_rings([path], both))
                 .collect::<Result<_>>()?
         }
         MapObject::Area(area) if symbol.symbol_type == symbol_type::LINE => {
             header.object_type = object_type::LINE;
             let paths = area.geometry.rings();
             paths
-                .map(|path| write_rings([path], dash_flag))
+                .map(|path| write_rings([path], both))
                 .collect::<Result<_>>()?
         }
         MapObject::Area(area) => {
             header.object_type = object_type::AREA;
             header.angle = to_tenths_of_degree(area.pattern_rotation.rotation);
-            vec![write_rings(area.geometry.rings(), dash_flag)?]
+            vec![write_rings(area.geometry.rings(), both)?]
         }
         MapObject::Text(object) => {
             header.angle = to_tenths_of_degree(object.rotation);

@@ -1,0 +1,43 @@
+//! What Mapper has no place for is reported when a map is written for it.
+
+use omap::Omap;
+use omap::geo_types::LineString;
+use omap::objects::{BezierPath, LineObject, MapObject, VertexMarks};
+use omap::symbols::LineSymbol;
+
+use crate::{add, assert_warns, code, empty_map, through};
+
+/// A map with `object` in it.
+fn map_with(object: impl Into<MapObject>) -> Omap {
+    let mut map = empty_map();
+    add(&mut map, object);
+    map
+}
+
+#[test]
+fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
+    for (marks, expected) in [
+        (VertexMarks::BOTH, &[][..]),
+        (VertexMarks::CORNER, &["corner points from dash points"]),
+        (VertexMarks::DASH_POINT, &["corner points from dash points"]),
+    ] {
+        let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
+        assert!(path.set_vertex_marks(0, marks));
+        let mut map = map_with(LineObject::new(None, path));
+        let symbol = map
+            .symbol_set
+            .add_line_symbol(LineSymbol::new(code(), "line"));
+        for object in map.iter_all_objects_mut() {
+            if let MapObject::Line(line) = object {
+                line.symbol = Some(symbol.into());
+            }
+        }
+        let (map, warnings) = through("omap", &map);
+        assert_warns(&warnings, expected);
+        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+            panic!("no line");
+        };
+        let read = line.geometry.first().vertex_marks();
+        assert_eq!(read, [VertexMarks::BOTH, VertexMarks::NONE]);
+    }
+}

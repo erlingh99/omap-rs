@@ -100,10 +100,10 @@ pub enum Error {
     /// An object-related error.
     #[error("Object error")]
     ObjectError,
-    /// A Bézier path has disconnected segments or mismatched dash-point metadata.
+    /// A Bézier path has disconnected segments or marks that do not match its vertices.
     #[error("invalid Bézier path")]
     InvalidBezierPath,
-    /// A flattened path has mismatched dash-point metadata.
+    /// A flattened path has marks that do not match its vertices.
     #[error("invalid flattened path")]
     InvalidFlattenedPath,
     /// A polygon contains a nonempty ring that is not closed.

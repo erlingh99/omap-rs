@@ -17,7 +17,7 @@ use crate::objects::{
 use crate::ocd::Result;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::ocd::geometry::{read_polygon, read_rings};
-use crate::ocd::symbols::{SymbolNumbers, is_empty};
+use crate::ocd::symbols::SymbolNumbers;
 use crate::ocd::units::{FileCoord, radians};
 use crate::symbols::{Symbol, SymbolRef, SymbolSet};
 use crate::warning::{Warning, Warnings};
@@ -170,20 +170,6 @@ pub fn read_objects(
     Ok(objects)
 }
 
-/// The flag dash points of an object with `symbol` are written with, as Mapper
-/// writes them: a dash point on a dashed line without a dash symbol, a corner
-/// point otherwise. Reading takes both as dash points.
-fn dash_flag(symbol: Option<&Symbol>) -> i32 {
-    match symbol {
-        Some(Symbol::Line(line))
-            if line.dash_symbol.as_deref().is_none_or(is_empty) && line.is_dashed =>
-        {
-            FileCoord::DASH_POINT
-        }
-        _ => FileCoord::CORNER_POINT,
-    }
-}
-
 fn read_object(file: &OcdFile, position: u32) -> Result<FileObject> {
     let mut cursor = Cursor::new(file.bytes_from(position)?);
     let header = ObjectHeader::read_le(&mut cursor)?;
@@ -256,13 +242,6 @@ impl<'a> ObjectReader<'a> {
             Some(Symbol::Text(_)) => object_type::FORMATTED_TEXT,
             None => object.header.object_type,
         };
-        let written = dash_flag(symbol.map(|symbol| symbol.symbol()));
-        let is_other = |coord: &FileCoord| coord.dash_flags() & !written != 0;
-        if [object_type::LINE, object_type::AREA].contains(&object_type)
-            && object.coords.iter().any(is_other)
-        {
-            self.warnings.map("corner points and dash points are both read as dash points; written again, some become the other kind");
-        }
         let angle = radians(object.header.angle);
         let objects: Vec<MapObject> = match object_type {
             object_type::POINT => object

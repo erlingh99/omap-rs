@@ -103,7 +103,7 @@ mod tests {
     use super::LineObject;
     use crate::{
         NonNegativeF64,
-        objects::{BezierPath, BezierSegment},
+        objects::{BezierPath, BezierSegment, VertexMarks},
     };
 
     /// What a test returns: any error fails it.
@@ -121,20 +121,20 @@ mod tests {
             line.geometry.first().geometry().segments().next(),
             Some(BezierSegment::Bezier(_))
         ));
-        assert_eq!(line.geometry.first().vertex_is_dash_point(), [true, true]);
+        assert_eq!(
+            line.geometry.first().vertex_marks(),
+            [VertexMarks::BOTH, VertexMarks::BOTH]
+        );
         assert_eq!(
             line.geometry.first().num_vertices(),
             line.geometry.first().num_segments() + 1
         );
 
         let flattened = &line.flatten(NonNegativeF64::clamped_from(0.1))?[0];
-        assert_eq!(
-            flattened.vertex_is_dash_point().len(),
-            flattened.geometry().0.len()
-        );
+        assert_eq!(flattened.vertex_marks().len(), flattened.geometry().0.len());
         assert_eq!(flattened.num_vertices(), flattened.num_segments() + 1);
-        assert_eq!(flattened.vertex_is_dash_point().first(), Some(&true));
-        assert_eq!(flattened.vertex_is_dash_point().last(), Some(&true));
+        assert_eq!(flattened.vertex_marks().first(), Some(&VertexMarks::BOTH));
+        assert_eq!(flattened.vertex_marks().last(), Some(&VertexMarks::BOTH));
 
         let mut writer = Writer::new(Vec::new());
         line.write_content(&mut writer, None)?;
