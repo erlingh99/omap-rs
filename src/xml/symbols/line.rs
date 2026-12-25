@@ -1,7 +1,5 @@
 //! Line symbols and their borders.
 
-use std::str::FromStr;
-
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 
@@ -12,49 +10,9 @@ use crate::symbols::{
     LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, SymbolCommon,
     SymbolKind,
 };
+use crate::xml::Result;
 use crate::xml::colors::FileColors;
-use crate::xml::reader::{XmlReader, attr, color, length};
-use crate::xml::{Error, Result};
-
-impl FromStr for CapStyle {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        match s {
-            "0" => Ok(Self::Flat),
-            "1" => Ok(Self::Round),
-            "2" => Ok(Self::Square),
-            "3" => Ok(Self::Pointed),
-            _ => Err(Error::UnknownCapStyle),
-        }
-    }
-}
-
-impl FromStr for JoinStyle {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        match s {
-            "0" => Ok(Self::Bevel),
-            "1" => Ok(Self::Miter),
-            "2" => Ok(Self::Round),
-            _ => Err(Error::UnknownJoinStyle),
-        }
-    }
-}
-
-impl FromStr for MidSymbolPlacement {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        match s {
-            "0" => Ok(Self::CenterOfDash),
-            "1" => Ok(Self::CenterOfDashGroup),
-            "2" => Ok(Self::CenterOfGap),
-            _ => Err(Error::UnknownMidSymbolPlacement),
-        }
-    }
-}
+use crate::xml::reader::{XmlReader, attr, color, kind, length};
 
 impl LineSymbolBorder {
     fn parse(element: &BytesStart<'_>, colors: &FileColors) -> Result<Self> {
@@ -116,7 +74,15 @@ impl MidSymbol {
             minimum_count_when_closed: attr(line, "minimum_mid_symbol_count_when_closed")?
                 .unwrap_or(0),
             show_at_least_one: attr(line, "show_at_least_one_symbol")?.unwrap_or(false),
-            placement: attr(line, "mid_symbol_placement")?.unwrap_or_default(),
+            placement: kind(
+                line,
+                "mid_symbol_placement",
+                &[
+                    MidSymbolPlacement::CenterOfDash,
+                    MidSymbolPlacement::CenterOfDashGroup,
+                    MidSymbolPlacement::CenterOfGap,
+                ],
+            )?,
         })
     }
 }
@@ -187,8 +153,21 @@ impl LineSymbol {
         self.color = color(e, "color", colors)?;
         self.line_width = length(e, "line_width", 0)?;
         self.minimum_length = length(e, "minimum_length", 0)?;
-        self.join_style = attr(e, "join_style")?.unwrap_or_default();
-        self.cap_style = attr(e, "cap_style")?.unwrap_or_default();
+        self.join_style = kind(
+            e,
+            "join_style",
+            &[JoinStyle::Bevel, JoinStyle::Miter, JoinStyle::Round],
+        )?;
+        self.cap_style = kind(
+            e,
+            "cap_style",
+            &[
+                CapStyle::Flat,
+                CapStyle::Round,
+                CapStyle::Square,
+                CapStyle::Pointed,
+            ],
+        )?;
         self.start_offset = length(e, "start_offset", 0)?;
         self.end_offset = length(e, "end_offset", 0)?;
 
