@@ -11,6 +11,7 @@ mod defaults;
 mod error;
 mod format_info;
 mod georef;
+mod losses;
 mod objects;
 mod parts;
 mod symbols;
@@ -34,6 +35,7 @@ use crate::{
     Omap, colors::ColorSet, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
     templates::Templates, view::View,
 };
+use format::{Reading, Warning};
 use format_info::{OmapVersion, XmlDeclaration};
 
 /// The `OpenOrienteering` Mapper XML format: `.omap` and `.xmap` files.
@@ -45,11 +47,14 @@ impl format::Format for Xml {
         &["omap", "xmap"]
     }
 
-    fn read(&self, reader: &mut dyn Read) -> Result<Omap, format::Error> {
-        Ok(read(reader)?)
+    fn read(&self, reader: &mut dyn Read) -> Result<Reading, format::Error> {
+        Ok(Reading {
+            map: read(reader)?,
+            warnings: Vec::new(),
+        })
     }
 
-    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<(), format::Error> {
+    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<Vec<Warning>, format::Error> {
         Ok(write(map, writer)?)
     }
 }
@@ -142,7 +147,8 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     })
 }
 
-/// Writes `map` in the `OpenOrienteering` Mapper XML format.
+/// Writes `map` in the `OpenOrienteering` Mapper XML format, and returns what
+/// Mapper could not hold of it.
 ///
 /// Symbols are written in the order the symbol set holds them. Call
 /// [`crate::symbols::SymbolSet::sort`] first to write them by
@@ -151,7 +157,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 /// # Errors
 ///
 /// Returns an error if any of the map data cannot be serialized.
-pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
+pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
     let mut writer = Writer::new(writer);
 
     XmlDeclaration::write(&mut writer)?;
@@ -183,7 +189,7 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
     // write eof
     writer.write_event(Event::End(BytesEnd::new("map")))?;
     writer.get_mut().flush()?;
-    Ok(())
+    Ok(losses::of(map))
 }
 
 #[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]

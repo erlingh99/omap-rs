@@ -23,6 +23,7 @@ pub mod templates;
 mod utils;
 /// View settings: zoom, grid, template visibility.
 pub mod view;
+mod warning;
 #[cfg(feature = "xml")]
 pub mod xml;
 

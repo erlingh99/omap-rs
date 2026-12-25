@@ -215,13 +215,26 @@ impl Omap {
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl Omap {
     /// Reads the map at `path`, in the format its extension names; see
-    /// [`crate::format`].
+    /// [`crate::format`]. What the map could not hold of the file is dropped
+    /// silently; [`Self::open_with_warnings`] reports it.
     ///
     /// # Errors
     ///
     /// Returns an error if no format claims the file's extension, the file
     /// cannot be opened, or it is not a valid file of its format.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, crate::format::Error> {
+        Ok(Self::open_with_warnings(path)?.map)
+    }
+
+    /// Reads the map at `path` as [`Self::open`] does, with a warning for what
+    /// it could not hold of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::open`].
+    pub fn open_with_warnings(
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<crate::format::Reading, crate::format::Error> {
         let path = path.as_ref();
         let format = format_for(path)?;
         let file = std::fs::File::open(path)?;
@@ -229,7 +242,8 @@ impl Omap {
     }
 
     /// Write the map to a file at the given path, in the format its
-    /// extension names; see [`crate::format`].
+    /// extension names; see [`crate::format`]. Returns a warning for what the
+    /// file could not hold of the map.
     ///
     /// The map goes to a temporary file next to `path`, which is synced and
     /// then renamed over `path`. So `path` holds either the old map or the
@@ -239,7 +253,10 @@ impl Omap {
     ///
     /// Returns an error if no format claims the file's extension, or if
     /// writing or renaming fails. The temporary file is then removed.
-    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), crate::format::Error> {
+    pub fn save(
+        &self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Vec<crate::format::Warning>, crate::format::Error> {
         let path = path.as_ref();
         let format = format_for(path)?;
 
@@ -262,7 +279,10 @@ impl Omap {
 
         let saved = self
             .write_to_disk(format, &temporary_path)
-            .and_then(|()| Ok(std::fs::rename(&temporary_path, path)?));
+            .and_then(|warnings| {
+                std::fs::rename(&temporary_path, path)?;
+                Ok(warnings)
+            });
         if saved.is_err() {
             let _cleanup = std::fs::remove_file(&temporary_path);
         }
@@ -274,12 +294,12 @@ impl Omap {
         &self,
         format: &dyn crate::format::Format,
         path: &std::path::Path,
-    ) -> Result<(), crate::format::Error> {
+    ) -> Result<Vec<crate::format::Warning>, crate::format::Error> {
         let mut writer = std::io::BufWriter::new(std::fs::File::create(path)?);
-        format.write(self, &mut writer)?;
+        let warnings = format.write(self, &mut writer)?;
         let file = writer.into_inner().map_err(|error| error.into_error())?;
         file.sync_all()?;
-        Ok(())
+        Ok(warnings)
     }
 }
 
