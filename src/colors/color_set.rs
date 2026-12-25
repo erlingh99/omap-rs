@@ -1,5 +1,5 @@
 use super::{
-    Cmyk, Color, ColorId, ColorKey, ColorRef, MixedColor, MixedColorId, Rgb, SpotColor, SpotColorId,
+    Cmyk, Color, ColorId, ColorRef, MixedColor, MixedColorId, Rgb, SpotColor, SpotColorId,
 };
 use crate::arena::Arena;
 use crate::{Error, Result};
@@ -16,18 +16,18 @@ use crate::{Error, Result};
 ///
 /// # A handle belongs to one set
 ///
-/// Handles are slot keys, not pointers, so they carry no record of which set
+/// Handles are keys, not pointers, so they carry no record of which set
 /// minted them. Using one against a *different* [`ColorSet`] is not caught: it
-/// resolves to whatever occupies that slot, which is an unrelated color rather
+/// resolves to whatever has that key, which is an unrelated color rather
 /// than a `None`. Keep a handle with the [`crate::Omap`] it came from.
 #[derive(Debug, Default, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ColorSet(pub(crate) Arena<Color, ColorKey>);
+pub struct ColorSet(pub(crate) Arena<Color>);
 
 impl ColorSet {
     /// Create a new [`ColorSet`]
     pub fn new() -> Self {
-        Self(Arena::new())
+        Self::default()
     }
 
     /// Get the number of colors in the set.
@@ -145,10 +145,8 @@ impl ColorSet {
 
     /// Get the color with the given priority index.
     pub fn find_by_priority(&self, priority: usize) -> Option<ColorRef<'_>> {
-        Some(ColorRef::new(
-            ColorId(self.0.id_at(priority)?),
-            self.0.get_at(priority)?,
-        ))
+        let (id, color) = self.0.get_at(priority)?;
+        Some(ColorRef::new(ColorId(id), color))
     }
 
     /// The CMYK value of the color `id` names, or `None` if it was removed.
@@ -173,7 +171,7 @@ impl ColorSet {
         self.0.values()
     }
 
-    /// Mutably iterate over the colors, in no particular order.
+    /// Mutably iterate over the colors in priority order.
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Color> {
         self.0.values_mut()
     }

@@ -1,8 +1,3 @@
-slotmap::new_key_type! {
-    /// The arena slot a color handle names.
-    pub(crate) struct ColorKey;
-}
-
 /// The kind of a color.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -27,7 +22,7 @@ macro_rules! color_ids {
             /// against any other [`crate::Omap`].
             #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-            pub struct $name(pub(crate) ColorKey);
+            pub struct $name(pub(crate) u32);
 
             $(
                 impl From<$name> for $wider {
