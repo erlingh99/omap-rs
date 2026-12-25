@@ -408,8 +408,8 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     label.framing = Some(Framing {
         mode: FramingMode::Shadow,
         color: omap::colors::SymbolColor::RegistrationBlack,
-        line_half_width: omap::NonNegativeF64::default(),
         shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
+        ..Framing::default()
     });
     let label = map.symbol_set.add_text_symbol(label);
 

@@ -27,7 +27,7 @@ pub use point_symbol::{Element, PointSymbol};
 pub use symbol::{Symbol, SymbolCommon};
 pub use symbol_ref::SymbolRef;
 pub use symbol_set::SymbolSet;
-pub use text_symbol::{Framing, FramingMode, LineBelow, TextSymbol};
+pub use text_symbol::{Framing, FramingMode, LineBelow, TextMargins, TextSymbol};
 
 /// An area or line symbol used in private components of area combined symbols
 #[derive(Debug, Clone, PartialEq)]

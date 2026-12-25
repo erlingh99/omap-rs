@@ -130,7 +130,7 @@ impl Omap {
     /// `-1`, also in a public combined-symbol component, which keeps its place;
     /// a dangling color reference becomes
     /// [`crate::colors::SymbolColor::NoColor`]; and a dangling mixed-color
-    /// component is dropped.
+    /// component is dropped. The framing symbol of a text symbol becomes `None`.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
     /// references to removed values change. [`Omap::validate`] reports the
@@ -162,6 +162,13 @@ impl Omap {
                 if !self.color_set.contains(color) {
                     return Err(ValidationError::DanglingSymbolColor { symbol_index });
                 }
+            }
+
+            if let Symbol::Text(text) = symbol
+                && let Some(framing_symbol) = text.framing_symbol
+                && !self.symbol_set.contains(framing_symbol.into())
+            {
+                return Err(ValidationError::DanglingFramingSymbol { symbol_index });
             }
 
             let components: Vec<Option<SymbolId>> = match symbol {
@@ -387,6 +394,29 @@ mod tests {
 
         assert!(map.validate().is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn a_removed_framing_symbol_is_found_and_pruned() {
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let code = crate::Code::new(1, 0, 0);
+        let frame = map
+            .symbol_set
+            .add_point_symbol(crate::symbols::PointSymbol::new(code, "frame"));
+        let mut text = crate::symbols::TextSymbol::new(code, "text");
+        text.framing_symbol = Some(frame);
+        let text = map.symbol_set.add_text_symbol(text);
+        assert!(map.validate().is_ok());
+
+        let _removed = map.symbol_set.remove(frame.into());
+        assert!(matches!(
+            map.validate(),
+            Err(ValidationError::DanglingFramingSymbol { symbol_index: 0 })
+        ));
+        map.prune_dangling_references();
+        assert!(map.validate().is_ok());
+        let text = map.symbol_set.text_symbol(text).expect("is kept");
+        assert_eq!(text.framing_symbol, None);
     }
 
     /// A dangling reference must prune to `None`, never to whatever value later

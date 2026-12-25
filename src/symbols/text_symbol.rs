@@ -1,7 +1,7 @@
 use geo_types::Coord;
 
-use super::SymbolCommon;
 use super::symbol::common_accessors;
+use super::{JoinStyle, PointSymbolId, SymbolCommon};
 use crate::{
     Code, NonNegativeF64,
     colors::{ColorId, SymbolColor},
@@ -15,21 +15,55 @@ pub enum FramingMode {
     Line = 1,
     /// A shadow behind the text, moved by [`Framing::shadow_offset`].
     Shadow = 2,
+    /// A filled rectangle behind the text, larger by [`Framing::margins`].
+    Rectangle = 3,
 }
 
-/// Framing around or behind text characters. The setting of the other mode has
-/// no effect, but is kept.
+/// How far the rectangle that frames a text reaches beyond it, in mm.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TextMargins {
+    /// To the left.
+    pub left: NonNegativeF64,
+    /// Below.
+    pub bottom: NonNegativeF64,
+    /// To the right.
+    pub right: NonNegativeF64,
+    /// Above.
+    pub top: NonNegativeF64,
+}
+
+/// Framing around or behind text characters. The settings of the other modes
+/// have no effect.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Framing {
-    /// Whether the framing is a line or a shadow.
+    /// Whether the framing is a line, a shadow or a rectangle.
     pub mode: FramingMode,
-    /// Color of the line or shadow.
+    /// Color of the line, shadow or rectangle.
     pub color: SymbolColor,
     /// Half-width of the framing line in mm.
     pub line_half_width: NonNegativeF64,
+    /// How the corners of the framing line look.
+    pub line_join: JoinStyle,
     /// Offset of the shadow from the text in mm, with positive y upwards.
     pub shadow_offset: Coord,
+    /// The size of the rectangle.
+    pub margins: TextMargins,
+}
+
+/// A line in no color.
+impl Default for Framing {
+    fn default() -> Self {
+        Self {
+            mode: FramingMode::Line,
+            color: SymbolColor::NoColor,
+            line_half_width: NonNegativeF64::default(),
+            line_join: JoinStyle::default(),
+            shadow_offset: Coord::zero(),
+            margins: TextMargins::default(),
+        }
+    }
 }
 
 /// A line drawn below the text (underline).
@@ -76,8 +110,11 @@ pub struct TextSymbol {
     pub font_size: NonNegativeF64,
     /// Spacing between paragraphs in mm.
     pub paragraph_spacing: f64,
-    /// The framing mode (outline or shadow), or `None` for no framing.
+    /// The framing, or `None` for no framing.
     pub framing: Option<Framing>,
+    /// The point symbol drawn behind the text, such as a sign around the number
+    /// of a road.
+    pub framing_symbol: Option<PointSymbolId>,
 
     /// is the text allowed to be rotated
     pub is_rotatable: bool,
@@ -125,6 +162,7 @@ impl TextSymbol {
             font_size: NonNegativeF64::clamped_from(4.0),
             paragraph_spacing: 0.0,
             framing: None,
+            framing_symbol: None,
             is_rotatable: false,
             weight: Self::NORMAL,
             italic: false,
@@ -184,7 +222,8 @@ impl TextSymbol {
         self
     }
 
-    /// Every color used in this symbol definition.
+    /// Every color used in this symbol definition. Those of
+    /// [`Self::framing_symbol`] are its own.
     pub fn colors(&self) -> Vec<ColorId> {
         crate::references::own_colors(self)
     }

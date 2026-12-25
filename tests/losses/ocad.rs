@@ -8,7 +8,7 @@ use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, JoinStyle, LineShape, LineSymbol, LineSymbolBorder, MidSymbolPlacement,
-    MidSymbolStyle, OuterDashes, PointSymbol, SwitchedOffSymbols, Symbol, TextSymbol,
+    MidSymbolStyle, OuterDashes, PointSymbol, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -545,9 +545,66 @@ fn the_shadow_of_text_is_kept() {
         mode: FramingMode::Shadow,
         color: black,
         shadow_offset: coord! { x: 0.3, y: -0.2 },
-        line_half_width: mm(0.),
+        ..Framing::default()
     });
     assert_kept(text, &map);
+}
+
+#[test]
+fn the_framing_of_text_is_kept() {
+    let (mut map, black) = map();
+    let frame = dot(black, 2.);
+    let frame = map.symbol_set.add_point_symbol(frame);
+    let rectangle = Framing {
+        mode: FramingMode::Rectangle,
+        margins: TextMargins {
+            left: mm(0.1),
+            bottom: mm(0.2),
+            right: mm(0.3),
+            top: mm(0.4),
+        },
+        ..Framing::default()
+    };
+    let line = Framing {
+        mode: FramingMode::Line,
+        line_half_width: mm(0.1),
+        line_join: JoinStyle::Round,
+        ..Framing::default()
+    };
+    for (minor, framing) in [rectangle, line].into_iter().enumerate() {
+        let code = Code::new(101, u16::try_from(minor).expect("is small"), 0);
+        let mut text = TextSymbol::new(code, "text").with_color(black);
+        text.kerning = false;
+        text.framing = Some(Framing {
+            color: black,
+            ..framing
+        });
+        text.framing_symbol = Some(frame);
+        map.symbol_set.add_text_symbol(text);
+    }
+    if let Some(frame) = map.symbol_set.point_symbol_mut(frame) {
+        frame.set_code(Code::new(900, 0, 0));
+    }
+
+    let (read, warnings) = through("ocd", &map);
+    assert_warns(&warnings, &[]);
+    let framings = |map: &Omap| -> Vec<_> {
+        map.symbol_set
+            .iter_text_symbols()
+            .map(|(_, text)| {
+                let framing = text.framing.as_ref().expect("is framed");
+                let frame = text.framing_symbol.expect("has a frame");
+                (
+                    framing.mode,
+                    framing.margins,
+                    framing.line_half_width,
+                    framing.line_join,
+                    map.symbol_set.point_symbol(frame).map(|frame| frame.code()),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(framings(&read), framings(&map));
 }
 
 /// The icon of the only symbol of a map with `symbol`, as rows from the

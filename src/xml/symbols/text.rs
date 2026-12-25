@@ -93,6 +93,7 @@ impl TextSymbol {
                             color: framing_color,
                             line_half_width,
                             shadow_offset,
+                            ..Framing::default()
                         });
                     }
                     "line_below" => {
@@ -191,7 +192,10 @@ impl TextSymbol {
         }
         writer.write_event(Event::Empty(text))?;
 
-        if let Some(framing) = &self.framing {
+        // Mapper has no rectangles.
+        if let Some(framing) = &self.framing
+            && framing.mode != FramingMode::Rectangle
+        {
             let shadow = to_file_coords(framing.shadow_offset)?;
             writer.write_event(Event::Empty(
                 BytesStart::new("framing").with_attributes([

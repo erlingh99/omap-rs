@@ -97,7 +97,8 @@ impl Reader<'_> {
 /// A symbol as read, before references to other symbols are resolved.
 struct ReadSymbol {
     symbol: Symbol,
-    /// The number of the line symbol for the border of an area.
+    /// The number of the line symbol for the border of an area, or of the point
+    /// symbol that frames a text.
     refers_to: Option<i32>,
     /// For a text symbol: how its objects are aligned.
     text_alignment: Option<(HorizontalAlign, VerticalAlign)>,
@@ -232,14 +233,23 @@ fn line_style(
         .map(|style| style.0)
 }
 
-/// Point the area symbol `id` at its border, the symbol `named`. Returns whether
-/// that is there and of the right kind.
+/// Point the area or text symbol `id` at its border or frame, the symbol
+/// `named`. Returns whether that is there and of the right kind.
 fn resolve(symbols: &mut SymbolSet, id: SymbolId, named: Option<SymbolId>) -> bool {
-    let line = named.and_then(|id| symbols.get(id)?.as_line_path());
-    if let Some(Symbol::CombinedArea(combined)) = symbols.get_mut(id)
-        && let Some(border) = combined.components.get_mut(1)
-    {
-        *border = Component::Public(line.map(Into::into));
+    let named = named.and_then(|id| symbols.get(id));
+    let line = named.and_then(|symbol| symbol.as_line_path());
+    let point = named.and_then(|symbol| symbol.as_point());
+    match symbols.get_mut(id) {
+        Some(Symbol::CombinedArea(combined)) => {
+            if let Some(border) = combined.components.get_mut(1) {
+                *border = Component::Public(line.map(Into::into));
+            }
+            line.is_some()
+        }
+        Some(Symbol::Text(text)) => {
+            text.framing_symbol = point;
+            point.is_some()
+        }
+        _ => false,
     }
-    line.is_some()
 }

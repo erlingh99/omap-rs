@@ -20,7 +20,9 @@ use crate::colors::SymbolColor;
 use crate::objects::{HorizontalAlign, MapObject, TextGeometry, TextObject, VerticalAlign};
 use crate::ocd::Result;
 use crate::ocd::units::{length, mm, to_units};
-use crate::symbols::{Framing, FramingMode, LineBelow, SymbolCommon, SymbolId, TextSymbol};
+use crate::symbols::{
+    Framing, FramingMode, JoinStyle, LineBelow, SymbolCommon, SymbolId, TextMargins, TextSymbol,
+};
 use crate::{Code, NonNegativeF64, Omap};
 
 /// Millimetres in a typographic point.
@@ -34,10 +36,6 @@ impl Reader<'_> {
         cursor: &mut Cursor<&[u8]>,
     ) -> Result<ReadSymbol> {
         let tail = TextTail::read_le(cursor)?;
-        if tail.framing.point_symbol_on != 0 {
-            self.warnings
-                .symbol(common.code, "the point symbol framing the text was skipped");
-        }
         let (mut symbol, alignment) = self.basic_text(common, base, &tail.basic, &tail.framing);
 
         // The file's line spacing is a percentage of the font size.
@@ -62,6 +60,10 @@ impl Reader<'_> {
         symbol.first_line_indent = length(tail.indent_first_line);
         symbol.other_lines_indent = length(tail.indent_other_lines);
         let mut read = ReadSymbol::new(symbol);
+        if tail.framing.point_symbol_on != 0 {
+            let number = i32::try_from(tail.framing.point_symbol_number);
+            read.refers_to = Some(number.unwrap_or(i32::MAX));
+        }
         read.text_alignment = Some(alignment);
         Ok(read)
     }
@@ -134,27 +136,41 @@ impl Reader<'_> {
         let mode = match framing.mode {
             FileFraming::NONE => return None,
             FileFraming::SHADOW => FramingMode::Shadow,
-            FileFraming::LINE => {
-                // 0 is OCAD 8's default, miter.
-                if ![0, FileFraming::MITER].contains(&framing.line_style) {
-                    self.warnings
-                        .symbol(code, "the framing line's joins are drawn mitered");
-                }
-                FramingMode::Line
-            }
+            FileFraming::LINE => FramingMode::Line,
+            FileFraming::RECTANGLE => FramingMode::Rectangle,
             _ => {
                 self.warnings
-                    .symbol(code, "rectangle framing of text was skipped");
+                    .symbol(code, "an unknown framing of text was skipped");
                 return None;
+            }
+        };
+        let line_join = match framing.line_style {
+            // 0 is OCAD 8's default, miter.
+            0 | FileFraming::MITER => JoinStyle::Miter,
+            FileFraming::ROUND => JoinStyle::Round,
+            FileFraming::BEVEL => JoinStyle::Bevel,
+            _ => {
+                self.warnings.symbol(
+                    code,
+                    "an unknown join of the framing line was read as mitered",
+                );
+                JoinStyle::Miter
             }
         };
         Some(Framing {
             mode,
             color: self.color(framing.color),
             line_half_width: length(framing.line_width),
+            line_join,
             shadow_offset: Coord {
                 x: mm(framing.offset_x),
                 y: mm(framing.offset_y),
+            },
+            margins: TextMargins {
+                left: length(framing.border_left),
+                bottom: length(framing.border_bottom),
+                right: length(framing.border_right),
+                top: length(framing.border_top),
             },
         })
     }
@@ -391,11 +407,31 @@ impl Writer<'_> {
                 }
                 FramingMode::Line => {
                     written.mode = FileFraming::LINE;
-                    // Miter joins, as Mapper draws framing and writes it.
-                    written.line_style = FileFraming::MITER;
+                    written.line_style = match framing.line_join {
+                        JoinStyle::Round => FileFraming::ROUND,
+                        // As Mapper draws framing and writes it.
+                        JoinStyle::Miter => FileFraming::MITER,
+                        JoinStyle::Bevel => FileFraming::BEVEL,
+                    };
                     written.line_width = units_u16(framing.line_half_width.get());
                 }
+                FramingMode::Rectangle => {
+                    written.mode = FileFraming::RECTANGLE;
+                    let margins = &framing.margins;
+                    written.border_left = units_u16(margins.left.get());
+                    written.border_bottom = units_u16(margins.bottom.get());
+                    written.border_right = units_u16(margins.right.get());
+                    written.border_top = units_u16(margins.top.get());
+                }
             }
+        }
+        if let Some(number) = text
+            .framing_symbol
+            .and_then(|id| self.own_number.get(&id.into()))
+        {
+            written.point_symbol_on = 1;
+            // Numbers start at 1.
+            written.point_symbol_number = number.unsigned_abs();
         }
         written
     }

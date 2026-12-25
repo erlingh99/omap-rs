@@ -4,7 +4,9 @@
 //! They are reported here, in one place for the whole map.
 
 use crate::objects::{BezierPath, HorizontalAlign, MapObject};
-use crate::symbols::{AreaOrLineSymbol, LineSymbol, OuterDashes, Symbol, TextSymbol};
+use crate::symbols::{
+    AreaOrLineSymbol, FramingMode, JoinStyle, LineSymbol, OuterDashes, Symbol, TextSymbol,
+};
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
 use crate::{NonNegativeF64, Omap};
@@ -69,6 +71,20 @@ fn text_issues(text: &TextSymbol) -> Vec<&'static str> {
     }
     if text.first_line_indent.get() != 0. || text.other_lines_indent.get() != 0. {
         issues.push("the indents were left out");
+    }
+    match &text.framing {
+        Some(framing) if framing.mode == FramingMode::Rectangle => {
+            issues.push("the rectangle that frames the text was left out");
+        }
+        Some(framing)
+            if framing.mode == FramingMode::Line && framing.line_join != JoinStyle::Miter =>
+        {
+            issues.push("the corners of the framing line can only be mitered");
+        }
+        _ => (),
+    }
+    if text.framing_symbol.is_some() {
+        issues.push("the point symbol that frames the text was left out");
     }
     issues
 }

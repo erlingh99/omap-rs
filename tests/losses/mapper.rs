@@ -6,7 +6,8 @@ use omap::objects::{
     VertexMarks,
 };
 use omap::symbols::{
-    DashStyle, LineSymbol, OuterDashes, PointSymbol, SwitchedOffSymbols, TextSymbol,
+    DashStyle, Framing, FramingMode, JoinStyle, LineSymbol, OuterDashes, PointSymbol,
+    SwitchedOffSymbols, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -39,6 +40,37 @@ fn the_layout_of_text_that_mapper_lacks_is_left_out() {
         panic!("no text");
     };
     assert_eq!(object.h_align, HorizontalAlign::Left);
+}
+
+#[test]
+fn framing_that_mapper_lacks_is_left_out() {
+    let text = TextSymbol::new(code(), "text");
+    let framed = |framing| {
+        let mut text = text.clone();
+        text.framing = Some(framing);
+        text
+    };
+    let rectangle = framed(Framing {
+        mode: FramingMode::Rectangle,
+        ..Framing::default()
+    });
+    let (read, warnings) = symbol_through("omap", rectangle, &empty_map());
+    assert_warns(&warnings, &["rectangle that frames"]);
+    assert_eq!(read, text.clone().into());
+
+    let round = framed(Framing {
+        line_join: JoinStyle::Round,
+        ..Framing::default()
+    });
+    let (read, warnings) = symbol_through("omap", round, &empty_map());
+    assert_warns(&warnings, &["only be mitered"]);
+    assert_eq!(read, framed(Framing::default()).into());
+
+    let mut map = empty_map();
+    let mut text = text;
+    text.framing_symbol = Some(map.symbol_set.add_point_symbol(point()));
+    map.symbol_set.add_text_symbol(text);
+    assert_warns(&through("omap", &map).1, &["point symbol that frames"]);
 }
 
 #[test]

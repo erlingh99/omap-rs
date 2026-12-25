@@ -319,6 +319,9 @@ impl References for TextSymbol {
         if let Some(framing) = &self.framing {
             framing.color.references(visit);
         }
+        if let Some(id) = self.framing_symbol {
+            visit(Reference::Symbol(id.into()));
+        }
     }
 
     fn prune(&mut self, live: &Live) {
@@ -328,6 +331,9 @@ impl References for TextSymbol {
         }
         if let Some(framing) = &mut self.framing {
             framing.color.prune(live);
+        }
+        if self.framing_symbol.is_some_and(|id| !live.holds_symbol(id)) {
+            self.framing_symbol = None;
         }
     }
 }
@@ -559,7 +565,7 @@ mod tests {
         area
     }
 
-    /// A text symbol with every reference set: 3 colors.
+    /// A text symbol with every reference set: 3 colors and a symbol.
     fn text(gone: &Gone) -> TextSymbol {
         let mut text = TextSymbol::new(Code::default(), "text");
         text.color = color(gone);
@@ -571,9 +577,9 @@ mod tests {
         text.framing = Some(Framing {
             mode: FramingMode::Line,
             color: color(gone),
-            line_half_width: NonNegativeF64::default(),
-            shadow_offset: geo_types::Coord::zero(),
+            ..Framing::default()
         });
+        text.framing_symbol = Some(gone.point);
         text
     }
 
@@ -617,7 +623,7 @@ mod tests {
         assert_prunes_all(Symbol::Point(Box::new(point(&gone))), live, point_refs);
         assert_prunes_all(Symbol::Line(Box::new(line(&gone))), live, line_refs);
         assert_prunes_all(Symbol::Area(Box::new(area(&gone))), live, area_refs);
-        assert_prunes_all(Symbol::Text(Box::new(text(&gone))), live, 3);
+        assert_prunes_all(Symbol::Text(Box::new(text(&gone))), live, 4);
         assert_prunes_all(
             Symbol::CombinedArea(Box::new(combined(&gone))),
             live,

@@ -331,6 +331,11 @@ impl Framing {
     pub const NONE: u8 = 0;
     pub const SHADOW: u8 = 1;
     pub const LINE: u8 = 2;
+    pub const RECTANGLE: u8 = 3;
+    /// Framing line style: round joins.
+    pub const ROUND: u8 = 1;
+    /// Framing line style: bevel joins.
+    pub const BEVEL: u8 = 2;
     /// Framing line style: miter joins.
     pub const MITER: u8 = 4;
 }

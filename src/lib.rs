@@ -197,6 +197,12 @@ pub enum ValidationError {
         /// The index of the component within that combined symbol.
         component_index: usize,
     },
+    /// The point symbol that frames a text symbol is not owned by the symbol set.
+    #[error("text symbol at index {symbol_index} is framed by a symbol not in the symbol set")]
+    DanglingFramingSymbol {
+        /// The index of the text symbol in its symbol set.
+        symbol_index: usize,
+    },
     /// An object references a symbol that is not owned by the symbol set.
     #[error("object at index {object_index} references a symbol not in the symbol set")]
     DanglingObjectSymbol {
