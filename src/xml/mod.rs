@@ -31,7 +31,7 @@ use quick_xml::{
 };
 
 use crate::{
-    Omap, colors::ColorSet, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
+    Omap, colors::ColorSet, format, geo_referencing::GeoRef, symbols::SymbolSet,
     templates::Templates, view::View,
 };
 use format::{Reading, Warning};
@@ -98,7 +98,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
             }
             "parts" => {
                 let symbols = symbols.as_ref().ok_or(Error::MissingElement("symbols"))?;
-                parts = Some(MapParts::parse(reader, symbols)?);
+                parts = Some(parts::read_parts(reader, symbols)?);
             }
             "templates" => templates = Templates::parse(reader, element)?,
             "view" => view = View::parse(reader, element, &mut templates)?,
@@ -148,7 +148,7 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
             new_line(writer)?;
             map.symbol_set.write(writer, &map.color_set)?;
             new_line(writer)?;
-            map.parts.write(writer, &map.symbol_set)?;
+            parts::write_parts(&map.parts, writer, &map.symbol_set)?;
             new_line(writer)?;
             let visibilities = map.templates.write(writer)?;
             new_line(writer)?;
