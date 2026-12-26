@@ -20,8 +20,12 @@ use geo_types::Coord;
 
 use crate::geo_referencing::{CrsType, GaussKrueger, GeoRef, UtmCode};
 use crate::ocd::strings::{ParameterString, kind, number};
+use crate::view::{Grid, GridUnit};
 use crate::warning::Warnings;
 use grids::GRID_ZONES;
+
+/// The grid and zone code of local coordinates.
+const LOCAL_CODE: i32 = 1000;
 
 /// Grid numbers with a meaning of their own.
 mod grid {
@@ -138,6 +142,88 @@ fn crs(code: i32) -> Option<CrsType> {
         .map(|&(_, first, epsg, _)| CrsType::Epsg(epsg + zone - first))
 }
 
+/// The scale string for `georef`, with the grid spacing of `grid`.
+///
+/// OCAD stores the paper origin's easting and northing as whole metres, as
+/// Mapper writes them; a fraction is rounded off with a warning.
+pub fn write_georef(georef: &GeoRef, grid: &Grid, warnings: &mut Warnings) -> ParameterString {
+    let scale = f64::from(georef.scale_denominator.get());
+    let spacing = grid.h_spacing.min(grid.v_spacing);
+    let (on_map, on_ground) = match grid.unit {
+        GridUnit::MetersOnGround => (spacing * 1000. / scale, spacing),
+        GridUnit::MillimetresOnMap => (spacing, spacing * scale / 1000.),
+        // Mapper's defaults.
+        GridUnit::PixelsOnScreen => (50., 500.),
+    };
+    if grid.unit == GridUnit::PixelsOnScreen {
+        warnings.map("OCAD has no grid in pixels of the screen; its spacing was set to 500 m");
+    }
+    if grid.h_spacing != grid.v_spacing
+        || grid.h_offset != 0.
+        || grid.v_offset != 0.
+        || grid.additional_rotation != 0.
+    {
+        warnings.map("OCAD's grid is square, without an offset or a rotation of its own");
+    }
+    if (georef.combined_scale_factor() - 1.).abs() > 1e-9 {
+        warnings.map("the georeferencing's scale factors are not supported; real-world positions shift the more, the farther they are from the paper origin");
+    }
+    let origin = georef.create_transform().to_projected(Coord::zero());
+    let rounded = Coord {
+        x: origin.x.round(),
+        y: origin.y.round(),
+    };
+    if (origin - rounded).x.hypot((origin - rounded).y) > 0.001 {
+        warnings.map("the paper origin's real-world coordinates were rounded to whole metres");
+    }
+    let code = grid_code(&georef.crs_type);
+    if code.is_none() {
+        warnings.map(
+            "the coordinate reference system has no OCAD grid code; written as paper coordinates",
+        );
+    }
+
+    let mut string = ParameterString::new(kind::SCALE, "");
+    string.push('m', georef.scale_denominator);
+    string.push('g', on_map);
+    string.push('r', i32::from(code.is_some()));
+    string.push('x', rounded.x);
+    string.push('y', rounded.y);
+    string.push('a', georef.grivation_deg());
+    string.push('d', on_ground);
+    string.push('i', code.unwrap_or(LOCAL_CODE));
+    string.push('b', 0);
+    string.push('c', 0);
+    string
+}
+
+/// The grid and zone code for `crs`, if OCAD has one.
+fn grid_code(crs: &CrsType) -> Option<i32> {
+    let code = |grid: u16, zone: i32| i32::from(grid) * 1000 + zone.abs();
+    match crs {
+        CrsType::Local => Some(code(grid::LOCAL, 0)),
+        CrsType::Utm(zone) => {
+            let zone = i32::from(zone.get());
+            Some(code(grid::UTM, zone) * zone.signum())
+        }
+        CrsType::GaussKrueger(zone) if (2..=5).contains(&zone.get()) => {
+            Some(code(grid::GERMANY, i32::from(zone.get())))
+        }
+        CrsType::GaussKrueger(_) => None,
+        CrsType::Epsg(_) | CrsType::Proj4(_) => {
+            let epsg = crs.epsg_code()?;
+            match epsg {
+                32601..=32660 => Some(code(grid::UTM, i32::from(epsg - 32600))),
+                32701..=32760 => Some(-code(grid::UTM, i32::from(epsg - 32700))),
+                _ => GRID_ZONES
+                    .iter()
+                    .find(|&&(_, _, first, count)| (first..first + count).contains(&epsg))
+                    .map(|&(grid, zone, first, _)| code(grid, i32::from(zone + epsg - first))),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::crs;
@@ -156,6 +242,23 @@ mod tests {
         assert_eq!(crs(13002), Some(CrsType::Epsg(3006)));
         assert_eq!(crs(2061), None);
         assert_eq!(crs(99001), None);
+        Ok(())
+    }
+
+    #[test]
+    fn systems_write_back_as_their_codes() -> crate::Result<()> {
+        use super::grid_code;
+        for code in [1000, 2032, -2033, 8003, 13002, 41004] {
+            let crs = crs(code).ok_or(crate::Error::InvalidGeoreferencing)?;
+            assert_eq!(grid_code(&crs), Some(code), "{crs:?}");
+        }
+        assert_eq!(grid_code(&CrsType::Epsg(32632)), Some(2032));
+        assert_eq!(grid_code(&CrsType::Epsg(32733)), Some(-2033));
+        assert_eq!(
+            grid_code(&CrsType::Proj4("+init=epsg:25833".to_owned())),
+            Some(8008)
+        );
+        assert_eq!(grid_code(&CrsType::Proj4("+proj=merc".to_owned())), None);
         Ok(())
     }
 }

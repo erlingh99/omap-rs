@@ -44,3 +44,26 @@ pub fn read_view(strings: &[ParameterString], grid_spacing: Option<f64>) -> View
     view.view_centre = centre;
     view
 }
+
+/// The notes string, if there are notes.
+pub fn write_notes(notes: &str) -> Option<ParameterString> {
+    (!notes.is_empty())
+        .then(|| ParameterString::free_text(kind::NOTES, &notes.replace('\n', "\r\n")))
+}
+
+/// The view string, with the fields Mapper writes.
+pub fn write_view(view: &View) -> ParameterString {
+    let mut string = ParameterString::new(kind::VIEW, "");
+    string.push('x', view.view_centre.x);
+    string.push('y', view.view_centre.y);
+    string.push('z', view.zoom.get());
+    string.push('v', 0);
+    string.push('m', 50);
+    string.push('t', 50);
+    string.push('b', 50);
+    string.push('c', 50);
+    string.push('h', i32::from(view.area_hatching_enabled));
+    string.push('d', 0);
+    string.push('k', i32::from(view.baseline_view_enabled));
+    string
+}

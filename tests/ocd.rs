@@ -1,4 +1,4 @@
-//! Reading the OCAD format.
+//! Reading and writing the OCAD format.
 
 #![cfg(feature = "ocd")]
 
@@ -64,6 +64,52 @@ fn a_file_without_the_ocad_mark_is_not_ocad() {
     ));
 }
 
+#[cfg(feature = "xml")]
+const BUNDLED: [(&str, &[u8]); 4] = [
+    (
+        "isom_15000",
+        include_bytes!("../src/default_maps/isom_15000.omap"),
+    ),
+    (
+        "isom_10000",
+        include_bytes!("../src/default_maps/isom_10000.omap"),
+    ),
+    (
+        "issprom_4000",
+        include_bytes!("../src/default_maps/issprom_4000.omap"),
+    ),
+    (
+        "from_path",
+        include_bytes!("../example_data/from_path.omap"),
+    ),
+];
+
+/// `map` written as OCAD, then read back.
+#[cfg(feature = "xml")]
+fn through_ocad(map: &omap::Omap) -> omap::Omap {
+    let mut written = Vec::new();
+    ocd::write(map, &mut written).expect("the map writes as OCAD");
+    ocd::read(written.as_slice())
+        .expect("the written map reads")
+        .map
+}
+
+#[cfg(feature = "xml")]
+#[test]
+fn a_map_through_ocad_once_comes_through_again_unchanged() {
+    for (name, bytes) in BUNDLED {
+        let map = omap::xml::read(bytes).expect("the bundled map reads");
+        let once = through_ocad(&map);
+        assert!(once.validate().is_ok(), "{name}");
+        assert!(once.color_set.len() >= map.color_set.len(), "{name}");
+        let twice = through_ocad(&once);
+        assert!(
+            format!("{twice:#?}") == format!("{once:#?}"),
+            "{name}: the second pass through OCAD changed the map"
+        );
+    }
+}
+
 const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.ocd");
 
 /// Cut anywhere, the file is refused or what is missing is reported.
@@ -105,6 +151,26 @@ fn records_that_share_their_bytes_are_refused() {
 
     assert!(matches!(
         ocd::read(bytes.as_slice()),
+        Err(ocd::Error::OverlappingRecords)
+    ));
+}
+
+/// Every object has a copy of its layer's name, so a small file with a long one
+/// would hold a huge map.
+#[test]
+fn a_long_layer_name_on_many_objects_is_refused() {
+    use omap::objects::PointObject;
+    let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
+    let part = map.parts.get_mut(0).expect("a map has a part");
+    for _ in 0..1000 {
+        let mut point = PointObject::new(None, geo_types::Point::new(0., 0.));
+        point.set_layer(Some("layer".repeat(10_000)));
+        part.add_object(point);
+    }
+    let mut written = Vec::new();
+    let _warnings = ocd::write(&map, &mut written).expect("writes");
+    assert!(matches!(
+        ocd::read(written.as_slice()),
         Err(ocd::Error::OverlappingRecords)
     ));
 }

@@ -50,12 +50,40 @@ pub struct BaseSymbol {
 }
 
 impl BaseSymbol {
+    /// The base's size in the file.
+    pub const SIZE: usize = 796;
+
     /// Flag: the symbol may be rotated.
     pub const ROTATABLE: u8 = 0x01;
     /// Status: the symbol is protected.
     pub const PROTECTED: u8 = 0x01;
     /// Status: the symbol is hidden.
     pub const HIDDEN: u8 = 0x02;
+
+    /// A base for a symbol of `symbol_type` numbered `number`, all else
+    /// zero.
+    pub fn new(number: i32, symbol_type: u8) -> Self {
+        Self {
+            size: 0,
+            number,
+            symbol_type,
+            flags: 0,
+            selected: 0,
+            status: 0,
+            tool: 0,
+            course_setting_mode: 0,
+            course_setting_type: 0,
+            control_description_flags: 0,
+            extent: 0,
+            file_position: 0,
+            unused: [0; 2],
+            color_count: 0,
+            colors: [0; 14],
+            description: [0; 64],
+            icon: [0; 484],
+            groups: [0; 64],
+        }
+    }
 
     /// The symbol's name.
     pub fn name(&self) -> String {
@@ -137,6 +165,8 @@ impl LineTail {
     pub const DOUBLE_CONTINUOUS: u16 = 1;
     /// Double line mode: the left border is dashed.
     pub const DOUBLE_LEFT_DASHED: u16 = 2;
+    /// Double line mode: both borders are dashed.
+    pub const DOUBLE_BORDERS_DASHED: u16 = 3;
     /// Double line mode: the borders and the filling are dashed.
     pub const DOUBLE_ALL_DASHED: u16 = 4;
 
@@ -198,8 +228,19 @@ impl AreaTail {
     pub const HATCH_CROSS: u16 = 2;
     /// Structure mode: no structure.
     pub const STRUCTURE_NONE: u8 = 0;
+    /// Structure mode: aligned rows.
+    pub const STRUCTURE_ALIGNED: u8 = 1;
     /// Structure mode: every other row shifted by half the width.
     pub const STRUCTURE_SHIFTED: u8 = 2;
+}
+
+/// The longest start of `text` of whole characters that fits `bytes`.
+fn prefix(text: &str, bytes: usize) -> &str {
+    let mut length = text.len().min(bytes);
+    while !text.is_char_boundary(length) {
+        length -= 1;
+    }
+    &text[..length]
 }
 
 /// A Pascal string of up to `N` bytes, UTF-8 in this version.
@@ -224,6 +265,18 @@ impl<const N: usize> PascalString<N> {
     pub fn text(&self) -> String {
         let length = usize::from(self.length).min(N);
         String::from_utf8_lossy(&self.data[..length]).into_owned()
+    }
+
+    /// `text`, cut to the longest prefix of whole characters that fits.
+    pub fn new(text: &str) -> Self {
+        let text = prefix(text, N);
+        let mut data = [0; N];
+        data[..text.len()].copy_from_slice(text.as_bytes());
+        Self {
+            // At most 31.
+            length: text.len() as u8,
+            data,
+        }
     }
 }
 
@@ -252,6 +305,7 @@ impl BasicText {
     pub const LEFT: u16 = 0x00;
     pub const CENTER: u16 = 0x01;
     pub const RIGHT: u16 = 0x02;
+    pub const JUSTIFIED: u16 = 0x03;
     pub const VERTICAL_MASK: u16 = 0x0c;
     pub const BOTTOM: u16 = 0x00;
     pub const MIDDLE: u16 = 0x04;

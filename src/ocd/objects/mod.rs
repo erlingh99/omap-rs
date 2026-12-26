@@ -51,6 +51,8 @@ pub struct ObjectIndexEntry {
 impl ObjectIndexEntry {
     /// Status: deleted.
     pub const DELETED: u8 = 0;
+    /// Status: normal.
+    pub const NORMAL: u8 = 1;
     /// Status: hidden.
     pub const HIDDEN: u8 = 2;
     /// Status: deleted, kept for undo.
@@ -73,6 +75,10 @@ impl IndexEntry for ObjectIndexEntry {
             && self.status != Self::DELETED
             && self.status != Self::DELETED_FOR_UNDO
             && !Self::NOT_MAP_VIEW_TYPES.contains(&self.view_type)
+    }
+
+    fn set_position(&mut self, position: u32) {
+        self.position = position;
     }
 }
 
@@ -364,3 +370,7 @@ impl<'a> ObjectReader<'a> {
         Some(text.into())
     }
 }
+
+mod write;
+
+pub use write::write_objects;

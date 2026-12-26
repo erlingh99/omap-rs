@@ -32,6 +32,21 @@ fn the_example_reads_without_warnings_into_a_valid_map() {
 }
 
 #[test]
+fn the_example_reads_back_as_the_same_map_after_writing() {
+    let map = reading().map;
+    let mut written = Vec::new();
+    let warnings = ocd::write(&map, &mut written).expect("the map writes");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let again = ocd::read(written.as_slice())
+        .expect("the written map reads")
+        .map;
+    assert!(
+        format!("{again:#?}") == format!("{map:#?}"),
+        "the map read back differs from the map written"
+    );
+}
+
+#[test]
 fn the_example_keeps_its_scale_system_and_grivation() {
     let georef = reading().map.geo_referencing;
     assert_eq!(georef.scale_denominator.get(), 15_000);
@@ -75,7 +90,7 @@ mod against_the_omap {
 
     use omap::{Code, Omap};
 
-    use super::{MapObject, reading};
+    use super::{MapObject, ocd, reading};
 
     /// The code and name of the symbol `object` uses.
     fn symbol_of(map: &Omap, object: &MapObject) -> Option<(Code, String)> {
@@ -88,9 +103,12 @@ mod against_the_omap {
             .expect("the omap reads")
     }
 
-    /// The map as Mapper exported it to OCAD.
-    fn exports() -> [Omap; 1] {
-        [reading().map]
+    /// The map as Mapper exported it to OCAD, and as this crate does.
+    fn exports() -> [Omap; 2] {
+        let mut written = Vec::new();
+        ocd::write(&exported_from(), &mut written).expect("writes");
+        let ours = ocd::read(written.as_slice()).expect("reads").map;
+        [reading().map, ours]
     }
 
     /// Every coordinate of `object`'s geometry, control points included, in

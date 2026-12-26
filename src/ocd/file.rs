@@ -72,6 +72,9 @@ pub trait IndexEntry:
     fn is_live(&self) -> bool {
         true
     }
+
+    /// Point this entry at the entity at `position`.
+    fn set_position(&mut self, position: u32);
 }
 
 /// A file read into memory, which entities are read from by file position.
@@ -171,4 +174,73 @@ impl OcdFile {
         }
         Ok(entries)
     }
+}
+
+/// Pad `bytes` with zeros to a multiple of 8, the alignment OCAD gives each
+/// entity.
+fn pad_to_8(bytes: &mut Vec<u8>) {
+    let padded = bytes.len().next_multiple_of(8);
+    bytes.resize(padded, 0);
+}
+
+/// A file being laid out: the header, then each index's blocks followed by
+/// the entities they list.
+pub struct Layout {
+    bytes: Vec<u8>,
+}
+
+impl Layout {
+    /// An empty file with room for the header.
+    pub fn new() -> Self {
+        Self {
+            bytes: vec![0; FileHeader::SIZE],
+        }
+    }
+
+    /// Add an index listing `items`, each an entry and the entity's bytes,
+    /// and return the position of its first block.
+    ///
+    /// An empty index still gets one block, as OCAD writes it.
+    pub fn add_index<E: IndexEntry>(&mut self, items: Vec<(E, Vec<u8>)>) -> Result<u32> {
+        let block_size = 4 + ENTRIES_PER_BLOCK * E::SIZE;
+        let block_count = items.len().div_ceil(ENTRIES_PER_BLOCK).max(1);
+        pad_to_8(&mut self.bytes);
+        let first_block = self.bytes.len();
+        self.bytes.resize(first_block + block_count * block_size, 0);
+
+        let mut entries = Vec::with_capacity(items.len());
+        for (mut entry, entity) in items {
+            pad_to_8(&mut self.bytes);
+            entry.set_position(file_position(self.bytes.len())?);
+            self.bytes.extend_from_slice(&entity);
+            entries.push(entry);
+        }
+
+        let mut entries = entries.into_iter();
+        for block in 0..block_count {
+            let start = first_block + block * block_size;
+            let next = if block + 1 < block_count {
+                file_position(start + block_size)?
+            } else {
+                0
+            };
+            let mut cursor = Cursor::new(&mut self.bytes[start..start + block_size]);
+            next.write_le(&mut cursor)?;
+            for entry in entries.by_ref().take(ENTRIES_PER_BLOCK) {
+                entry.write_le(&mut cursor)?;
+            }
+        }
+        file_position(first_block)
+    }
+
+    /// The finished file, with `header` at its start.
+    pub fn finish(mut self, header: &FileHeader) -> Result<Vec<u8>> {
+        header.write_le(&mut Cursor::new(&mut self.bytes[..FileHeader::SIZE]))?;
+        Ok(self.bytes)
+    }
+}
+
+/// `position` as a file position, which the format stores in 32 bits.
+fn file_position(position: usize) -> Result<u32> {
+    u32::try_from(position).map_err(|_too_large| Error::TooMany("bytes"))
 }

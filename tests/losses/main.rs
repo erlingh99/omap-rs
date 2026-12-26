@@ -1,9 +1,12 @@
 //! What a format has no place for is reported when a map is written, and what it
 //! has is kept.
 
-#![cfg(feature = "xml")]
+#![cfg(any(feature = "xml", feature = "ocd"))]
 
+#[cfg(feature = "xml")]
 mod mapper;
+#[cfg(feature = "ocd")]
+mod ocad;
 
 use omap::objects::MapObject;
 use omap::symbols::Symbol;

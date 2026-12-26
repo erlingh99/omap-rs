@@ -5,8 +5,9 @@ use std::io::Cursor;
 use binrw::BinRead as _;
 
 use super::Reader;
-use super::raw::RectangleTail;
-use super::text::MM_PER_POINT;
+use super::raw::{PascalString, RectangleTail, symbol_type};
+use super::text::{MM_PER_POINT, tenths_of_point};
+use super::write::{Writer, units_u16};
 use crate::NonNegativeF64;
 use crate::ocd::Result;
 use crate::ocd::units::length;
@@ -53,5 +54,51 @@ impl Reader<'_> {
             });
         }
         Ok(symbol)
+    }
+}
+
+impl Writer<'_> {
+    pub(super) fn rectangle_symbol(
+        &mut self,
+        number: i32,
+        common: &SymbolCommon,
+        rectangle: &RectangleSymbol,
+    ) -> Result<usize> {
+        let mut bytes = self.start(number, symbol_type::RECTANGLE, common);
+        let mut tail = RectangleTail {
+            corner_radius: units_u16(rectangle.corner_radius.get()),
+            line_style: match rectangle.join_style {
+                JoinStyle::Round => RectangleTail::ROUND,
+                JoinStyle::Bevel => RectangleTail::BEVEL,
+                JoinStyle::Miter => RectangleTail::MITER,
+            },
+            ..RectangleTail::default()
+        };
+        if let Some(color) = self.color(&mut bytes, rectangle.color) {
+            tail.line_color = color;
+            tail.line_width = units_u16(rectangle.line_width.get());
+        }
+        if let Some(grid) = &rectangle.grid {
+            tail.grid_flags = RectangleTail::GRID_ON;
+            tail.cell_width = units_u16(grid.cell_width.get());
+            tail.cell_height = units_u16(grid.cell_height.get());
+            if let Some(numbering) = &grid.numbering {
+                tail.grid_flags |= RectangleTail::NUMBERED;
+                if numbering.from_bottom {
+                    tail.grid_flags |= RectangleTail::FROM_BOTTOM;
+                }
+                tail.unnumbered_cells = numbering.unnumbered_cells;
+                tail.unnumbered_text = PascalString::new(&numbering.unnumbered_text);
+                if tail.unnumbered_text.text() != numbering.unnumbered_text {
+                    self.warnings.symbol(
+                        common.code,
+                        "the text in unnumbered cells is longer than the 3 bytes OCAD holds; it was cut",
+                    );
+                }
+                tail.font_size = tenths_of_point(numbering.font_size);
+            }
+        }
+        bytes.append(&tail)?;
+        self.finish(bytes, i32::from(tail.line_width / 2))
     }
 }
