@@ -5,6 +5,7 @@ use std::io::Cursor;
 use binrw::BinRead as _;
 
 use super::Reader;
+use super::icon::Picture;
 use super::raw::{PascalString, RectangleTail, symbol_type};
 use super::text::{MM_PER_POINT, tenths_of_point};
 use super::write::{Writer, units_u16};
@@ -99,6 +100,10 @@ impl Writer<'_> {
             }
         }
         bytes.append(&tail)?;
-        self.finish(bytes, i32::from(tail.line_width / 2))
+        self.finish(
+            bytes,
+            i32::from(tail.line_width / 2),
+            Picture::rectangle(&tail),
+        )
     }
 }

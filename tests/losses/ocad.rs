@@ -1,5 +1,5 @@
 use geo_types::{Coord, LineString, Point, Polygon, coord};
-use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SymbolColor};
+use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
     AreaObject, BezierPath, BezierPaths, BezierPolygon, BezierSegment, BezierString,
     HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject,
@@ -34,12 +34,14 @@ fn map() -> (Omap, SymbolColor) {
     (map, SymbolColor::Color(black))
 }
 
-/// Asserts that `symbol` comes through OCAD whole.
+/// Asserts that `symbol` comes through OCAD whole, but for the icon that every
+/// symbol gets there.
 #[track_caller]
 fn assert_kept(symbol: impl Into<Symbol>, map: &Omap) {
     let symbol = symbol.into();
-    let (read, warnings) = symbol_through("ocd", symbol.clone(), map);
+    let (mut read, warnings) = symbol_through("ocd", symbol.clone(), map);
     assert_warns(&warnings, &[]);
+    read.common_mut().custom_icon = None;
     assert_eq!(read, symbol);
 }
 
@@ -740,6 +742,145 @@ fn the_framing_of_text_is_kept() {
             .collect()
     };
     assert_eq!(framings(&read), framings(&map));
+}
+
+/// The icon of the only symbol of a map with `symbol`, as rows from the
+/// bottom up.
+fn icon(symbol: impl Into<Symbol>, map: &Omap) -> Vec<Vec<u8>> {
+    let mut map = map.clone();
+    let _id = map.symbol_set.add_symbol(symbol);
+    let bytes = written(&map);
+    let symbol = symbol_at(&bytes);
+    let icon = &bytes[symbol + 184..symbol + 184 + 22 * 22];
+    icon.chunks(22).map(<[u8]>::to_vec).collect()
+}
+
+/// OCAD shows a symbol without an icon as a black square.
+#[test]
+fn icons_show_what_symbols_draw() {
+    const WHITE: u8 = 124;
+    const RED: u8 = 100;
+    let mut map = map().0;
+    let cmyk = Cmyk::new(0., 1., 1., 0.).expect("is CMYK");
+    let red = map.color_set.push(SpotColor::new("Red", "Red", cmyk));
+    let red = SymbolColor::Color(red);
+
+    let area = icon(AreaSymbol::new(code(), "area").with_color(red), &map);
+    assert!(area.iter().flatten().all(|&pixel| pixel == RED));
+
+    let line = LineSymbol::new(code(), "line")
+        .with_color(red)
+        .with_line_width(mm(0.8));
+    let line = icon(line, &map);
+    assert_eq!((line[11][0], line[11][21]), (RED, RED));
+    assert_eq!((line[2][11], line[19][11]), (WHITE, WHITE));
+
+    let point = icon(dot(red, 0.5), &map);
+    assert_eq!((point[11][11], point[11][0]), (RED, WHITE));
+
+    let text = icon(TextSymbol::new(code(), "text").with_color(red), &map);
+    assert!(text.iter().flatten().any(|&pixel| pixel == RED));
+    assert_eq!(text[0][0], WHITE);
+
+    let mut thick = RectangleSymbol::new(code(), "thick");
+    thick.color = red;
+    thick.line_width = mm(3.);
+    let thick = icon(thick, &map);
+    assert_eq!((thick[11][3], thick[11][11]), (RED, WHITE));
+
+    let nothing = icon(AreaSymbol::new(code(), "nothing"), &map);
+    assert!(nothing.iter().flatten().all(|&pixel| pixel == WHITE));
+}
+
+/// A picture of 44 by 44 pixels: red above, and below a half transparent
+/// black, so gray, with a blue bottom left corner.
+fn picture() -> String {
+    use base64::Engine as _;
+    let mut pixels = Vec::new();
+    for y in 0..44 {
+        for x in 0..44 {
+            pixels.extend(match (x, y) {
+                (_, ..22) => [255, 0, 0, 255],
+                (..11, 33..) => [0, 0, 255, 255],
+                _ => [0, 0, 0, 128],
+            });
+        }
+    }
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 44, 44);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("writes");
+    writer.write_image_data(&pixels).expect("writes");
+    writer.finish().expect("writes");
+    let file = base64::engine::general_purpose::STANDARD.encode(file);
+    format!("data:image/png;base64,{file}")
+}
+
+/// Whoever converts a map from OCAD to Mapper gets the icons with it.
+#[test]
+fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
+    let (map, black) = map();
+    let line = LineSymbol::new(code(), "line")
+        .with_color(black)
+        .with_line_width(mm(0.5));
+    // One of the parts of a combined symbol has none of its own.
+    let both = border(black, None);
+    let double = line
+        .clone()
+        .with_border(BorderStyle::SymmetricBorder { both });
+    let mut combined = CombinedLineSymbol::new(code(), "road");
+    combined.common.custom_icon = Some(picture());
+    let mut set = map.clone();
+    let combined = set.symbol_set.add_combined_line_symbol(combined);
+    for part in [line, double] {
+        set.symbol_set
+            .add_line_component(combined, Component::Private(part))
+            .expect("is a line");
+    }
+
+    let (read, _) = through("ocd", &set);
+    let Some(Symbol::CombinedLine(symbol)) = read.symbol_set.values().next() else {
+        panic!("not a combined line");
+    };
+    let icon = symbol.common.custom_icon.clone().expect("has an icon");
+    assert!(
+        symbol
+            .private_components()
+            .all(|part| part.common.custom_icon.is_none())
+    );
+
+    #[cfg(feature = "xml")]
+    let read = {
+        let mut mapper = Vec::new();
+        omap::xml::write(&read, &mut mapper).expect("writes");
+        omap::xml::read(mapper.as_slice()).expect("reads")
+    };
+    let (back, _) = through("ocd", &read);
+    for map in [&read, &back] {
+        let symbol = map.symbol_set.values().next().expect("has a symbol");
+        assert_eq!(symbol.common().custom_icon.as_ref(), Some(&icon));
+    }
+}
+
+#[test]
+fn a_custom_icon_is_converted() {
+    const RED: u8 = 100;
+    const GRAY: u8 = 62;
+    const BLUE: u8 = 4;
+    let mut area = AreaSymbol::new(code(), "area");
+    area.common.custom_icon = Some(picture());
+    let rows = icon(area.clone(), &map().0);
+    assert!(rows[11..].iter().flatten().all(|&pixel| pixel == RED));
+    assert_eq!((rows[0][0], rows[0][4]), (BLUE, BLUE));
+    assert_eq!((rows[0][6], rows[6][0], rows[10][21]), (GRAY, GRAY, GRAY));
+    assert_warns(&area_through_ocad(area.clone(), &map().0).1, &[]);
+
+    area.common.custom_icon = Some("data:image/png;base64,AAAA".to_owned());
+    assert_warns(
+        &area_through_ocad(area, &map().0).1,
+        &["custom icon cannot be read"],
+    );
 }
 
 /// The warnings of writing `map` with `object` in it.
