@@ -267,7 +267,9 @@ impl std::fmt::Display for Argb {
         }
 
         write!(f, "#")?;
-        to_hex(self.a, f)?;
+        if self.a != UnitF64::one() {
+            to_hex(self.a, f)?;
+        }
         to_hex(self.r, f)?;
         to_hex(self.g, f)?;
         to_hex(self.b, f)

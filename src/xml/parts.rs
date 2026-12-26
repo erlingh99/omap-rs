@@ -7,6 +7,7 @@ use crate::objects::MapObject;
 use crate::parts::{MapPart, MapParts};
 use crate::symbols::SymbolSet;
 use crate::xml::attrs::try_get_attr;
+use crate::xml::objects::geometry_is_empty;
 use crate::xml::{Error, Result, Section};
 
 impl MapPart {
@@ -28,7 +29,7 @@ impl MapPart {
                 Event::Start(bytes_start) => {
                     if matches!(bytes_start.local_name().as_ref(), "object") {
                         let object = MapObject::parse(reader, &bytes_start, symbols, false)?;
-                        if object.geometry_is_empty() {
+                        if geometry_is_empty(&object) {
                             continue;
                         }
                         objects.push(object);
@@ -57,7 +58,7 @@ impl MapPart {
         let object_count = self
             .objects
             .iter()
-            .filter(|object| !object.geometry_is_empty())
+            .filter(|object| !geometry_is_empty(object))
             .count();
 
         writer.write_event(Event::Start(
@@ -69,7 +70,7 @@ impl MapPart {
         ))?;
         writer.get_mut().write_all(b"\n")?;
         for object in &self.objects {
-            if object.geometry_is_empty() {
+            if geometry_is_empty(object) {
                 continue;
             }
             object.write(writer, symbols)?;
@@ -116,7 +117,7 @@ impl MapParts {
                         parts.push(MapPart::parse(reader, &bytes_start, symbols)?);
                     }
                 }
-                Event::End(_) => break,
+                Event::End(bytes_end) if bytes_end.local_name().as_ref() == "parts" => break,
                 Event::Eof => {
                     return Err(Error::UnexpectedEof(Section::Parts));
                 }
@@ -139,6 +140,7 @@ mod tests {
         objects::{LineObject, MapObject},
         symbols::SymbolSet,
     };
+
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -175,7 +177,7 @@ mod tests {
         let Some(MapObject::Line(line)) = part.iter_all_objects_mut().nth(1) else {
             panic!("expected line object");
         };
-        line.geometry = crate::objects::BezierPath::empty();
+        line.geometry = crate::objects::BezierPath::empty().into();
         assert_eq!(part.len(), 2);
 
         let mut writer = Writer::new(Vec::new());

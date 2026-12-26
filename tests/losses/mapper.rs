@@ -1,0 +1,284 @@
+//! What Mapper has no place for is reported when a map is written for it.
+
+use omap::geo_types::{Coord, LineString, Point};
+use omap::objects::{
+    BezierPath, HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry,
+    TextObject, VertexMarks,
+};
+use omap::symbols::{
+    AreaSymbol, ClippingOption, DashStyle, FillPattern, Framing, FramingMode, Irregularity,
+    JoinStyle, LineSymbol, OuterDashes, PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards,
+    Shrinking, SwitchedOffSymbols, TextSymbol,
+};
+use omap::{Code, Omap};
+
+use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
+
+/// A map with `object` in it.
+fn map_with(object: impl Into<MapObject>) -> Omap {
+    let mut map = empty_map();
+    add(&mut map, object);
+    map
+}
+
+#[test]
+fn the_layout_of_text_that_mapper_lacks_is_left_out() {
+    let text = TextSymbol::new(code(), "text").with_bold(true);
+    let mut changed = text.clone();
+    changed.weight = 600;
+    changed.follows_path = true;
+    changed.word_spacing = mm(1.5);
+    changed.other_lines_indent = mm(1.);
+    let (read, warnings) = symbol_through("omap", changed, &empty_map());
+    assert_warns(
+        &warnings,
+        &["along a path", "weight", "word spacing", "indents"],
+    );
+    assert_eq!(read, text.into());
+
+    let anchor = TextGeometry::SingleAnchor(Coord::zero());
+    let mut object = TextObject::new(None, anchor, "text");
+    object.h_align = HorizontalAlign::Justified;
+    let (map, warnings) = through("omap", &map_with(object));
+    assert_warns(&warnings, &["cannot justify text"]);
+    let Some(MapObject::Text(object)) = map.iter_all_objects().next() else {
+        panic!("no text");
+    };
+    assert_eq!(object.h_align, HorizontalAlign::Left);
+}
+
+#[test]
+fn framing_that_mapper_lacks_is_left_out() {
+    let text = TextSymbol::new(code(), "text");
+    let framed = |framing| {
+        let mut text = text.clone();
+        text.framing = Some(framing);
+        text
+    };
+    let rectangle = framed(Framing {
+        mode: FramingMode::Rectangle,
+        ..Framing::default()
+    });
+    let (read, warnings) = symbol_through("omap", rectangle, &empty_map());
+    assert_warns(&warnings, &["rectangle that frames"]);
+    assert_eq!(read, text.clone().into());
+
+    let round = framed(Framing {
+        line_join: JoinStyle::Round,
+        ..Framing::default()
+    });
+    let (read, warnings) = symbol_through("omap", round, &empty_map());
+    assert_warns(&warnings, &["only be mitered"]);
+    assert_eq!(read, framed(Framing::default()).into());
+
+    let mut map = empty_map();
+    let mut text = text;
+    text.framing_symbol = Some(map.symbol_set.add_point_symbol(point()));
+    map.symbol_set.add_text_symbol(text);
+    assert_warns(&through("omap", &map).1, &["point symbol that frames"]);
+}
+
+#[test]
+fn an_irregular_pattern_becomes_regular() {
+    let area = |irregularity| {
+        AreaSymbol::new(code(), "area").with_pattern(FillPattern::PointPattern {
+            clip_options: ClippingOption::default(),
+            angle: 0.,
+            line_spacing: mm(1.),
+            line_offset: mm(0.),
+            offset_along_line: mm(0.),
+            point_distance: mm(1.),
+            point: point(),
+            irregularity,
+            rotatable: true,
+        })
+    };
+    let (read, warnings) = symbol_through(
+        "omap",
+        area(Irregularity {
+            along_rows: mm(1.),
+            ..Irregularity::default()
+        }),
+        &empty_map(),
+    );
+    assert_warns(&warnings, &["irregular pattern"]);
+    assert_eq!(read, area(Irregularity::default()).into());
+}
+
+/// A line has no grid, but can go around rounded corners.
+#[test]
+fn a_rectangle_becomes_a_closed_line() {
+    for (corner_radius, vertices) in [(0., 5), (2., 9), (100., 9)] {
+        let mut symbol = RectangleSymbol::new(code(), "frame");
+        symbol.corner_radius = mm(corner_radius);
+        symbol.grid = Some(RectangleGrid {
+            cell_width: mm(1.),
+            cell_height: mm(1.),
+            numbering: None,
+        });
+        let mut map = empty_map();
+        let symbol = map.symbol_set.add_rectangle_symbol(symbol);
+        let mut rectangle = RectangleObject::new(Some(symbol), Coord::zero(), mm(20.), mm(10.), 0.);
+        let _old = rectangle
+            .extras
+            .tags
+            .insert("key".to_owned(), String::new());
+        add(&mut map, rectangle);
+
+        let (map, warnings) = through("omap", &map);
+        assert_warns(&warnings, &["became a line symbol", "the grid"]);
+        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+            panic!("no line");
+        };
+        assert!(line.symbol.is_some());
+        assert_eq!(line.extras.tags.len(), 1);
+        let path = line.geometry.first();
+        assert!(path.is_closed());
+        assert_eq!(path.num_vertices(), vertices);
+    }
+}
+
+/// It is put where it is aligned to, in the direction of the path there.
+#[test]
+fn text_along_a_path_becomes_straight() {
+    use std::f64::consts::FRAC_PI_2;
+    let corner = LineString::from(vec![(0., 0.), (10., 0.), (10., 30.)]);
+    for (h_align, written, anchor, rotation) in [
+        (HorizontalAlign::Left, HorizontalAlign::Left, (0., 0.), 0.),
+        (
+            HorizontalAlign::Justified,
+            HorizontalAlign::HCenter,
+            (10., 10.),
+            FRAC_PI_2,
+        ),
+        (
+            HorizontalAlign::Right,
+            HorizontalAlign::Right,
+            (10., 30.),
+            FRAC_PI_2,
+        ),
+    ] {
+        let path = TextGeometry::Path(Box::new(corner.clone().into()));
+        let mut object = TextObject::new(None, path, "text");
+        object.h_align = h_align;
+        let (map, warnings) = through("omap", &map_with(object));
+        assert_warns(&warnings, &["text along a path"]);
+        let Some(MapObject::Text(text)) = map.iter_all_objects().next() else {
+            panic!("no text");
+        };
+        assert_eq!(text.geometry, TextGeometry::SingleAnchor(anchor.into()));
+        assert_eq!(text.h_align, written);
+        assert!((text.rotation - rotation).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn the_layer_of_an_imported_object_is_left_out() {
+    let mut object = PointObject::new(None, Point::new(0., 0.));
+    object.extras.layer = Some("walls".to_owned());
+    let (map, warnings) = through("omap", &map_with(object));
+    assert_warns(&warnings, &["imported from"]);
+    let object = map.iter_all_objects().next().expect("is kept");
+    assert_eq!(object.extras().layer, None);
+}
+
+#[test]
+fn a_hidden_object_becomes_visible() {
+    let mut object = PointObject::new(None, Point::new(0., 0.));
+    object.extras.is_hidden = true;
+    let (map, warnings) = through("omap", &map_with(object));
+    assert_warns(&warnings, &["cannot hide a single object"]);
+    let object = map.iter_all_objects().next().expect("is kept");
+    assert!(!object.extras().is_hidden);
+}
+
+fn point() -> PointSymbol {
+    PointSymbol::new(Code::default(), "")
+}
+
+#[test]
+fn a_second_mid_symbol_is_left_out() {
+    let line = LineSymbol::new(code(), "line").with_mid_symbol(point(), Default::default());
+    let (read, warnings) = symbol_through(
+        "omap",
+        line.clone().with_second_mid_symbol(point()),
+        &empty_map(),
+    );
+    assert_warns(&warnings, &["the second mid symbol was left out"]);
+    assert_eq!(read, line.into());
+}
+
+#[test]
+fn outer_dashes_of_their_own_length_become_full_or_half() {
+    let line = |outer_dashes| {
+        LineSymbol::new(code(), "line").with_dash_style(DashStyle {
+            outer_dashes,
+            ..DashStyle::default()
+        })
+    };
+    for (length, nearest) in [(2.5, OuterDashes::Half), (6., OuterDashes::Full)] {
+        let custom = OuterDashes::Custom {
+            length: mm(length),
+            break_length: mm(0.),
+        };
+        let (read, warnings) = symbol_through("omap", line(custom), &empty_map());
+        assert_warns(&warnings, &["first and last dashes"]);
+        assert_eq!(read, line(nearest).into());
+    }
+}
+
+#[test]
+fn symbols_stop_shrinking_along_a_line() {
+    let line = LineSymbol::new(code(), "line").with_mid_symbol(point(), Default::default());
+    let mut shrinking = line.clone();
+    shrinking.shrinking = Some(Shrinking {
+        towards: ShrinkTowards::End,
+        last_size: mm(0.5),
+        shrinks_distance: false,
+        shrinks_width: false,
+    });
+    let (read, warnings) = symbol_through("omap", shrinking, &empty_map());
+    assert_warns(&warnings, &["get smaller along the line"]);
+    assert_eq!(read, line.into());
+}
+
+#[test]
+fn point_symbols_that_are_switched_off_are_left_out() {
+    let line = LineSymbol::new(code(), "line");
+    let mut off = line.clone();
+    off.switched_off = Some(Box::new(SwitchedOffSymbols {
+        end: Some(point()),
+        ..SwitchedOffSymbols::default()
+    }));
+    let (read, warnings) = symbol_through("omap", off, &empty_map());
+    assert_warns(&warnings, &["switched off were left out"]);
+    assert_eq!(read, line.into());
+}
+
+#[test]
+fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
+    for (marks, expected) in [
+        (VertexMarks::BOTH, &[][..]),
+        (VertexMarks::CORNER, &["corner points from dash points"]),
+        (VertexMarks::DASH_POINT, &["corner points from dash points"]),
+    ] {
+        let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
+        assert!(path.set_vertex_marks(0, marks));
+        let mut map = map_with(LineObject::new(None, path));
+        let symbol = map
+            .symbol_set
+            .add_line_symbol(LineSymbol::new(code(), "line"));
+        for object in map.iter_all_objects_mut() {
+            if let MapObject::Line(line) = object {
+                line.symbol = Some(symbol.into());
+            }
+        }
+        let (map, warnings) = through("omap", &map);
+        assert_warns(&warnings, expected);
+        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+            panic!("no line");
+        };
+        let read = line.geometry.first().vertex_marks();
+        assert_eq!(read, [VertexMarks::BOTH, VertexMarks::NONE]);
+    }
+}

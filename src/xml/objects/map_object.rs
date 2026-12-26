@@ -30,20 +30,12 @@ pub(in crate::xml) enum ObjectType {
 }
 
 impl MapObject {
-    pub(in crate::xml) fn geometry_is_empty(&self) -> bool {
-        match self {
-            Self::Line(object) => object.geometry_is_empty(),
-            Self::Area(object) => object.geometry_is_empty(),
-            Self::Point(_) | Self::Text(_) => false,
-        }
-    }
-
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
     ) -> Result<()> {
-        if self.geometry_is_empty() {
+        if super::geometry_is_empty(self) {
             return Ok(());
         }
 
@@ -52,6 +44,7 @@ impl MapObject {
             Self::Line(line_object) => line_object.write(writer, symbol_set)?,
             Self::Area(area_object) => area_object.write(writer, symbol_set)?,
             Self::Text(text_object) => text_object.write(writer, symbol_set)?,
+            Self::Rectangle(rectangle) => rectangle.write(writer, symbol_set)?,
         }
         Ok(())
     }
