@@ -162,22 +162,6 @@ impl<T: References> References for Box<T> {
     }
 }
 
-impl References for Color {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::Spot(_) => (),
-            Self::Mixed(color) => color.references(visit),
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::Spot(_) => (),
-            Self::Mixed(color) => color.prune(live),
-        }
-    }
-}
-
 /// A share of a removed spot color means nothing, so it is removed, as
 /// Mapper does. A mixed color can be left with no components.
 impl References for MixedColor {
@@ -231,17 +215,17 @@ references_of_fields! {
 
 /// Implements [`References`] for enums by what each variant holds of them.
 macro_rules! references_of_variants {
-    ($($type:ty { $($variant:ident $fields:tt => $($held:ident),+;)+ })+) => {$(
+    ($($type:ty { $($variant:ident $fields:tt => $($held:ident),*;)+ })+) => {$(
         impl References for $type {
             fn references(&self, visit: &mut impl FnMut(Reference)) {
                 match self {
-                    $(Self::$variant $fields => { $($held.references(visit);)+ })+
+                    $(Self::$variant $fields => { $($held.references(visit);)* })+
                 }
             }
 
             fn prune(&mut self, live: &Live) {
                 match self {
-                    $(Self::$variant $fields => { $($held.prune(live);)+ })+
+                    $(Self::$variant $fields => { $($held.prune(live);)* })+
                 }
             }
         }
@@ -249,6 +233,10 @@ macro_rules! references_of_variants {
 }
 
 references_of_variants! {
+    Color {
+        Spot(_) => ;
+        Mixed(color) => color;
+    }
     Element {
         Point { symbol, .. } => symbol;
         Line { symbol, .. } => symbol;
