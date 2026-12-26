@@ -251,9 +251,5 @@ wildcard_imports = "warn"
 zero_sized_map_values = "warn"
 
 [[example]]
-name = "default_write"
-required-features = ["xml"]
-
-[[example]]
 name = "from_path"
 required-features = ["xml"]
