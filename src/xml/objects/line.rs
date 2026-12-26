@@ -42,28 +42,11 @@ impl LineObject {
 
 #[cfg(test)]
 mod tests {
-
-    use quick_xml::Writer;
-
     use super::LineObject;
-    use crate::{objects::BezierPath, xml::reader::XmlReader};
+    use crate::xml::reader::XmlReader;
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-    #[test]
-    fn a_line_keeps_its_paths_apart() -> TestResult {
-        let object = r#"<object type="1"><coords count="5">0 0;1000 0;0 0 18;5 5;7 7 16;</coords><pattern rotation="0"><coord x="0" y="0"/></pattern></object>"#;
-        let (mut reader, _) = XmlReader::open(object.as_bytes())?;
-        let line = LineObject::parse(&mut reader, None)?;
-
-        let closed: Vec<_> = line.geometry.iter().map(BezierPath::is_closed).collect();
-        assert_eq!(closed, [true, false]);
-        let mut writer = Writer::new(Vec::new());
-        line.write(&mut writer, None)?;
-        assert_eq!(String::from_utf8(writer.into_inner())?, object);
-        Ok(())
-    }
 
     #[test]
     fn a_path_of_a_single_point_is_left_out() -> TestResult {

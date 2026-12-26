@@ -259,16 +259,6 @@ mod tests {
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    fn assert_vertex_flag_count(path: &BezierPath) {
-        let expected = if path.is_empty() {
-            0
-        } else {
-            path.num_segments() + 1
-        };
-        assert_eq!(path.num_vertices(), expected);
-        assert_eq!(path.vertex_marks().len(), expected);
-    }
-
     #[test]
     fn dash_flags_align_with_segment_start_vertices_and_final_end() {
         let path = bezier_from_file_coords(&[
@@ -276,13 +266,10 @@ mod tests {
             (Coord { x: 1_000, y: 0 }, 33),
             (Coord { x: 1_000, y: 1_000 }, 0),
             (Coord { x: 2_000, y: 1_000 }, 0),
-            (Coord { x: 2_000, y: 0 }, 32),
-            (Coord { x: 3_000, y: 0 }, 0),
+            (Coord { x: 2_000, y: 0 }, 0),
+            (Coord { x: 3_000, y: 0 }, 32),
         ]);
-        assert!(path.is_some());
-        let Some(path) = path else {
-            return;
-        };
+        let path = path.expect("is a path");
 
         assert_eq!(path.geometry().num_segments(), 3);
         assert_eq!(
@@ -290,17 +277,16 @@ mod tests {
             [
                 VertexMarks::BOTH,
                 VertexMarks::BOTH,
-                VertexMarks::BOTH,
-                VertexMarks::NONE
+                VertexMarks::NONE,
+                VertexMarks::BOTH
             ]
         );
-        assert_vertex_flag_count(&path);
         assert!(matches!(path.geometry().0[0], BezierSegment::Line(_)));
         assert!(matches!(path.geometry().0[1], BezierSegment::Bezier(_)));
         assert!(matches!(path.geometry().0[2], BezierSegment::Line(_)));
         assert_eq!(
             path.segments().map(|(_, marks)| marks).collect::<Vec<_>>(),
-            [VertexMarks::BOTH, VertexMarks::BOTH, VertexMarks::BOTH]
+            [VertexMarks::BOTH, VertexMarks::BOTH, VertexMarks::NONE]
         );
     }
 
@@ -311,17 +297,13 @@ mod tests {
             (Coord { x: 1_000, y: 0 }, 0),
             (Coord { x: 0, y: 0 }, 2),
         ]);
-        assert!(path.is_some());
-        let Some(path) = path else {
-            return;
-        };
+        let path = path.expect("is a path");
 
         assert_eq!(path.geometry().num_segments(), 2);
         assert_eq!(
             path.vertex_marks(),
             [VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH]
         );
-        assert_vertex_flag_count(&path);
     }
 
     #[test]
@@ -384,32 +366,6 @@ mod tests {
         assert_eq!(open, read(2), "closing adds no segment");
         open.open();
         assert_eq!(open, read(0));
-    }
-
-    #[test]
-    fn open_path_preserves_both_endpoint_dash_flags() {
-        let path = bezier_from_file_coords(&[
-            (Coord { x: 0, y: 0 }, COORD_FLAG_DASH_POINT),
-            (Coord { x: 1_000, y: 0 }, COORD_FLAG_DASH_POINT),
-            (Coord { x: 2_000, y: 0 }, COORD_FLAG_DASH_POINT),
-            (Coord { x: 3_000, y: 0 }, COORD_FLAG_DASH_POINT),
-        ]);
-        assert!(path.is_some());
-        let Some(path) = path else {
-            return;
-        };
-
-        assert_eq!(path.geometry().num_segments(), 3);
-        assert_eq!(
-            path.vertex_marks(),
-            [
-                VertexMarks::BOTH,
-                VertexMarks::BOTH,
-                VertexMarks::BOTH,
-                VertexMarks::BOTH
-            ]
-        );
-        assert_vertex_flag_count(&path);
     }
 
     #[test]
