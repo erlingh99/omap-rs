@@ -43,9 +43,31 @@ pub enum FillPattern {
         point_distance: NonNegativeF64,
         /// Point symbol repeated by the pattern.
         point: PointSymbol,
+        /// How far the points stray from their places.
+        irregularity: Irregularity,
         /// Whether the pattern may be rotated with an object.
         rotatable: bool, // stored as flag 16 with the clip options
     },
+}
+
+/// How far the points of a pattern stray from their places, so that it looks
+/// drawn by hand. The default is not at all.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Irregularity {
+    /// The variation along a row, as a share of the distance between points.
+    pub along_rows: NonNegativeF64,
+    /// The variation across the rows, as a share of the distance between them.
+    pub across_rows: NonNegativeF64,
+    /// The least distance there is to be between two points in mm.
+    pub minimum_distance: NonNegativeF64,
+}
+
+impl Irregularity {
+    /// Whether no point strays from its place.
+    pub fn is_regular(&self) -> bool {
+        self.along_rows.get() == 0. && self.across_rows.get() == 0.
+    }
 }
 
 /// Clipping option for point patterns at area boundaries.

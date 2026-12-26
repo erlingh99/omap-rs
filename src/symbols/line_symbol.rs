@@ -19,10 +19,18 @@ pub struct LineSymbol {
     /// Optional point symbol placed repeatedly along the line, as
     /// `mid_symbol_style` says.
     pub mid_symbol: Option<Box<PointSymbol>>,
+    /// Optional point symbol halfway between each two spots with the mid symbol.
+    pub second_mid_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbol placed at the end of the line.
     pub end_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbol placed on dash points.
     pub dash_symbol: Option<Box<PointSymbol>>,
+
+    /// Point symbols that are switched off.
+    pub switched_off: Option<Box<SwitchedOffSymbols>>,
+
+    /// How the point symbols along the line get smaller, if they do.
+    pub shrinking: Option<Shrinking>,
 
     /// How to place the mid symbol. Has no effect without one.
     pub mid_symbol_style: MidSymbolStyle,
@@ -70,8 +78,11 @@ impl LineSymbol {
             border: None,
             start_symbol: None,
             mid_symbol: None,
+            second_mid_symbol: None,
             end_symbol: None,
             dash_symbol: None,
+            switched_off: None,
+            shrinking: None,
             color: SymbolColor::NoColor,
             line_width: NonNegativeF64::default(),
             minimum_length: NonNegativeF64::default(),
@@ -116,6 +127,12 @@ impl LineSymbol {
     pub fn with_mid_symbol(mut self, symbol: PointSymbol, style: MidSymbolStyle) -> Self {
         self.mid_symbol = Some(Box::new(symbol));
         self.mid_symbol_style = style;
+        self
+    }
+
+    /// Set the second mid symbol, between the mid symbols (builder-style).
+    pub fn with_second_mid_symbol(mut self, symbol: PointSymbol) -> Self {
+        self.second_mid_symbol = Some(Box::new(symbol));
         self
     }
 
@@ -167,6 +184,54 @@ impl LineSymbol {
     pub fn colors(&self) -> Vec<ColorId> {
         crate::references::own_colors(self)
     }
+}
+
+/// Point symbols of a line that it does not draw, but keeps to be switched on
+/// again. To do so, move one to the field of the [`LineSymbol`].
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SwitchedOffSymbols {
+    /// For [`LineSymbol::start_symbol`].
+    pub start: Option<PointSymbol>,
+    /// For [`LineSymbol::second_mid_symbol`].
+    pub second_mid: Option<PointSymbol>,
+    /// For [`LineSymbol::end_symbol`].
+    pub end: Option<PointSymbol>,
+    /// For [`LineSymbol::dash_symbol`].
+    pub dash: Option<PointSymbol>,
+}
+
+impl SwitchedOffSymbols {
+    /// Whether nothing is switched off.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Where the point symbols along a line get smaller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ShrinkTowards {
+    /// From the start to the end.
+    End,
+    /// From the middle to both ends.
+    BothEnds,
+    /// From the end to the start.
+    Start,
+}
+
+/// How the mid symbols of a line get smaller along it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Shrinking {
+    /// Where they are smallest.
+    pub towards: ShrinkTowards,
+    /// The size of the smallest, as a share of their full size.
+    pub last_size: NonNegativeF64,
+    /// Whether the distance between them gets smaller too.
+    pub shrinks_distance: bool,
+    /// Whether the lines the symbols are drawn with get thinner too.
+    pub shrinks_width: bool,
 }
 
 /// How the mid symbol of a line is placed.
@@ -295,9 +360,26 @@ pub struct DashStyle {
     pub dashes_in_group: u8,
     /// Length of the gap between dashes within a group in mm.
     pub in_group_break_length: NonNegativeF64,
-    /// Whether the first and last dashes use half their normal length. Has no
-    /// effect on grouped dashes.
-    pub half_outer_dashes: bool,
+    /// The first and last dashes of a line, or groups of dashes.
+    pub outer_dashes: OuterDashes,
+}
+
+/// How long the first and last dashes of a line are, or groups of dashes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum OuterDashes {
+    /// As long as the others.
+    #[default]
+    Full,
+    /// Half as long as the others. Has no effect on grouped dashes.
+    Half,
+    /// Of a length of their own.
+    Custom {
+        /// Length of the dash, or of the group with the gap in it, in mm.
+        length: NonNegativeF64,
+        /// Length of the gap in the middle of it in mm, or 0 for a single dash.
+        break_length: NonNegativeF64,
+    },
 }
 
 /// Mapper's defaults: single dashes of 4 mm with 1 mm between.
@@ -308,7 +390,7 @@ impl Default for DashStyle {
             break_length: NonNegativeF64::one(),
             dashes_in_group: 1,
             in_group_break_length: NonNegativeF64::clamped_from(0.5),
-            half_outer_dashes: false,
+            outer_dashes: OuterDashes::Full,
         }
     }
 }

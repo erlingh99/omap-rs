@@ -43,7 +43,7 @@ To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap
 
 ## Dash-points and beziers
 
-Line and area objects store their exact mixed straight/cubic geometry as `BezierPaths` or a `BezierPolygon`. Nearly every line object has a single path, `line.geometry.first()`. A line can end where it started without being closed: `BezierPath::is_closed` tells. Per-vertex metadata includes forced dash points, including both endpoints of an open path, and this geometry
+Line and area objects store their exact mixed straight/cubic geometry as `BezierPaths` or a `BezierPolygon`. Nearly every line object has a single path, `line.geometry.first()`. A line can end where it started without being closed: `BezierPath::is_closed` tells. Every vertex has `VertexMarks`, which tell corner points and dash points apart, including both endpoints of an open path, and this geometry
 is always used when writing.
 
 Use `BezierPath::fit_line_string(line_string, error)` or
@@ -66,7 +66,7 @@ Passing a `LineString` or `Polygon` directly to `LineObject::new` or
 `AreaObject::new` instead preserves the input as straight segments.
 
 `flatten(error)` returns the paths of a line as `FlattenedPath`s, or an area as
-a `FlattenedPolygon`, with dash-point metadata aligned to every flattened
+a `FlattenedPolygon`, with the marks aligned to every flattened
 coordinate. Flattened geometry is not cached by the crate. `flatten_in_place`
 discards curves by replacing them with straight segments.
 

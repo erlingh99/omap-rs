@@ -1,7 +1,7 @@
-use super::{AreaObject, LineObject, PointObject, Tags, TextObject};
+use super::{AreaObject, LineObject, PointObject, RectangleObject, Tags, TextObject};
 use crate::{Result, symbols::SymbolId};
 
-/// A map object that can be a point, line, area, or text.
+/// A map object that can be a point, line, area, text or rectangle.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MapObject {
@@ -13,6 +13,8 @@ pub enum MapObject {
     Area(AreaObject),
     /// A text object.
     Text(TextObject),
+    /// A rectangle.
+    Rectangle(RectangleObject),
 }
 
 impl MapObject {
@@ -24,6 +26,7 @@ impl MapObject {
             Self::Line(object) => object.symbol.map(Into::into),
             Self::Area(object) => object.symbol.map(Into::into),
             Self::Text(object) => object.symbol.map(Into::into),
+            Self::Rectangle(object) => object.symbol.map(Into::into),
         }
     }
 
@@ -34,6 +37,7 @@ impl MapObject {
             Self::Line(o) => o.tags(),
             Self::Area(o) => o.tags(),
             Self::Text(o) => o.tags(),
+            Self::Rectangle(o) => o.tags(),
         }
     }
 
@@ -44,6 +48,53 @@ impl MapObject {
             Self::Line(o) => o.tags_mut(),
             Self::Area(o) => o.tags_mut(),
             Self::Text(o) => o.tags_mut(),
+            Self::Rectangle(o) => o.tags_mut(),
+        }
+    }
+
+    /// Whether this object is hidden, whatever its symbol. An object is also
+    /// not drawn if its symbol is hidden, which this does not tell.
+    pub fn is_hidden(&self) -> bool {
+        match self {
+            Self::Point(o) => o.is_hidden(),
+            Self::Line(o) => o.is_hidden(),
+            Self::Area(o) => o.is_hidden(),
+            Self::Text(o) => o.is_hidden(),
+            Self::Rectangle(o) => o.is_hidden(),
+        }
+    }
+
+    /// Hides this object, or shows it again.
+    pub fn set_hidden(&mut self, is_hidden: bool) {
+        match self {
+            Self::Point(o) => o.set_hidden(is_hidden),
+            Self::Line(o) => o.set_hidden(is_hidden),
+            Self::Area(o) => o.set_hidden(is_hidden),
+            Self::Text(o) => o.set_hidden(is_hidden),
+            Self::Rectangle(o) => o.set_hidden(is_hidden),
+        }
+    }
+
+    /// The name of the layer the object was on in the file it was imported from,
+    /// such as a DXF file. OCAD keeps it.
+    pub fn layer(&self) -> Option<&str> {
+        match self {
+            Self::Point(o) => o.layer(),
+            Self::Line(o) => o.layer(),
+            Self::Area(o) => o.layer(),
+            Self::Text(o) => o.layer(),
+            Self::Rectangle(o) => o.layer(),
+        }
+    }
+
+    /// Sets the layer the object was imported from.
+    pub fn set_layer(&mut self, layer: Option<String>) {
+        match self {
+            Self::Point(o) => o.set_layer(layer),
+            Self::Line(o) => o.set_layer(layer),
+            Self::Area(o) => o.set_layer(layer),
+            Self::Text(o) => o.set_layer(layer),
+            Self::Rectangle(o) => o.set_layer(layer),
         }
     }
 
@@ -58,6 +109,7 @@ impl MapObject {
             Self::Line(object) => object.transform(transform),
             Self::Area(object) => object.transform(transform),
             Self::Text(object) => object.transform(transform),
+            Self::Rectangle(object) => object.transform(transform),
         }
     }
 
@@ -77,6 +129,7 @@ impl MapObject {
             Self::Line(object) => object.try_transform(transform),
             Self::Area(object) => object.try_transform(transform),
             Self::Text(object) => object.try_transform(transform),
+            Self::Rectangle(object) => object.try_transform(transform),
         }
     }
 }
@@ -105,6 +158,12 @@ impl From<TextObject> for MapObject {
     }
 }
 
+impl From<RectangleObject> for MapObject {
+    fn from(value: RectangleObject) -> Self {
+        Self::Rectangle(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::FRAC_PI_2;
@@ -122,6 +181,17 @@ mod tests {
     #[cfg(target_pointer_width = "64")]
     fn an_object_is_no_larger_than_an_area() {
         assert_eq!(size_of::<MapObject>(), 112);
+    }
+
+    #[test]
+    fn mirrored_text_along_a_path_stays_on_the_mirrored_side() {
+        let path = |sign: f64| LineString::from(vec![(0., sign), (5., 2. * sign)]);
+        let geometry = |sign| TextGeometry::Path(Box::new(path(sign).into()));
+        let mut text = TextObject::new(None, geometry(1.), "text");
+        text.v_align = crate::objects::VerticalAlign::Top;
+        text.transform(|coord| coord! { x: coord.x, y: -coord.y });
+        assert_eq!(text.geometry, geometry(-1.));
+        assert_eq!(text.v_align, crate::objects::VerticalAlign::Bottom);
     }
 
     #[test]

@@ -257,7 +257,8 @@ fn compare(path: &str, before: &Node, after: &Node, found: &mut Differences) {
 fn changes(file: &[u8]) -> String {
     let map = omap::xml::read(file).expect("reads");
     let mut written = Vec::new();
-    omap::xml::write(&map, &mut written).expect("writes");
+    let warnings = omap::xml::write(&map, &mut written).expect("writes");
+    assert_eq!(warnings, [], "of writing what was read");
 
     let mut found = Differences::new();
     compare("", &Node::parse(file), &Node::parse(&written), &mut found);
@@ -407,8 +408,8 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     label.framing = Some(Framing {
         mode: FramingMode::Shadow,
         color: omap::colors::SymbolColor::RegistrationBlack,
-        line_half_width: omap::NonNegativeF64::default(),
         shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
+        ..Framing::default()
     });
     let label = map.symbol_set.add_text_symbol(label);
 

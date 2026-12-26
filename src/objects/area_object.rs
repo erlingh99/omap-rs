@@ -2,11 +2,11 @@ use crate::{Transformable, geo_referencing::try_transform_all};
 
 use geo_types::{Coord, Polygon};
 
-use super::{BezierPath, FlattenedPath, ObjectTags, Tags};
+use super::{BezierPath, FlattenedPath, ObjectExtras};
 use crate::{Error, NonNegativeF64, Result, symbols::AreaPathSymbolId, utils::LocalTransform};
 
 /// A polygon whose exterior and interior rings retain straight and cubic
-/// Bézier segments and dash-point metadata.
+/// Bézier segments and the marks of their vertices.
 ///
 /// A ring in a file can be open. The area is filled as if it was closed, but
 /// the outline of a combined symbol is not drawn between its ends.
@@ -49,7 +49,7 @@ impl BezierPolygon {
 
     /// Fit smooth Bézier paths to every ring within `allowed_error`.
     ///
-    /// Every fitted vertex initially has its forced dash-point state disabled.
+    /// No fitted vertex is marked.
     /// Empty interior rings are omitted, and an empty exterior produces an
     /// empty polygon.
     ///
@@ -106,7 +106,7 @@ impl BezierPolygon {
         self.exterior.is_empty()
     }
 
-    /// Flatten every ring while retaining dash-point metadata. Open rings are
+    /// Flatten every ring while retaining the marks. Open rings are
     /// closed, as they are filled as if they were.
     ///
     /// # Errors
@@ -153,7 +153,7 @@ impl BezierPolygon {
     }
 }
 
-/// Every ring is transformed; topology and dash-point metadata are kept.
+/// Every ring is transformed; topology and marks are kept.
 impl Transformable for BezierPolygon {
     fn try_transform<E>(
         mut self,
@@ -175,7 +175,7 @@ impl From<Polygon> for BezierPolygon {
     }
 }
 
-/// An owned flattened polygon whose rings retain dash-point metadata.
+/// An owned flattened polygon whose rings retain their marks.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlattenedPolygon {
@@ -267,9 +267,9 @@ impl PatternRotation {
 pub struct AreaObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectTags::is_empty")
+        serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) tags: ObjectTags,
+    pub(crate) extras: ObjectExtras,
     /// The fill-pattern rotation and origin.
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
@@ -282,22 +282,14 @@ impl AreaObject {
     /// Create an area object from a Bézier or `geo_types` polygon.
     pub fn new(symbol: Option<AreaPathSymbolId>, geometry: impl Into<BezierPolygon>) -> Self {
         Self {
-            tags: ObjectTags::default(),
+            extras: ObjectExtras::default(),
             pattern_rotation: PatternRotation::default(),
             symbol,
             geometry: geometry.into(),
         }
     }
 
-    /// The tags associated with the object.
-    pub fn tags(&self) -> &Tags {
-        self.tags.get()
-    }
-
-    /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut Tags {
-        self.tags.get_mut()
-    }
+    extras_accessors!();
 
     /// The geometry flattened into straight segments.
     ///
@@ -410,7 +402,7 @@ mod tests {
         for ring in std::iter::once(area.geometry.exterior()).chain(area.geometry.interiors()) {
             assert!(ring.is_closed());
             assert_eq!(ring.num_vertices(), ring.num_segments() + 1);
-            assert!(ring.vertex_is_dash_point().iter().all(|flag| !flag));
+            assert!(ring.vertex_marks().iter().all(|marks| !marks.is_marked()));
         }
         assert!(
             area.geometry

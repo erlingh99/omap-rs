@@ -8,7 +8,7 @@ use quick_xml::{Reader, Writer};
 use crate::NonNegativeF64;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
-    AreaSymbol, ClippingOption, FillPattern, PointSymbol, SymbolCommon, SymbolKind,
+    AreaSymbol, ClippingOption, FillPattern, Irregularity, PointSymbol, SymbolCommon, SymbolKind,
 };
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::colors::FileColors;
@@ -110,6 +110,7 @@ impl FillPattern {
                     offset_along_line,
                     point_distance,
                     point,
+                    irregularity: Irregularity::default(),
                     rotatable,
                 })
             }
@@ -164,6 +165,7 @@ impl FillPattern {
                 offset_along_line,
                 point_distance,
                 point,
+                irregularity: _,
                 rotatable,
             } => {
                 let mut bs = BytesStart::new("pattern")

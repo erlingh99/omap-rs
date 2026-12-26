@@ -23,6 +23,7 @@ pub mod templates;
 mod utils;
 /// View settings: zoom, grid, template visibility.
 pub mod view;
+mod warning;
 #[cfg(feature = "xml")]
 pub mod xml;
 
@@ -97,10 +98,10 @@ pub enum Error {
     /// An object-related error.
     #[error("Object error")]
     ObjectError,
-    /// A Bézier path has disconnected segments or mismatched dash-point metadata.
+    /// A Bézier path has disconnected segments or marks that do not match its vertices.
     #[error("invalid Bézier path")]
     InvalidBezierPath,
-    /// A flattened path has mismatched dash-point metadata.
+    /// A flattened path has marks that do not match its vertices.
     #[error("invalid flattened path")]
     InvalidFlattenedPath,
     /// A polygon contains a nonempty ring that is not closed.
@@ -193,6 +194,12 @@ pub enum ValidationError {
         symbol_index: usize,
         /// The index of the component within that combined symbol.
         component_index: usize,
+    },
+    /// The point symbol that frames a text symbol is not owned by the symbol set.
+    #[error("text symbol at index {symbol_index} is framed by a symbol not in the symbol set")]
+    DanglingFramingSymbol {
+        /// The index of the text symbol in its symbol set.
+        symbol_index: usize,
     },
     /// An object references a symbol that is not owned by the symbol set.
     #[error("object at index {object_index} references a symbol not in the symbol set")]

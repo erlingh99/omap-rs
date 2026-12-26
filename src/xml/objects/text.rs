@@ -9,7 +9,7 @@ use quick_xml::{Reader, Writer};
 use super::{parse_tags, write_tags};
 use crate::NonNegativeF64;
 use crate::objects::{
-    HorizontalAlign, ObjectTags, TextGeometry, TextObject, VerticalAlign, WrapBox,
+    BezierPath, HorizontalAlign, ObjectExtras, TextGeometry, TextObject, VerticalAlign, WrapBox,
 };
 use crate::symbols::{SymbolSet, TextSymbolId};
 use crate::xml::attrs::try_get_attr_raw;
@@ -52,10 +52,18 @@ impl TextObject {
     ) -> Result<()> {
         let index = symbol_set.file_index(self.symbol);
 
+        if let TextGeometry::Path(path) = &self.geometry {
+            return self.beside(path)?.write(writer, symbol_set);
+        }
+        let h_align = match self.h_align {
+            // Mapper cannot justify text. Its last lines are to the left.
+            HorizontalAlign::Justified => HorizontalAlign::Left,
+            other => other,
+        } as u8;
         let mut bs = BytesStart::new("object").with_attributes([
             ("type", "4"),
             ("symbol", index.to_string().as_str()),
-            ("h_align", (self.h_align as u8).to_string().as_str()),
+            ("h_align", h_align.to_string().as_str()),
             ("v_align", (self.v_align as u8).to_string().as_str()),
         ]);
 
@@ -74,6 +82,8 @@ impl TextObject {
                 writer.write_event(Event::Text(BytesText::new(&format!("{} {};", fc.x, fc.y))))?;
                 writer.write_event(Event::End(BytesEnd::new("coords")))?;
             }
+            // Replaced above.
+            TextGeometry::Path(_) => (),
             TextGeometry::WrapBox(wb) => {
                 writer.write_event(Event::Start(
                     BytesStart::new("coords").with_attributes([("count", "2")]),
@@ -99,6 +109,39 @@ impl TextObject {
         Ok(())
     }
 
+    /// This text, which runs along `path`, as a straight one beside it: at the
+    /// start, middle or end, as it is aligned. Mapper has no text along a path.
+    fn beside(&self, path: &BezierPath) -> Result<Self> {
+        let (share, h_align) = match self.h_align {
+            HorizontalAlign::Left => (0., HorizontalAlign::Left),
+            HorizontalAlign::HCenter | HorizontalAlign::Justified => {
+                (0.5, HorizontalAlign::HCenter)
+            }
+            HorizontalAlign::Right => (1., HorizontalAlign::Right),
+        };
+        let flat = path.flatten(NonNegativeF64::clamped_from(0.05))?;
+        let steps: Vec<_> = flat.geometry().lines().collect();
+        let length = |step: &geo_types::Line| step.delta().x.hypot(step.delta().y);
+        let mut left = share * steps.iter().map(length).sum::<f64>();
+        let mut anchor = flat.geometry().0.first().copied().unwrap_or_default();
+        let mut rotation = 0.;
+        for step in steps.iter().filter(|step| length(step) > 0.) {
+            let along = (left / length(step)).min(1.);
+            anchor = step.start + step.delta() * along;
+            rotation = step.delta().y.atan2(step.delta().x);
+            left -= length(step);
+            if left <= 0. {
+                break;
+            }
+        }
+        Ok(Self {
+            geometry: TextGeometry::SingleAnchor(anchor),
+            h_align,
+            rotation,
+            ..self.clone()
+        })
+    }
+
     /// Parse a text object. The reader should be positioned right after
     /// the `<object>` start event. Reads through `</object>`.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
@@ -109,14 +152,14 @@ impl TextObject {
         rotation: f64,
     ) -> Result<Self> {
         let mut text_geo = TextGeometry::SingleAnchor(Coord::default());
-        let mut tags = ObjectTags::default();
+        let mut extras = ObjectExtras::default();
         let mut text = String::new();
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => {
                     match bytes_start.local_name().as_ref() {
-                        "tags" => tags = parse_tags(reader)?,
+                        "tags" => parse_tags(reader, &mut extras)?,
                         "size" => {
                             // Override box size from <size> element (takes precedence)
                             let w = try_get_attr_raw(&bytes_start, "width")?.unwrap_or(0);
@@ -176,6 +219,8 @@ impl TextObject {
 
                         match &mut text_geo {
                             TextGeometry::SingleAnchor(point) => *point = coord,
+                            // Never read.
+                            TextGeometry::Path(_) => (),
                             TextGeometry::WrapBox(wrap_box) => {
                                 wrap_box.anchor = coord;
                                 if let Some((w, h)) = box_size {
@@ -195,7 +240,7 @@ impl TextObject {
             }
         }
         Ok(Self {
-            tags,
+            extras,
             symbol,
             geometry: text_geo,
             text,

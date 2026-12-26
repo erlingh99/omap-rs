@@ -4,13 +4,16 @@ mod area;
 mod line;
 mod map_object;
 mod point;
+mod rectangle;
 mod text;
 
 use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
-use crate::objects::{BezierPath, BezierSegment, BezierString, MapObject, ObjectTags, Tags};
+use crate::objects::{
+    BezierPath, BezierSegment, BezierString, MapObject, ObjectExtras, Tags, VertexMarks,
+};
 use crate::xml::attrs::try_get_attr;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
@@ -27,8 +30,26 @@ const COORD_FLAG_CLOSE_POINT: u8 = 2;
 /// A coordinate ends a path. Files often leave it out for the last path.
 const COORD_FLAG_HOLE_POINT: u8 = 16;
 
-/// A coordinate is a forced dash point.
+/// A coordinate is a dash point.
 const COORD_FLAG_DASH_POINT: u8 = 32;
+
+/// The marks of a coordinate with `flags`: Mapper's dash point is both.
+fn marks(flags: u8) -> VertexMarks {
+    if flags & COORD_FLAG_DASH_POINT != 0 {
+        VertexMarks::BOTH
+    } else {
+        VertexMarks::NONE
+    }
+}
+
+/// The flag of a coordinate with `marks`: a dash point if it has either.
+fn dash_flag(marks: VertexMarks) -> u8 {
+    if marks.is_marked() {
+        COORD_FLAG_DASH_POINT
+    } else {
+        0
+    }
+}
 
 const COORD_FLAGS_PATH_END: u8 = COORD_FLAG_CLOSE_POINT | COORD_FLAG_HOLE_POINT;
 
@@ -37,7 +58,8 @@ pub(in crate::xml) fn geometry_is_empty(object: &MapObject) -> bool {
     match object {
         MapObject::Line(object) => object.geometry.is_empty(),
         MapObject::Area(object) => object.geometry.is_empty(),
-        MapObject::Point(_) | MapObject::Text(_) => false,
+        MapObject::Text(object) => object.geometry.is_empty(),
+        MapObject::Point(_) | MapObject::Rectangle(_) => false,
     }
 }
 
@@ -59,9 +81,9 @@ fn paths_from_file_coords(coords: &[FileCoord]) -> Vec<BezierPath> {
 /// next curve, so it is deliberately visited again in that case.
 fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
     let mut segments = Vec::new();
-    let mut vertex_is_dash_point = coords
+    let mut vertex_marks = coords
         .first()
-        .map(|(_, flag)| flag & COORD_FLAG_DASH_POINT != 0)
+        .map(|&(_, flags)| marks(flags))
         .into_iter()
         .collect::<Vec<_>>();
     let mut previous_anchor = None;
@@ -75,7 +97,7 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
             && previous_index != index
         {
             segments.push(BezierSegment::new(previous_coord, None, coord));
-            vertex_is_dash_point.push(flag & COORD_FLAG_DASH_POINT != 0);
+            vertex_marks.push(marks(flag));
         }
 
         if flag & COORD_FLAG_CURVE_START != 0 && index + 3 < coords.len() {
@@ -84,7 +106,7 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
             let end_index = index + 3;
             let end = from_file_coords(coords[end_index].0);
             segments.push(BezierSegment::new(coord, Some((handle1, handle2)), end));
-            vertex_is_dash_point.push(coords[end_index].1 & COORD_FLAG_DASH_POINT != 0);
+            vertex_marks.push(marks(coords[end_index].1));
             previous_anchor = Some((end_index, end));
 
             if coords[end_index].1 & COORD_FLAG_CURVE_START != 0 {
@@ -100,7 +122,7 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
 
     let mut path = BezierPath {
         geometry: BezierString::new(segments),
-        vertex_is_dash_point: vertex_is_dash_point.into(),
+        vertex_marks: vertex_marks.into(),
         is_closed: false,
         end_marks: 0,
     };
@@ -132,11 +154,7 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
     }
     coords.reserve(path.geometry.num_points());
     for (index, segment) in path.geometry.segments().enumerate() {
-        let dash_flag = if path.vertex_is_dash_point[index] {
-            COORD_FLAG_DASH_POINT
-        } else {
-            0
-        };
+        let dash_flag = dash_flag(path.vertex_marks[index]);
         match segment {
             BezierSegment::Bezier(curve) => {
                 coords.push((
@@ -151,11 +169,7 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
             }
         }
     }
-    let final_dash_flag = if path.vertex_is_dash_point.last().copied().unwrap_or(false) {
-        COORD_FLAG_DASH_POINT
-    } else {
-        0
-    };
+    let final_dash_flag = dash_flag(path.vertex_marks.last().copied().unwrap_or_default());
     let close_flag = if path.is_closed {
         COORD_FLAG_CLOSE_POINT
     } else {
@@ -185,7 +199,11 @@ fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
     Ok(())
 }
 
-fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<ObjectTags> {
+/// Reads the tags of an object into its `extras`.
+fn parse_tags<R: std::io::BufRead>(
+    reader: &mut Reader<R>,
+    extras: &mut ObjectExtras,
+) -> Result<()> {
     let mut buf = Vec::new();
 
     let mut tags = Tags::default();
@@ -207,7 +225,10 @@ fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<ObjectTags>
             _ => (),
         }
     }
-    Ok(ObjectTags((!tags.is_empty()).then(|| Box::new(tags))))
+    if !tags.is_empty() {
+        extras.get_mut().tags = tags;
+    }
+    Ok(())
 }
 
 fn write_tags<W: std::io::Write>(writer: &mut Writer<W>, tags: &Tags) -> Result<()> {
@@ -259,7 +280,7 @@ mod tests {
         bezier_from_file_coords,
     };
     use crate::NonNegativeF64;
-    use crate::objects::{BezierPath, BezierSegment, BezierString};
+    use crate::objects::{BezierPath, BezierSegment, BezierString, VertexMarks};
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -271,7 +292,7 @@ mod tests {
             path.num_segments() + 1
         };
         assert_eq!(path.num_vertices(), expected);
-        assert_eq!(path.vertex_is_dash_point().len(), expected);
+        assert_eq!(path.vertex_marks().len(), expected);
     }
 
     #[test]
@@ -290,16 +311,22 @@ mod tests {
         };
 
         assert_eq!(path.geometry().num_segments(), 3);
-        assert_eq!(path.vertex_is_dash_point(), [true, true, true, false]);
+        assert_eq!(
+            path.vertex_marks(),
+            [
+                VertexMarks::BOTH,
+                VertexMarks::BOTH,
+                VertexMarks::BOTH,
+                VertexMarks::NONE
+            ]
+        );
         assert_vertex_flag_count(&path);
         assert!(matches!(path.geometry().0[0], BezierSegment::Line(_)));
         assert!(matches!(path.geometry().0[1], BezierSegment::Bezier(_)));
         assert!(matches!(path.geometry().0[2], BezierSegment::Line(_)));
         assert_eq!(
-            path.segments()
-                .map(|(_, start_is_dash_point)| start_is_dash_point)
-                .collect::<Vec<_>>(),
-            [true, true, true]
+            path.segments().map(|(_, marks)| marks).collect::<Vec<_>>(),
+            [VertexMarks::BOTH, VertexMarks::BOTH, VertexMarks::BOTH]
         );
     }
 
@@ -316,7 +343,10 @@ mod tests {
         };
 
         assert_eq!(path.geometry().num_segments(), 2);
-        assert_eq!(path.vertex_is_dash_point(), [true, false, true]);
+        assert_eq!(
+            path.vertex_marks(),
+            [VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH]
+        );
         assert_vertex_flag_count(&path);
     }
 
@@ -400,7 +430,15 @@ mod tests {
         };
 
         assert_eq!(path.geometry().num_segments(), 3);
-        assert_eq!(path.vertex_is_dash_point(), [true, true, true, true]);
+        assert_eq!(
+            path.vertex_marks(),
+            [
+                VertexMarks::BOTH,
+                VertexMarks::BOTH,
+                VertexMarks::BOTH,
+                VertexMarks::BOTH
+            ]
+        );
         assert_vertex_flag_count(&path);
     }
 
@@ -412,17 +450,17 @@ mod tests {
                 Some((Coord { x: 0.0, y: 1.0 }, Coord { x: 1.0, y: 1.0 })),
                 Coord { x: 1.0, y: 0.0 },
             )]),
-            vec![true, true],
+            vec![VertexMarks::BOTH, VertexMarks::BOTH],
         )?;
 
         let flattened = path.flatten(NonNegativeF64::clamped_from(0.05))?;
         assert!(flattened.geometry().0.len() > 2);
-        assert_eq!(flattened.vertex_is_dash_point().first(), Some(&true));
-        assert_eq!(flattened.vertex_is_dash_point().last(), Some(&true));
+        assert_eq!(flattened.vertex_marks().first(), Some(&VertexMarks::BOTH));
+        assert_eq!(flattened.vertex_marks().last(), Some(&VertexMarks::BOTH));
         assert!(
-            flattened.vertex_is_dash_point()[1..flattened.geometry().0.len() - 1]
+            flattened.vertex_marks()[1..flattened.geometry().0.len() - 1]
                 .iter()
-                .all(|flag| !flag)
+                .all(|marks| !marks.is_marked())
         );
 
         let mut coords = Vec::new();

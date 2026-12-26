@@ -8,7 +8,7 @@ use crate::{Result, utils::LocalTransform};
 pub struct Matrix3x3(pub [f64; 9]);
 
 /// The `<transformations>` block for a non-georeferenced template.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransformations {
     /// Whether the active transform was calculated from the pass points.

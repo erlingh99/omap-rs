@@ -22,7 +22,8 @@ use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor}
 use crate::objects::MapObject;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CombinedSymbol, Component, Element, FillPattern,
-    LineSymbol, PointSymbol, Shape, Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol,
+    LineSymbol, PointSymbol, RectangleSymbol, Shape, SwitchedOffSymbols, Symbol, SymbolId,
+    SymbolKey, SymbolSet, TextSymbol,
 };
 
 /// A color or symbol a value refers to.
@@ -225,8 +226,10 @@ impl References for LineSymbol {
         self.border.references(visit);
         self.start_symbol.references(visit);
         self.mid_symbol.references(visit);
+        self.second_mid_symbol.references(visit);
         self.end_symbol.references(visit);
         self.dash_symbol.references(visit);
+        self.switched_off.references(visit);
     }
 
     fn prune(&mut self, live: &Live) {
@@ -235,7 +238,25 @@ impl References for LineSymbol {
         self.start_symbol.prune(live);
         self.end_symbol.prune(live);
         self.mid_symbol.prune(live);
+        self.second_mid_symbol.prune(live);
         self.dash_symbol.prune(live);
+        self.switched_off.prune(live);
+    }
+}
+
+impl References for SwitchedOffSymbols {
+    fn references(&self, visit: &mut impl FnMut(Reference)) {
+        self.start.references(visit);
+        self.second_mid.references(visit);
+        self.end.references(visit);
+        self.dash.references(visit);
+    }
+
+    fn prune(&mut self, live: &Live) {
+        self.start.prune(live);
+        self.second_mid.prune(live);
+        self.end.prune(live);
+        self.dash.prune(live);
     }
 }
 
@@ -298,6 +319,9 @@ impl References for TextSymbol {
         if let Some(framing) = &self.framing {
             framing.color.references(visit);
         }
+        if let Some(id) = self.framing_symbol {
+            visit(Reference::Symbol(id.into()));
+        }
     }
 
     fn prune(&mut self, live: &Live) {
@@ -308,6 +332,19 @@ impl References for TextSymbol {
         if let Some(framing) = &mut self.framing {
             framing.color.prune(live);
         }
+        if self.framing_symbol.is_some_and(|id| !live.holds_symbol(id)) {
+            self.framing_symbol = None;
+        }
+    }
+}
+
+impl References for RectangleSymbol {
+    fn references(&self, visit: &mut impl FnMut(Reference)) {
+        self.color.references(visit);
+    }
+
+    fn prune(&mut self, live: &Live) {
+        self.color.prune(live);
     }
 }
 
@@ -362,6 +399,7 @@ impl References for Symbol {
             Self::Area(symbol) => symbol.references(visit),
             Self::Point(symbol) => symbol.references(visit),
             Self::Text(symbol) => symbol.references(visit),
+            Self::Rectangle(symbol) => symbol.references(visit),
             Self::CombinedArea(symbol) => symbol.references(visit),
             Self::CombinedLine(symbol) => symbol.references(visit),
         }
@@ -373,6 +411,7 @@ impl References for Symbol {
             Self::Area(symbol) => symbol.prune(live),
             Self::Point(symbol) => symbol.prune(live),
             Self::Text(symbol) => symbol.prune(live),
+            Self::Rectangle(symbol) => symbol.prune(live),
             Self::CombinedArea(symbol) => symbol.prune(live),
             Self::CombinedLine(symbol) => symbol.prune(live),
         }
@@ -393,6 +432,7 @@ impl References for MapObject {
                 Self::Line(object) => object.symbol = None,
                 Self::Area(object) => object.symbol = None,
                 Self::Text(object) => object.symbol = None,
+                Self::Rectangle(object) => object.symbol = None,
             }
         }
     }
@@ -413,9 +453,9 @@ mod tests {
         objects::{LineObject, MapObject, PointObject},
         symbols::{
             AreaOrLineSymbol, AreaSymbol, BorderStyle, ClippingOption, CombinedAreaSymbol,
-            Component, Element, FillPattern, Framing, FramingMode, LineBelow, LineSymbol,
-            LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId, Symbol, SymbolSet,
-            TextSymbol,
+            Component, Element, FillPattern, Framing, FramingMode, Irregularity, LineBelow,
+            LineSymbol, LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId,
+            RectangleSymbol, SwitchedOffSymbols, Symbol, SymbolSet, TextSymbol,
         },
     };
 
@@ -481,7 +521,7 @@ mod tests {
         point
     }
 
-    /// A line symbol with every reference set: 3 colors and 4 points.
+    /// A line symbol with every reference set: 3 colors and 9 points.
     fn line(gone: &Gone) -> LineSymbol {
         let border = || LineSymbolBorder {
             color: color(gone),
@@ -499,6 +539,13 @@ mod tests {
         line.end_symbol = Some(Box::new(point(gone)));
         line.mid_symbol = Some(Box::new(point(gone)));
         line.dash_symbol = Some(Box::new(point(gone)));
+        line.second_mid_symbol = Some(Box::new(point(gone)));
+        line.switched_off = Some(Box::new(SwitchedOffSymbols {
+            start: Some(point(gone)),
+            second_mid: Some(point(gone)),
+            end: Some(point(gone)),
+            dash: Some(point(gone)),
+        }));
         line
     }
 
@@ -525,13 +572,14 @@ mod tests {
                 offset_along_line: NonNegativeF64::default(),
                 point_distance: NonNegativeF64::default(),
                 point: point(gone),
+                irregularity: Irregularity::default(),
                 rotatable: false,
             },
         ];
         area
     }
 
-    /// A text symbol with every reference set: 3 colors.
+    /// A text symbol with every reference set: 3 colors and a symbol.
     fn text(gone: &Gone) -> TextSymbol {
         let mut text = TextSymbol::new(Code::default(), "text");
         text.color = color(gone);
@@ -543,9 +591,9 @@ mod tests {
         text.framing = Some(Framing {
             mode: FramingMode::Line,
             color: color(gone),
-            line_half_width: NonNegativeF64::default(),
-            shadow_offset: geo_types::Coord::zero(),
+            ..Framing::default()
         });
+        text.framing_symbol = Some(gone.point);
         text
     }
 
@@ -583,13 +631,16 @@ mod tests {
         let gone = gone();
         let live = &gone.live;
         let point_refs = 4;
-        let line_refs = 3 + 4 * point_refs;
+        let line_refs = 3 + 9 * point_refs;
         let area_refs = 2 + point_refs;
 
         assert_prunes_all(Symbol::Point(Box::new(point(&gone))), live, point_refs);
         assert_prunes_all(Symbol::Line(Box::new(line(&gone))), live, line_refs);
         assert_prunes_all(Symbol::Area(Box::new(area(&gone))), live, area_refs);
-        assert_prunes_all(Symbol::Text(Box::new(text(&gone))), live, 3);
+        assert_prunes_all(Symbol::Text(Box::new(text(&gone))), live, 4);
+        let mut rectangle = RectangleSymbol::new(Code::default(), "rectangle");
+        rectangle.color = color(&gone);
+        assert_prunes_all(Symbol::Rectangle(Box::new(rectangle)), live, 1);
         assert_prunes_all(
             Symbol::CombinedArea(Box::new(combined(&gone))),
             live,

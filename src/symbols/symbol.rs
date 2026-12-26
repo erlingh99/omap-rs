@@ -1,6 +1,6 @@
 use super::{
-    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, SymbolKind,
-    SymbolSet, TextSymbol,
+    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, RectangleSymbol,
+    SymbolKind, SymbolSet, TextSymbol,
 };
 
 use crate::{Code, colors::ColorId};
@@ -37,6 +37,8 @@ pub enum Symbol {
     Point(Box<PointSymbol>),
     /// A text symbol.
     Text(Box<TextSymbol>),
+    /// A rectangle symbol.
+    Rectangle(Box<RectangleSymbol>),
     /// Combined symbols can be either `CombinedArea` or `CombinedLine`
     /// The difference is what object geometry to relate with the symbol
     /// Mapper does not discern between any line and area objects
@@ -59,6 +61,7 @@ impl_from_symbol!(AreaSymbol, Area);
 impl_from_symbol!(LineSymbol, Line);
 impl_from_symbol!(PointSymbol, Point);
 impl_from_symbol!(TextSymbol, Text);
+impl_from_symbol!(RectangleSymbol, Rectangle);
 impl_from_symbol!(CombinedAreaSymbol, CombinedArea);
 impl_from_symbol!(CombinedLineSymbol, CombinedLine);
 
@@ -90,6 +93,7 @@ impl Symbol {
             Self::Area(symbol) => &symbol.common,
             Self::Point(symbol) => &symbol.common,
             Self::Text(symbol) => &symbol.common,
+            Self::Rectangle(symbol) => &symbol.common,
             Self::CombinedLine(symbol) => &symbol.common,
             Self::CombinedArea(symbol) => &symbol.common,
         }
@@ -102,6 +106,7 @@ impl Symbol {
             Self::Area(symbol) => &mut symbol.common,
             Self::Point(symbol) => &mut symbol.common,
             Self::Text(symbol) => &mut symbol.common,
+            Self::Rectangle(symbol) => &mut symbol.common,
             Self::CombinedLine(symbol) => &mut symbol.common,
             Self::CombinedArea(symbol) => &mut symbol.common,
         }
@@ -143,6 +148,7 @@ impl Symbol {
             Self::Area(_) => SymbolKind::Area,
             Self::Point(_) => SymbolKind::Point,
             Self::Text(_) => SymbolKind::Text,
+            Self::Rectangle(_) => SymbolKind::Rectangle,
             Self::CombinedArea(_) => SymbolKind::CombinedArea,
             Self::CombinedLine(_) => SymbolKind::CombinedLine,
         }
@@ -155,7 +161,8 @@ mod tests {
     use crate::{
         Code,
         symbols::{
-            AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, TextSymbol,
+            AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol,
+            RectangleSymbol, TextSymbol,
         },
     };
 
@@ -166,6 +173,7 @@ mod tests {
             AreaSymbol::new(code, "area").into(),
             PointSymbol::new(code, "point").into(),
             TextSymbol::new(code, "text").into(),
+            RectangleSymbol::new(code, "rectangle").into(),
             CombinedAreaSymbol::new(code, "combined area").into(),
             CombinedLineSymbol::new(code, "combined line").into(),
         ]

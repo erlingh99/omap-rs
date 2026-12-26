@@ -5,29 +5,32 @@ mod combined_symbol;
 mod ids;
 mod line_symbol;
 mod point_symbol;
+mod rectangle_symbol;
 mod symbol;
 mod symbol_ref;
 mod symbol_set;
 mod text_symbol;
 
-pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern};
+pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern, Irregularity};
 pub use combined_symbol::{
     AreaShape, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component, LineShape, Shape,
 };
 pub(crate) use ids::SymbolKey;
 pub use ids::{
     AreaPathSymbolId, AreaSymbolId, CombinedAreaSymbolId, CombinedLineSymbolId, LinePathSymbolId,
-    LineSymbolId, PathSymbolId, PointSymbolId, SymbolId, SymbolKind, TextSymbolId,
+    LineSymbolId, PathSymbolId, PointSymbolId, RectangleSymbolId, SymbolId, SymbolKind,
+    TextSymbolId,
 };
 pub use line_symbol::{
     BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
-    MidSymbolPlacement, MidSymbolStyle,
+    MidSymbolPlacement, MidSymbolStyle, OuterDashes, ShrinkTowards, Shrinking, SwitchedOffSymbols,
 };
 pub use point_symbol::{Element, PointSymbol};
+pub use rectangle_symbol::{GridNumbering, RectangleGrid, RectangleSymbol};
 pub use symbol::{Symbol, SymbolCommon};
 pub use symbol_ref::SymbolRef;
 pub use symbol_set::SymbolSet;
-pub use text_symbol::{Framing, FramingMode, LineBelow, TextSymbol};
+pub use text_symbol::{Framing, FramingMode, LineBelow, TextMargins, TextSymbol};
 
 /// An area or line symbol used in private components of area combined symbols
 #[derive(Debug, Clone, PartialEq)]
