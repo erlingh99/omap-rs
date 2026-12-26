@@ -1,8 +1,3 @@
-slotmap::new_key_type! {
-    /// The arena slot a symbol handle names.
-    pub(crate) struct SymbolKey;
-}
-
 /// The kind of a symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -37,7 +32,7 @@ macro_rules! symbol_ids {
             /// against any other [`crate::Omap`].
             #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-            pub struct $name(pub(crate) SymbolKey);
+            pub struct $name(pub(crate) u32);
 
             $(
                 impl From<$name> for $wider {

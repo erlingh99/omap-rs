@@ -6,9 +6,9 @@ use omap::objects::{
     TextObject, VertexMarks,
 };
 use omap::symbols::{
-    AreaSymbol, ClippingOption, DashStyle, FillPattern, Framing, FramingMode, Irregularity,
-    JoinStyle, LineSymbol, OuterDashes, PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards,
-    Shrinking, SwitchedOffSymbols, TextSymbol,
+    AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
+    Irregularity, JoinStyle, LineSymbol, OuterDashes, PatternKind, PointSymbol, RectangleGrid,
+    RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -81,17 +81,16 @@ fn framing_that_mapper_lacks_is_left_out() {
 #[test]
 fn an_irregular_pattern_becomes_regular() {
     let area = |irregularity| {
-        AreaSymbol::new(code(), "area").with_pattern(FillPattern::PointPattern {
-            clip_options: ClippingOption::default(),
-            angle: 0.,
-            line_spacing: mm(1.),
-            line_offset: mm(0.),
-            offset_along_line: mm(0.),
-            point_distance: mm(1.),
-            point: point(),
-            irregularity,
-            rotatable: true,
-        })
+        AreaSymbol::new(code(), "area").with_pattern(FillPattern::new(
+            mm(1.),
+            PatternKind::Points {
+                point: point(),
+                distance: mm(1.),
+                offset_along_line: mm(0.),
+                clip_options: ClippingOption::default(),
+                irregularity,
+            },
+        ))
     };
     let (read, warnings) = symbol_through(
         "omap",
@@ -103,6 +102,38 @@ fn an_irregular_pattern_becomes_regular() {
     );
     assert_warns(&warnings, &["irregular pattern"]);
     assert_eq!(read, area(Irregularity::default()).into());
+}
+
+#[test]
+fn what_symbols_in_other_symbols_lose_is_reported() {
+    let mut dashed = LineSymbol::new(code(), "dashed");
+    dashed.is_dashed = true;
+    dashed.dash_style.outer_dashes = OuterDashes::Custom {
+        length: mm(1.),
+        break_length: mm(0.),
+    };
+    let point = point().with_element(Element::Line {
+        symbol: Box::new(dashed),
+        object: Box::new(LineObject::new(None, BezierPath::empty())),
+    });
+    let mut line = LineSymbol::new(code(), "line");
+    line.mid_symbol = Some(Box::new(point.clone()));
+    let area = AreaSymbol::new(code(), "area").with_pattern(FillPattern::new(
+        mm(1.),
+        PatternKind::Points {
+            point: point.clone(),
+            distance: mm(1.),
+            offset_along_line: mm(0.),
+            clip_options: ClippingOption::default(),
+            irregularity: Irregularity::default(),
+        },
+    ));
+    for symbol in [Symbol::from(point), line.into(), area.into()] {
+        assert_warns(
+            &symbol_through("omap", symbol, &empty_map()).1,
+            &["first and last dashes"],
+        );
+    }
 }
 
 /// A line has no grid, but can go around rounded corners.

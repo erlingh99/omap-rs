@@ -18,13 +18,13 @@
 
 use std::collections::HashSet;
 
-use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor};
+use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
     Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol, LineSymbolBorder,
-    PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId, SwitchedOffSymbols, Symbol,
-    SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
+    PatternKind, PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId,
+    SwitchedOffSymbols, Symbol, SymbolId, SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color or symbol a value refers to.
@@ -36,23 +36,23 @@ pub enum Reference {
 
 /// The handles still present in each set.
 pub struct Live {
-    symbols: HashSet<SymbolKey>,
-    colors: HashSet<ColorKey>,
+    symbols: HashSet<SymbolId>,
+    colors: HashSet<ColorId>,
 }
 
 impl Live {
     /// The handles in the two sets now.
     pub(crate) fn of(color_set: &ColorSet, symbol_set: &SymbolSet) -> Self {
         Self {
-            symbols: symbol_set.ids().map(|id| id.0).collect(),
-            colors: color_set.ids().map(|id| id.0).collect(),
+            symbols: symbol_set.ids().collect(),
+            colors: color_set.ids().collect(),
         }
     }
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.contains(&id.0),
-            Reference::Symbol(id) => self.symbols.contains(&id.0),
+            Reference::Color(id) => self.colors.contains(&id),
+            Reference::Symbol(id) => self.symbols.contains(&id),
         }
     }
 
@@ -162,22 +162,6 @@ impl<T: References> References for Box<T> {
     }
 }
 
-impl References for Color {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::Spot(_) => (),
-            Self::Mixed(color) => color.references(visit),
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::Spot(_) => (),
-            Self::Mixed(color) => color.prune(live),
-        }
-    }
-}
-
 /// A share of a removed spot color means nothing, so it is removed, as
 /// Mapper does. A mixed color can be left with no components.
 impl References for MixedColor {
@@ -217,6 +201,7 @@ references_of_fields! {
     SwitchedOffSymbols { start, second_mid, end, dash }
     LineSymbolBorder { color }
     AreaSymbol { color, patterns }
+    FillPattern { kind }
     TextSymbol { color, line_below, framing, framing_symbol }
     LineBelow { color }
     Framing { color }
@@ -230,17 +215,17 @@ references_of_fields! {
 
 /// Implements [`References`] for enums by what each variant holds of them.
 macro_rules! references_of_variants {
-    ($($type:ty { $($variant:ident $fields:tt => $($held:ident),+;)+ })+) => {$(
+    ($($type:ty { $($variant:ident $fields:tt => $($held:ident),*;)+ })+) => {$(
         impl References for $type {
             fn references(&self, visit: &mut impl FnMut(Reference)) {
                 match self {
-                    $(Self::$variant $fields => { $($held.references(visit);)+ })+
+                    $(Self::$variant $fields => { $($held.references(visit);)* })+
                 }
             }
 
             fn prune(&mut self, live: &Live) {
                 match self {
-                    $(Self::$variant $fields => { $($held.prune(live);)+ })+
+                    $(Self::$variant $fields => { $($held.prune(live);)* })+
                 }
             }
         }
@@ -248,6 +233,10 @@ macro_rules! references_of_variants {
 }
 
 references_of_variants! {
+    Color {
+        Spot(_) => ;
+        Mixed(color) => color;
+    }
     Element {
         Point { symbol, .. } => symbol;
         Line { symbol, .. } => symbol;
@@ -257,9 +246,9 @@ references_of_variants! {
         SymmetricBorder { both } => both;
         AsymmetricBorder { left, right } => left, right;
     }
-    FillPattern {
-        LinePattern { line_color, .. } => line_color;
-        PointPattern { point, .. } => point;
+    PatternKind {
+        Lines { color, .. } => color;
+        Points { point, .. } => point;
     }
     AreaOrLineSymbol {
         Area(symbol) => symbol;

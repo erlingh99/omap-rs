@@ -9,11 +9,12 @@ use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId, LineSymbol,
-    LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, RectangleGrid,
-    RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
+    LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PatternKind, PointSymbol,
+    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol,
+    TextMargins, TextSymbol,
 };
 use omap::templates::{
-    ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
+    Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
     TemplateTransformations,
 };
 use omap::view::GridUnit;
@@ -397,13 +398,16 @@ fn a_ring_without_a_hole_is_kept_as_a_dot() {
 }
 
 fn hatch(color: SymbolColor, line_offset: f64, angle: f64) -> FillPattern {
-    FillPattern::LinePattern {
+    FillPattern {
         angle,
-        line_spacing: mm(1.),
         line_offset: mm(line_offset),
-        line_color: color,
-        line_width: mm(0.1),
-        rotatable: true,
+        ..FillPattern::new(
+            mm(1.),
+            PatternKind::Lines {
+                color,
+                width: mm(0.1),
+            },
+        )
     }
 }
 
@@ -417,7 +421,7 @@ fn a_hatch_that_draws_nothing_does_not_hide_the_next() {
     assert_warns(&warnings, &[]);
     assert!(matches!(
         read.patterns.as_slice(),
-        [FillPattern::LinePattern { angle, .. }] if (angle - 1.).abs() < 0.001
+        [FillPattern { angle, .. }] if (angle - 1.).abs() < 0.001
     ));
 }
 
@@ -439,9 +443,7 @@ fn patterns_that_do_not_fit_are_reported() {
         area_through_ocad(area, &map).1
     };
     let mut wider = hatch(black, 0., 1.);
-    if let FillPattern::LinePattern { line_spacing, .. } = &mut wider {
-        *line_spacing = mm(2.);
-    }
+    wider.line_spacing = mm(2.);
     assert_warns(
         &warnings(vec![hatch(black, 0., 0.), wider]),
         &["unlike the first"],
@@ -455,16 +457,18 @@ fn patterns_that_do_not_fit_are_reported() {
 }
 
 fn dots(point: PointSymbol, offset: f64) -> FillPattern {
-    FillPattern::PointPattern {
-        clip_options: ClippingOption::default(),
-        angle: 0.,
-        line_spacing: mm(2.),
+    FillPattern {
         line_offset: mm(offset),
-        offset_along_line: mm(offset),
-        point_distance: mm(2.),
-        point,
-        irregularity: Irregularity::default(),
-        rotatable: true,
+        ..FillPattern::new(
+            mm(2.),
+            PatternKind::Points {
+                point,
+                distance: mm(2.),
+                offset_along_line: mm(offset),
+                clip_options: ClippingOption::default(),
+                irregularity: Irregularity::default(),
+            },
+        )
     }
 }
 
@@ -478,7 +482,7 @@ fn rows_of_different_dots_are_not_taken_for_shifted_rows() {
     };
     let mut alike = area(0.1);
     // Only what the dots draw counts.
-    if let FillPattern::PointPattern { point, .. } = &mut alike.patterns[1] {
+    if let PatternKind::Points { point, .. } = &mut alike.patterns[1].kind {
         point.common.name = "second".to_owned();
     }
     let (read, warnings) = area_through_ocad(alike, &map);
@@ -494,7 +498,7 @@ fn an_irregular_pattern_stays_irregular() {
     let (map, black) = map();
     let pattern = |offset| {
         let mut pattern = dots(dot(black, 0.1), offset);
-        if let FillPattern::PointPattern { irregularity, .. } = &mut pattern {
+        if let PatternKind::Points { irregularity, .. } = &mut pattern.kind {
             *irregularity = Irregularity {
                 along_rows: mm(0.3),
                 across_rows: mm(0.2),
@@ -964,10 +968,10 @@ fn what_templates_lose_is_reported() {
     };
     let mut map = empty_map();
     map.templates.in_front.push(TemplateEntry {
-        template: Template::Image(ImageTemplate {
+        template: Template {
             common,
-            crs_spec: None,
-        }),
+            kind: TemplateKind::Image { crs_spec: None },
+        },
         visibility: Default::default(),
     });
     let expected = ["behind the map", "georeferenced template", "shear"];
@@ -1407,13 +1411,15 @@ fn what_ocad_has_no_place_for_is_reported_once() {
     let _id = map.symbol_set.add_symbol(point);
     let area = AreaSymbol::new(Code::new(4, 0, 0), "area")
         .with_minimum_area(one)
-        .with_pattern(FillPattern::LinePattern {
-            angle: 0.,
-            line_spacing: one,
-            line_offset: mm(0.),
-            line_color: black,
-            line_width: one,
+        .with_pattern(FillPattern {
             rotatable: false,
+            ..FillPattern::new(
+                one,
+                PatternKind::Lines {
+                    color: black,
+                    width: one,
+                },
+            )
         });
     let area = map.symbol_set.add_area_symbol(area);
     let ring = LineString::from(vec![(0., 0.), (9., 0.), (9., 9.), (0., 0.)]);

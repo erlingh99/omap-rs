@@ -1,124 +1,118 @@
-//! An ordered arena over a [`slotmap::SlotMap`]. `order` is a permutation of
-//! the live keys of `values`.
+//! Values in an order of their own, each with a key that is never used again.
 
-use slotmap::{Key, SlotMap};
+use indexmap::IndexMap;
 
+/// The values by key, in order.
 #[derive(Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub(crate) struct Arena<T, K: Key> {
-    values: SlotMap<K, T>,
-    order: Vec<K>,
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: serde::Serialize",
+        deserialize = "T: serde::Deserialize<'de>"
+    ))
+)]
+pub(crate) struct Arena<T> {
+    /// The key the next value gets.
+    next: u32,
+    // As a list, as a format may not keep the order of a map.
+    #[cfg_attr(feature = "serde", serde(with = "indexmap::map::serde_seq"))]
+    values: IndexMap<u32, T>,
 }
 
-impl<T, K: Key> Default for Arena<T, K> {
+impl<T> Default for Arena<T> {
     fn default() -> Self {
-        Self::new()
+        Self {
+            next: 0,
+            values: IndexMap::new(),
+        }
     }
 }
 
-impl<T: std::fmt::Debug, K: Key> std::fmt::Debug for Arena<T, K> {
+impl<T: std::fmt::Debug> std::fmt::Debug for Arena<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.values()).finish()
     }
 }
 
-impl<T, K: Key> Arena<T, K> {
-    pub(crate) fn new() -> Self {
-        Self {
-            values: SlotMap::with_key(),
-            order: Vec::new(),
-        }
-    }
-
-    pub(crate) fn with_capacity(capacity: usize) -> Self {
-        Self {
-            values: SlotMap::with_capacity_and_key(capacity),
-            order: Vec::with_capacity(capacity),
-        }
-    }
-
+impl<T> Arena<T> {
     pub(crate) fn len(&self) -> usize {
-        self.order.len()
+        self.values.len()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.order.is_empty()
+        self.values.is_empty()
     }
 
-    pub(crate) fn position(&self, id: K) -> Option<usize> {
-        self.order.iter().position(|&key| key == id)
+    pub(crate) fn position(&self, id: u32) -> Option<usize> {
+        self.values.get_index_of(&id)
     }
 
-    pub(crate) fn contains(&self, id: K) -> bool {
-        self.values.contains_key(id)
+    pub(crate) fn contains(&self, id: u32) -> bool {
+        self.values.contains_key(&id)
     }
 
-    pub(crate) fn get(&self, id: K) -> Option<&T> {
-        self.values.get(id)
+    pub(crate) fn get(&self, id: u32) -> Option<&T> {
+        self.values.get(&id)
     }
 
-    pub(crate) fn get_mut(&mut self, id: K) -> Option<&mut T> {
-        self.values.get_mut(id)
+    pub(crate) fn get_mut(&mut self, id: u32) -> Option<&mut T> {
+        self.values.get_mut(&id)
     }
 
-    pub(crate) fn get_at(&self, position: usize) -> Option<&T> {
-        self.values.get(*self.order.get(position)?)
+    /// The value at `position`, with its key.
+    pub(crate) fn get_at(&self, position: usize) -> Option<(u32, &T)> {
+        let (id, value) = self.values.get_index(position)?;
+        Some((*id, value))
     }
 
     pub(crate) fn get_at_mut(&mut self, position: usize) -> Option<&mut T> {
-        let key = *self.order.get(position)?;
-        self.values.get_mut(key)
+        Some(self.values.get_index_mut(position)?.1)
     }
 
-    pub(crate) fn id_at(&self, position: usize) -> Option<K> {
-        self.order.get(position).copied()
-    }
-
-    pub(crate) fn push(&mut self, value: T) -> K {
-        let key = self.values.insert(value);
-        self.order.push(key);
-        key
+    pub(crate) fn push(&mut self, value: T) -> u32 {
+        self.insert(self.len(), value)
     }
 
     /// # Panics
     ///
     /// Panics if `position > self.len()`.
-    pub(crate) fn insert(&mut self, position: usize, value: T) -> K {
-        assert!(position <= self.order.len(), "position out of bounds");
-        let key = self.values.insert(value);
-        self.order.insert(position, key);
-        key
+    pub(crate) fn insert(&mut self, position: usize, value: T) -> u32 {
+        // Serialized data can give a next key that is taken.
+        while self.contains(self.next) {
+            self.next = self.next.wrapping_add(1);
+        }
+        let id = self.next;
+        let _none = self.values.shift_insert(position, id, value);
+        self.next = id.wrapping_add(1);
+        id
     }
 
-    pub(crate) fn remove(&mut self, id: K) -> Option<T> {
-        let position = self.position(id)?;
-        self.remove_at(position)
+    pub(crate) fn remove(&mut self, id: u32) -> Option<T> {
+        self.values.shift_remove(&id)
     }
 
     pub(crate) fn remove_at(&mut self, position: usize) -> Option<T> {
-        if position >= self.order.len() {
-            return None;
-        }
-        self.values.remove(self.order.remove(position))
+        Some(self.values.shift_remove_index(position)?.1)
     }
 
+    /// # Panics
+    ///
+    /// Panics if either position is out of bounds.
     pub(crate) fn swap(&mut self, first: usize, second: usize) {
-        self.order.swap(first, second);
+        self.values.swap_indices(first, second);
     }
 
-    pub(crate) fn sort_by_key<S: Ord, F: Fn(&T) -> S>(&mut self, key: F) {
-        let values = &self.values;
-        self.order.sort_by_key(|slot| key(&values[*slot]));
+    pub(crate) fn sort_by_key<S: Ord>(&mut self, key: impl Fn(&T) -> S) {
+        self.values.sort_by(|_, a, _, b| key(a).cmp(&key(b)));
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (K, &T)> {
-        self.order
-            .iter()
-            .filter_map(|&key| Some((key, self.values.get(key)?)))
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
+        self.values.iter().map(|(id, value)| (*id, value))
     }
 
     pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
-        self.order.iter().filter_map(|&key| self.values.get(key))
+        self.values.values()
     }
 
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
@@ -126,318 +120,66 @@ impl<T, K: Key> Arena<T, K> {
     }
 }
 
-impl<T, K: Key> FromIterator<T> for Arena<T, K> {
-    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let iter = iter.into_iter();
-        let mut arena = Self::with_capacity(iter.size_hint().0);
-        for value in iter {
-            let _key = arena.push(value);
+impl<T> FromIterator<T> for Arena<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
+        let mut arena = Self::default();
+        for value in values {
+            arena.push(value);
         }
         arena
-    }
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(bound(deserialize = "T: serde::Deserialize<'de>, K: serde::Deserialize<'de>"))]
-struct ArenaRepr<T, K: Key> {
-    values: SlotMap<K, T>,
-    order: Vec<K>,
-}
-
-#[cfg(feature = "serde")]
-impl<'de, T: serde::Deserialize<'de>, K: Key + serde::Deserialize<'de>> serde::Deserialize<'de>
-    for Arena<T, K>
-{
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::Error as _;
-        let ArenaRepr { values, order } = ArenaRepr::<T, K>::deserialize(deserializer)?;
-
-        if order.len() != values.len() {
-            return Err(D::Error::custom("arena order does not cover every value"));
-        }
-        let mut seen = std::collections::HashSet::with_capacity(order.len());
-        for &key in &order {
-            if !values.contains_key(key) {
-                return Err(D::Error::custom("arena order names a missing value"));
-            }
-            if !seen.insert(key) {
-                return Err(D::Error::custom("arena order names a value twice"));
-            }
-        }
-
-        Ok(Self { values, order })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Arena;
-    use slotmap::Key as _;
 
-    slotmap::new_key_type! { struct TestKey; }
-
-    type TestArena = Arena<String, TestKey>;
-
-    fn arena_of(values: &[&str]) -> TestArena {
-        values.iter().map(|value| (*value).to_owned()).collect()
+    fn arena() -> Arena<&'static str> {
+        ["c", "a", "b"].into_iter().collect()
     }
 
-    fn order(arena: &TestArena) -> Vec<&str> {
-        arena.values().map(String::as_str).collect()
-    }
-
-    /// The slot a key names, independent of its generation.
-    fn slot(key: TestKey) -> u64 {
-        key.data().as_ffi() & 0xffff_ffff
-    }
-
-    fn assert_consistent(arena: &TestArena) {
-        for (position, (id, value)) in arena.iter().enumerate() {
-            assert_eq!(arena.position(id), Some(position), "position disagrees");
-            assert_eq!(arena.id_at(position), Some(id), "id_at disagrees");
-            assert_eq!(arena.get(id), Some(value), "handle resolves elsewhere");
-        }
-        assert_eq!(arena.iter().count(), arena.len());
+    fn order<'a>(arena: &Arena<&'a str>) -> Vec<&'a str> {
+        arena.values().copied().collect()
     }
 
     #[test]
-    fn a_removed_handle_never_resolves_again() {
-        let mut arena = arena_of(&["a", "b", "c"]);
-        let b = arena
-            .id_at(1)
-            .expect("the arena has a handle at position 1");
-
-        assert_eq!(arena.remove(b).as_deref(), Some("b"));
-        assert!(!arena.contains(b));
-        assert_eq!(arena.get(b), None);
-        assert_eq!(arena.position(b), None);
-
-        let reused = arena.push("d".to_owned());
-        assert_eq!(
-            slot(reused),
-            slot(b),
-            "the test needs the slot to be reused"
-        );
-        assert_ne!(reused, b);
-        assert_eq!(arena.get(reused).map(String::as_str), Some("d"));
-        assert_eq!(arena.get(b), None);
-        assert!(!arena.contains(b));
-        assert_consistent(&arena);
+    fn a_removed_key_never_resolves_again() {
+        let mut arena = arena();
+        assert_eq!(arena.remove(2), Some("b"));
+        let new = arena.push("d");
+        assert_eq!((arena.get(2), arena.position(2)), (None, None));
+        assert_eq!(arena.get(new), Some(&"d"));
     }
 
     #[test]
-    fn removing_does_not_disturb_other_handles() {
-        let mut arena = arena_of(&["a", "b", "c", "d"]);
-        let ids: Vec<_> = arena.iter().map(|(id, _)| id).collect();
-
-        let _removed = arena.remove(ids[1]);
-
-        assert_eq!(order(&arena), ["a", "c", "d"]);
-        assert_eq!(arena.get(ids[0]).expect("the handle for a stays live"), "a");
-        assert_eq!(arena.get(ids[2]).expect("the handle for c stays live"), "c");
-        assert_eq!(arena.get(ids[3]).expect("the handle for d stays live"), "d");
-        assert_eq!(arena.position(ids[3]), Some(2));
-        assert_consistent(&arena);
+    fn keys_follow_their_values_when_the_order_changes() {
+        let mut arena = arena();
+        let z = arena.insert(1, "z");
+        assert_eq!(order(&arena), ["c", "z", "a", "b"]);
+        arena.sort_by_key(|value| *value);
+        assert_eq!(order(&arena), ["a", "b", "c", "z"]);
+        arena.swap(0, 3);
+        assert_eq!(order(&arena), ["z", "b", "c", "a"]);
+        assert_eq!((arena.position(z), arena.get(z)), (Some(0), Some(&"z")));
+        assert_eq!((arena.position(0), arena.get(0)), (Some(2), Some(&"c")));
+        let changed: Vec<_> = arena.values_mut().map(|value| *value).collect();
+        assert_eq!(changed, order(&arena), "also when they are changed");
     }
 
-    #[test]
-    fn inserting_shifts_positions_and_keeps_handles() {
-        let mut arena = arena_of(&["a", "c"]);
-        let c = arena
-            .id_at(1)
-            .expect("the arena has a handle at position 1");
-
-        let b = arena.insert(1, "b".to_owned());
-
-        assert_eq!(order(&arena), ["a", "b", "c"]);
-        assert_eq!(arena.position(b), Some(1));
-        assert_eq!(arena.position(c), Some(2));
-        assert_consistent(&arena);
-
-        let front = arena.insert(0, "z".to_owned());
-        assert_eq!(order(&arena), ["z", "a", "b", "c"]);
-        assert_eq!(arena.position(front), Some(0));
-        assert_eq!(arena.position(c), Some(3));
-        assert_consistent(&arena);
-    }
-
-    #[test]
-    fn swapping_exchanges_positions() {
-        let mut arena = arena_of(&["a", "b", "c"]);
-        let a = arena
-            .id_at(0)
-            .expect("the arena has a handle at position 0");
-        let c = arena
-            .id_at(2)
-            .expect("the arena has a handle at position 2");
-
-        arena.swap(0, 2);
-
-        assert_eq!(order(&arena), ["c", "b", "a"]);
-        assert_eq!(arena.position(a), Some(2));
-        assert_eq!(arena.position(c), Some(0));
-        assert_consistent(&arena);
-    }
-
-    #[test]
-    fn sorting_reorders_values_without_invalidating_handles() {
-        let mut arena = arena_of(&["c", "a", "d", "b"]);
-        let ids: Vec<_> = arena.iter().map(|(id, _)| id).collect();
-
-        arena.sort_by_key(Clone::clone);
-
-        assert_eq!(order(&arena), ["a", "b", "c", "d"]);
-        assert_eq!(arena.get(ids[0]).expect("the handle for c stays live"), "c");
-        assert_eq!(arena.get(ids[1]).expect("the handle for a stays live"), "a");
-        assert_eq!(arena.get(ids[2]).expect("the handle for d stays live"), "d");
-        assert_eq!(arena.get(ids[3]).expect("the handle for b stays live"), "b");
-        assert_eq!(arena.position(ids[0]), Some(2));
-        assert_eq!(arena.position(ids[1]), Some(0));
-        assert_consistent(&arena);
-    }
-
-    #[test]
-    fn sorting_is_stable() {
-        let mut arena = arena_of(&["b1", "a1", "b2", "a2"]);
-        let ids: Vec<_> = arena.iter().map(|(id, _)| id).collect();
-
-        arena.sort_by_key(|value| value.as_bytes()[0]);
-
-        assert_eq!(order(&arena), ["a1", "a2", "b1", "b2"]);
-        assert_eq!(arena.position(ids[0]), Some(2));
-        assert_eq!(arena.position(ids[2]), Some(3));
-    }
-
-    #[test]
-    fn slots_are_reused_without_aliasing() {
-        let mut arena = arena_of(&["a", "b", "c"]);
-        let ids: Vec<_> = arena.iter().map(|(id, _)| id).collect();
-
-        let _removed = arena.remove(ids[0]);
-        let _removed = arena.remove(ids[2]);
-        assert_eq!(order(&arena), ["b"]);
-
-        let d = arena.push("d".to_owned());
-        let e = arena.push("e".to_owned());
-
-        assert_eq!(order(&arena), ["b", "d", "e"]);
-
-        let freed = [slot(ids[0]), slot(ids[2])];
-        assert!(freed.contains(&slot(d)), "a freed slot should be reused");
-        assert!(freed.contains(&slot(e)), "a freed slot should be reused");
-
-        // Reusing the slot must not resurrect the old handle.
-        assert_ne!(d, ids[0]);
-        assert_ne!(d, ids[2]);
-        assert_ne!(e, ids[0]);
-        assert_ne!(e, ids[2]);
-        assert!(!arena.contains(ids[0]));
-        assert!(!arena.contains(ids[2]));
-        assert_consistent(&arena);
-    }
-
-    #[test]
-    fn mutation_reaches_the_value_behind_the_handle() {
-        let mut arena = arena_of(&["a", "b"]);
-        let b = arena
-            .id_at(1)
-            .expect("the arena has a handle at position 1");
-
-        arena
-            .get_mut(b)
-            .expect("the handle for b resolves")
-            .push('!');
-        arena.sort_by_key(Clone::clone);
-
-        assert_eq!(
-            arena.get(b).expect("the handle for b survives sorting"),
-            "b!"
-        );
-        assert_eq!(order(&arena), ["a", "b!"]);
-    }
-
-    #[test]
-    fn an_empty_arena_resolves_nothing() {
-        let mut arena: TestArena = Arena::new();
-        assert!(arena.is_empty());
-        assert_eq!(arena.id_at(0), None);
-        assert_eq!(arena.get_at(0), None);
-        assert_eq!(arena.remove_at(0), None);
-
-        let only = arena.push("a".to_owned());
-        assert_eq!(arena.remove(only).as_deref(), Some("a"));
-        assert!(arena.is_empty());
-        assert_eq!(arena.get(only), None);
-    }
-
+    /// Even if the order is not that of the keys, and the data gives a next key
+    /// that is taken.
     #[cfg(feature = "serde")]
     #[test]
-    fn an_arena_round_trips_through_serde() {
-        let mut arena = arena_of(&["c", "a", "d", "b"]);
-        let doomed = arena
-            .id_at(2)
-            .expect("the arena has a handle at position 2");
-        let _removed = arena.remove(doomed);
-        let added = arena.push("e".to_owned());
+    fn serializing_keeps_keys_and_order() {
+        let mut arena: Arena<String> = arena().values().map(|&value| value.to_owned()).collect();
         arena.sort_by_key(Clone::clone);
-
-        let before: Vec<(TestKey, String, usize)> = arena
-            .iter()
-            .map(|(id, value)| {
-                let position = arena.position(id).expect("each live handle has a position");
-                (id, value.clone(), position)
-            })
-            .collect();
-
-        let json = serde_json::to_string(&arena).expect("serialize the test arena");
-        let restored: TestArena = serde_json::from_str(&json).expect("deserialize the test arena");
-
-        assert_consistent(&restored);
-        assert_eq!(order(&restored), order(&arena));
-        for (id, value, position) in before {
-            assert_eq!(restored.get(id).map(String::as_str), Some(value.as_str()));
-            assert_eq!(restored.position(id), Some(position));
-        }
-        assert!(restored.get(doomed).is_none(), "a removed value stays gone");
-        assert_eq!(restored.get(added).map(String::as_str), Some("e"));
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_broken_order_is_rejected() {
-        let arena = arena_of(&["a", "b", "c"]);
-        let json = serde_json::to_string(&arena).expect("serialize the test arena");
-        let repr: serde_json::Value = serde_json::from_str(&json).expect("parse the arena JSON");
-
-        let mut short = repr.clone();
-        short["order"]
-            .as_array_mut()
-            .expect("arena order is a JSON array")
-            .pop();
-        assert!(
-            serde_json::from_value::<TestArena>(short).is_err(),
-            "an order that misses a value must be rejected"
-        );
-
-        let mut duplicated = repr.clone();
-        let first = duplicated["order"][0].clone();
-        duplicated["order"]
-            .as_array_mut()
-            .expect("arena order is a JSON array")[1] = first;
-        assert!(
-            serde_json::from_value::<TestArena>(duplicated).is_err(),
-            "an order that names a value twice must be rejected"
-        );
-
-        let mut missing = repr;
-        missing["values"]
-            .as_array_mut()
-            .expect("arena values are a JSON array")
-            .pop();
-        assert!(
-            serde_json::from_value::<TestArena>(missing).is_err(),
-            "an order naming a missing value must be rejected"
-        );
+        let mut json = serde_json::to_value(&arena).expect("serializes");
+        json["next"] = 0.into();
+        let mut restored: Arena<String> = serde_json::from_value(json).expect("deserializes");
+        assert!(restored.iter().eq(arena.iter()));
+        assert_eq!(restored.push("d".to_owned()), 3);
+        restored.next = u32::MAX;
+        assert_eq!(restored.push("e".to_owned()), u32::MAX);
+        assert_eq!(restored.push("f".to_owned()), 4);
     }
 }

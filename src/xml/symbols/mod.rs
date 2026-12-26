@@ -6,18 +6,22 @@ mod line;
 mod point;
 mod text;
 
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
+use std::collections::BTreeMap;
 
+use quick_xml::Writer;
+use quick_xml::events::BytesStart;
+
+use crate::Code;
 use crate::colors::ColorSet;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
     PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
     TextSymbol,
 };
-use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::colors::FileColors;
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, required};
+use crate::xml::tag::{Tag, new_line};
+use crate::xml::{Error, Result};
 
 /// A public component read from the file, to resolve once every symbol is
 /// parsed.
@@ -32,89 +36,57 @@ pub(in crate::xml) struct UnresolvedComponent {
 impl SymbolCommon {
     /// The properties a `<symbol>` opening tag has. The rest are elements in it.
     pub(in crate::xml) fn parse(element: &BytesStart<'_>) -> Self {
-        let mut common = Self::default();
-        for attr in element.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "name" => common.name = parse_attr(attr).unwrap_or_default(),
-                "code" => common.code = parse_attr_raw(attr.value).unwrap_or_default(),
-                "is_helper_symbol" => common.is_helper_symbol = attr.as_bool().unwrap_or(false),
-                "is_hidden" => common.is_hidden = attr.as_bool().unwrap_or(false),
-                "is_protected" => common.is_protected = attr.as_bool().unwrap_or(false),
-                _ => {}
-            }
+        Self {
+            name: attr_or(element, "name", String::new()),
+            code: attr_or(element, "code", Code::default()),
+            is_helper_symbol: attr_or(element, "is_helper_symbol", false),
+            is_hidden: attr_or(element, "is_hidden", false),
+            is_protected: attr_or(element, "is_protected", false),
+            ..Self::default()
         }
-        common
     }
 
-    /// Write the `<symbol>` opening tag and the `<description>` that follows it.
-    /// Only a symbol in the set has an `index`.
-    pub(in crate::xml) fn write_open<W: std::io::Write>(
+    /// Writes the `<symbol>` with the `body` of its kind. Only a symbol in the
+    /// set has an `index`.
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbol_type: &str,
+        kind: SymbolKind,
         index: Option<usize>,
+        body: impl FnOnce(&mut Writer<W>) -> Result<()>,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("symbol").with_attributes([("type", symbol_type)]);
-        if let Some(index) = index {
-            bs.push_attribute(("id", index.to_string().as_str()));
-        }
-        bs.push_attribute(("code", self.code.to_string().as_str()));
-        if !self.name.is_empty() {
-            bs.push_attribute(("name", self.name.as_str()));
-        }
-        if self.is_hidden {
-            bs.push_attribute(("is_hidden", "true"));
-        }
-        if self.is_helper_symbol {
-            bs.push_attribute(("is_helper_symbol", "true"));
-        }
-        if self.is_protected {
-            bs.push_attribute(("is_protected", "true"));
-        }
-        writer.write_event(Event::Start(bs))?;
-
-        if !self.description.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("description")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.description)))?;
-            writer.write_event(Event::End(BytesEnd::new("description")))?;
-        }
-        Ok(())
-    }
-
-    /// Write the `<icon>` and close the `<symbol>`.
-    pub(in crate::xml) fn write_close<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-    ) -> Result<()> {
-        if let Some(icon) = &self.custom_icon {
-            writer.write_event(Event::Empty(
-                BytesStart::new("icon").with_attributes([("src", icon.as_str())]),
-            ))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("symbol")))?;
-        Ok(())
+        Tag::new("symbol")
+            .attr("type", kind.type_id())
+            .optional("id", index)
+            .attr("code", self.code)
+            .optional("name", (!self.name.is_empty()).then_some(&self.name))
+            .flag("is_hidden", self.is_hidden)
+            .flag("is_helper_symbol", self.is_helper_symbol)
+            .flag("is_protected", self.is_protected)
+            .content(writer, |writer| {
+                if !self.description.is_empty() {
+                    Tag::new("description").text(writer, &self.description)?;
+                }
+                body(writer)?;
+                if let Some(icon) = &self.custom_icon {
+                    Tag::new("icon").attr("src", icon).empty(writer)?;
+                }
+                Ok(())
+            })
     }
 }
 
 impl Symbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         color_set: &FileColors,
-    ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
-        let id = try_get_attr_raw(element, "id")
-            .ok()
-            .flatten()
-            .ok_or(Error::MissingSymbolId)?;
-        let symbol_type = try_get_attr_raw(element, "type")
-            .ok()
-            .flatten()
-            .unwrap_or(u8::MAX);
+    ) -> Result<(Self, Vec<UnresolvedComponent>)> {
         let common = SymbolCommon::parse(element);
 
         // Components can only be resolved once every symbol is parsed.
         let mut unresolved = Vec::new();
-        let symbol = match symbol_type {
+        let symbol = match required::<u8>(element, "type")? {
             1 => Self::Point(Box::new(PointSymbol::parse(reader, color_set, common)?)),
             2 => Self::Line(Box::new(LineSymbol::parse(reader, color_set, common)?)),
             4 => Self::Area(Box::new(AreaSymbol::parse(reader, color_set, common)?)),
@@ -126,12 +98,10 @@ impl Symbol {
 
                 Self::CombinedArea(Box::new(symbol))
             }
-            _ => {
-                return Err(Error::UnknownSymbolType(symbol_type));
-            }
+            unknown => return Err(bad_attribute(element, "type", unknown)),
         };
 
-        Ok((id, symbol, unresolved))
+        Ok((symbol, unresolved))
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -141,18 +111,23 @@ impl Symbol {
         color_set: &ColorSet,
         index: usize,
     ) -> Result<()> {
-        let common = self.common();
-        common.write_open(writer, self.kind().type_id(), Some(index))?;
-        match self {
+        let body = |writer: &mut Writer<W>| match self {
             Self::Line(symbol) => symbol.write_body(writer, color_set),
             Self::Area(symbol) => symbol.write_body(writer, color_set),
             Self::Point(symbol) => symbol.write_body(writer, color_set),
             Self::Text(symbol) => symbol.write_body(writer, color_set),
             Self::Rectangle(symbol) => outline(symbol).write_body(writer, color_set),
-            Self::CombinedArea(symbol) => symbol.write_body(writer, symbol_set, color_set),
-            Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, color_set),
-        }?;
-        common.write_close(writer)
+            Self::CombinedArea(symbol) => {
+                symbol.write_body(writer, symbol_set, |part, writer| match part {
+                    AreaOrLineSymbol::Area(part) => part.write(writer, color_set),
+                    AreaOrLineSymbol::Line(part) => part.write(writer, color_set),
+                })
+            }
+            Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, |part, writer| {
+                part.write(writer, color_set)
+            }),
+        };
+        self.common().write(writer, self.kind(), Some(index), body)
     }
 }
 
@@ -165,53 +140,36 @@ impl SymbolSet {
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         colors: &FileColors,
     ) -> Result<Self> {
-        let symbol_set_name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
-        let count = try_get_attr_raw(element, "count")
-            .ok()
-            .flatten()
-            .unwrap_or(1);
+        let name = attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
 
-        let mut symbols = vec![None; count];
-        let mut components = vec![Vec::new(); count];
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "symbol") {
-                        let (symbol_id, symbol, combined_components) =
-                            Symbol::parse(reader, &bytes_start, colors)?;
-                        if symbol_id >= symbols.len() {
-                            return Err(Error::SymbolIdOutOfRange(symbol_id));
-                        }
-                        if symbols[symbol_id].is_some() {
-                            return Err(Error::DuplicateSymbolId(symbol_id));
-                        }
-                        components[symbol_id] = combined_components;
-                        symbols[symbol_id] = Some(symbol);
-                    }
+        // By id. The file can have the symbols in any order.
+        let mut read = BTreeMap::new();
+        reader.children("symbols", |reader, name, element| {
+            if name == "symbol" {
+                let id = required::<usize>(element, "id")?;
+                let symbol = Symbol::parse(reader, element, colors)?;
+                if read.insert(id, symbol).is_some() {
+                    return Err(Error::Malformed(format!("two symbols have the id {id}")));
                 }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "symbols") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Symbols));
-                }
-                _ => (),
             }
+            Ok(())
+        })?;
+        if let Some((position, _)) = read.keys().enumerate().find(|(i, id)| i != *id) {
+            return Err(Error::UnknownSymbol(position));
         }
-        let symbols: Vec<Symbol> = symbols
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Error::SymbolCountMismatch)?;
+        let (symbols, components): (Vec<_>, Vec<_>) = read.into_values().unzip();
 
-        let lines = combined_lines(&symbols, &components);
+        let named = components.iter().flatten().map(|c| c.file_index);
+        if let Some(unknown) = named.max().filter(|&index| index >= symbols.len()) {
+            return Err(Error::UnknownSymbol(unknown));
+        }
+
+        let lines =
+            combined_lines(&symbols, &components).ok_or(crate::Error::CyclicSymbolDefinition)?;
         let symbols = symbols
             .into_iter()
             .zip(lines)
@@ -220,15 +178,8 @@ impl SymbolSet {
                 symbol => symbol,
             })
             .collect();
-        let mut symbol_set = Self {
-            symbols,
-            name: symbol_set_name,
-        };
+        let mut symbol_set = Self { symbols, name };
         symbol_set.resolve_components(components)?;
-        if symbol_set.has_cycle() {
-            return Err(crate::Error::CyclicSymbolDefinition.into());
-        }
-
         Ok(symbol_set)
     }
 
@@ -237,17 +188,17 @@ impl SymbolSet {
         writer: &mut Writer<W>,
         colors: &ColorSet,
     ) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("symbols").with_attributes([
-            ("count", self.len().to_string().as_str()),
-            ("id", self.name.as_str()),
-        ])))?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        for (index, symbol) in self.values().enumerate() {
-            symbol.write(writer, self, colors, index)?;
-            writer.get_mut().write_all(b"\n".as_slice())?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("symbols")))?;
-        Ok(())
+        Tag::new("symbols")
+            .attr("count", self.len())
+            .attr("id", &self.name)
+            .content(writer, |writer| {
+                new_line(writer)?;
+                for (index, symbol) in self.values().enumerate() {
+                    symbol.write(writer, self, colors, index)?;
+                    new_line(writer)?;
+                }
+                Ok(())
+            })
     }
 
     /// Points each public component read from the file at the symbol it names.
@@ -265,35 +216,23 @@ impl SymbolSet {
             {
                 let component = self
                     .find_at(file_index)
-                    .ok_or(Error::SymbolSetIndexOutOfRange(file_index))?;
+                    .ok_or(Error::UnknownSymbol(file_index))?;
                 let kind = component.kind();
                 let path = component.as_path();
                 let line = component.as_line_path();
                 match self.symbols.get_at_mut(index) {
-                    Some(Symbol::CombinedArea(combined)) => set_public(
-                        combined,
-                        position,
-                        path.ok_or(Error::CombinedSymbolContainsPointOrText(kind))?,
-                    ),
-                    Some(Symbol::CombinedLine(combined)) => set_public(
-                        combined,
-                        position,
-                        line.ok_or(Error::CombinedLineSymbolContainsNonLine(kind))?,
-                    ),
+                    Some(Symbol::CombinedArea(combined)) => {
+                        set_public(combined, position, path.ok_or(Error::ComponentKind(kind))?);
+                    }
+                    Some(Symbol::CombinedLine(combined)) => {
+                        set_public(combined, position, line.ok_or(Error::ComponentKind(kind))?);
+                    }
                     // No other symbol has components.
                     _ => (),
                 }
             }
         }
         Ok(())
-    }
-
-    /// Whether some combined symbol contains itself.
-    fn has_cycle(&self) -> bool {
-        self.iter().any(|symbol| {
-            self.symbols_reached_by(symbol.symbol())
-                .any(|(id, _)| id == symbol.id())
-        })
     }
 }
 
@@ -329,59 +268,73 @@ fn set_public<Id, S>(combined: &mut CombinedSymbol<Id, S>, position: usize, id: 
     }
 }
 
-/// Which of the combined symbols read from a file are combined line symbols.
+/// The indices of symbols with these components, each after those of its own
+/// components, which must all be there. `None` if a symbol contains itself.
+fn components_first(components: &[Vec<UnresolvedComponent>]) -> Option<Vec<usize>> {
+    let mut named_by = vec![Vec::new(); components.len()];
+    let mut missing = vec![0; components.len()];
+    for (index, component) in components.iter().enumerate() {
+        for component in component {
+            named_by[component.file_index].push(index);
+            missing[index] += 1;
+        }
+    }
+    let mut order: Vec<usize> = (0..missing.len()).filter(|&i| missing[i] == 0).collect();
+    let mut next = 0;
+    while let Some(&index) = order.get(next) {
+        for &combined in &named_by[index] {
+            missing[combined] -= 1;
+            if missing[combined] == 0 {
+                order.push(combined);
+            }
+        }
+        next += 1;
+    }
+    (order.len() == components.len()).then_some(order)
+}
+
+/// Which of the combined symbols read from a file are combined line symbols, or
+/// `None` if one contains itself.
 ///
 /// The format has one combined symbol type, so every combined symbol is read
 /// as an area symbol. One is a line symbol if it reaches a line and no area. If
 /// it reaches neither there is nothing to tell by: it stays an area, unless a
 /// line symbol names it, which can only name lines. `components` holds each
 /// symbol's public components that name a symbol, by file index.
-fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -> Vec<bool> {
-    // Whether each symbol itself, or a combined symbol through its components
-    // at any depth, is as `is` says.
-    let reaches = |is: &dyn Fn(&Symbol) -> bool| {
-        let mut found: Vec<bool> = symbols.iter().map(is).collect();
-        while let Some(index) = (0..found.len()).find(|&index| {
-            !found[index]
-                && components[index]
-                    .iter()
-                    .any(|component| found.get(component.file_index) == Some(&true))
-        }) {
-            found[index] = true;
-        }
-        found
-    };
-    let reaches_line = reaches(&|symbol| match symbol {
-        Symbol::Line(_) => true,
-        Symbol::CombinedArea(combined) => combined
-            .private_components()
-            .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
-        _ => false,
-    });
-    let reaches_other = reaches(&|symbol| match symbol {
-        Symbol::Line(_) => false,
-        Symbol::CombinedArea(combined) => combined.has_private_area(),
-        _ => true,
-    });
-
-    let mut lines: Vec<bool> = symbols
-        .iter()
-        .enumerate()
-        .map(|(index, symbol)| {
-            matches!(symbol, Symbol::CombinedArea(_))
-                && reaches_line[index]
-                && !reaches_other[index]
-        })
-        .collect();
-    let mut pending: Vec<usize> = (0..lines.len()).filter(|&index| lines[index]).collect();
-    while let Some(index) = pending.pop() {
+fn combined_lines(
+    symbols: &[Symbol],
+    components: &[Vec<UnresolvedComponent>],
+) -> Option<Vec<bool>> {
+    let order = components_first(components)?;
+    // Whether each symbol is or reaches a line, and anything else.
+    let mut reaches = vec![(false, false); symbols.len()];
+    for &index in &order {
+        let mut reached = match &symbols[index] {
+            Symbol::Line(_) => (true, false),
+            Symbol::CombinedArea(combined) => (
+                combined
+                    .private_components()
+                    .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
+                combined.has_private_area(),
+            ),
+            _ => (false, true),
+        };
         for component in &components[index] {
-            let named = component.file_index;
-            if matches!(symbols.get(named), Some(Symbol::CombinedArea(_))) && !lines[named] {
-                lines[named] = true;
-                pending.push(named);
+            let (line, other) = reaches[component.file_index];
+            reached = (reached.0 || line, reached.1 || other);
+        }
+        reaches[index] = reached;
+    }
+    let is_combined = |index: usize| matches!(symbols[index], Symbol::CombinedArea(_));
+    let mut lines: Vec<bool> = (0..symbols.len())
+        .map(|index| is_combined(index) && reaches[index] == (true, false))
+        .collect();
+    for &index in order.iter().rev().filter(|&&index| is_combined(index)) {
+        if lines[index] {
+            for component in &components[index] {
+                lines[component.file_index] |= is_combined(component.file_index);
             }
         }
     }
-    lines
+    Some(lines)
 }

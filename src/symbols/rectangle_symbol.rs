@@ -53,11 +53,7 @@ impl RectangleSymbol {
     /// Create a new empty rectangle symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         Self {
-            common: SymbolCommon {
-                code,
-                name: name.into(),
-                ..Default::default()
-            },
+            common: SymbolCommon::new(code, name),
             color: SymbolColor::NoColor,
             line_width: NonNegativeF64::default(),
             join_style: JoinStyle::default(),

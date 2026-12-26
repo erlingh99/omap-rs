@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::objects::MapObject;
 use crate::symbols::SymbolId;
 
-/// A map part (layer) containing objects grouped by symbol.
+/// A map part (layer) containing objects.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MapPart {
@@ -20,9 +20,7 @@ impl MapPart {
             objects: Vec::new(),
         }
     }
-}
 
-impl MapPart {
     /// Add an object to the map.
     ///
     /// Empty line and area objects are retained for further editing, but are
@@ -31,7 +29,8 @@ impl MapPart {
         self.objects.push(object.into());
     }
 
-    pub(super) fn merge(&mut self, other: Self) {
+    /// Move the objects of another part to the end of this one.
+    pub fn merge(&mut self, other: Self) {
         self.objects.extend(other.objects);
     }
 
@@ -58,14 +57,8 @@ impl MapPart {
 
     /// Get the number of distinct symbols with objects in this part.
     pub fn num_symbols(&self) -> usize {
-        let mut seen = HashSet::new();
-        let mut count = 0;
-        for obj in &self.objects {
-            if seen.insert(obj.symbol()) {
-                count += 1;
-            }
-        }
-        count
+        let symbols: HashSet<_> = self.objects.iter().map(MapObject::symbol).collect();
+        symbols.len()
     }
 
     /// Get the total number of objects in this part, including objects with
