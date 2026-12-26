@@ -349,6 +349,19 @@ fn writing_what_was_written_gives_the_same_bytes() {
     }
 }
 
+#[test]
+fn values_that_cannot_be_read_do_not_take_others_with_them() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let before = omap::xml::read(file.as_bytes()).expect("reads");
+    let damaged = file.replacen(" position_x=\"", " position_x=\"x", 1);
+    let damaged = damaged.replacen(" c=\"", " c=\"x", 1);
+    assert_ne!(damaged, file);
+    let read = omap::xml::read(damaged.as_bytes()).expect("reads");
+    let (x, y) = read.view.view_centre.x_y();
+    assert_eq!((x, y), (0., before.view.view_centre.y));
+    assert_eq!(read.color_set.len(), before.color_set.len());
+}
+
 /// Reading them as defaults would lose them when the map is written.
 #[test]
 fn notes_templates_and_view_that_cannot_be_read_are_an_error() {

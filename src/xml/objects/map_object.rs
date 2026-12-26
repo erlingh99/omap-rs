@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, kind, required};
+use crate::xml::reader::{XmlReader, attr_or, bad_attribute, kind, required};
 use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
@@ -41,7 +41,7 @@ impl MapObject {
         symbols: &SymbolSet,
     ) -> Result<Self> {
         // Mapper writes -1 for an object without a symbol.
-        let index = attr::<i32>(element, "symbol")?.and_then(|index| usize::try_from(index).ok());
+        let index = usize::try_from(attr_or(element, "symbol", -1)).ok();
         let symbol = index
             .map(|index| symbols.find_at(index).ok_or(Error::UnknownSymbol(index)))
             .transpose()?;

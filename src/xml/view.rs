@@ -8,7 +8,7 @@ use crate::templates::Templates;
 use crate::utils::UnitF64;
 use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
 use crate::xml::Result;
-use crate::xml::reader::{XmlReader, attr_or, coord, kind};
+use crate::xml::reader::{XmlReader, attr_or, coord_or_zero, kind};
 use crate::xml::tag::Tag;
 use crate::xml::units::to_file_coords;
 
@@ -97,8 +97,7 @@ impl View {
                         attr_or(element, "overprinting_simulation_enabled", false);
                     view.zoom = NonNegativeF64::clamped_from(attr_or(element, "zoom", 1.));
                     view.rotation = attr_or(element, "rotation", 0.);
-                    view.view_centre =
-                        coord(element, "position_x", "position_y").unwrap_or_default();
+                    view.view_centre = coord_or_zero(element, "position_x", "position_y");
                 }
                 "map" => view.map_visibility = TemplateVisibility::parse_attrs(element),
                 "templates" => view.all_templates_hidden = attr_or(element, "hidden", false),

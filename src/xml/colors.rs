@@ -11,10 +11,10 @@ use crate::colors::{
     Source, SpotColor, SpotColorValues, SymbolColor,
 };
 use crate::utils::UnitF64;
+use crate::xml::Result;
 use crate::xml::reader::{XmlReader, attr, attr_or, required};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::units::rounded;
-use crate::xml::{Error, Result};
 
 /// The colors read from a file, in the order of the file. Symbols refer to a
 /// color by its place there, whatever its priority.
@@ -99,16 +99,16 @@ impl Color {
         element: &BytesStart<'_>,
     ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
         let part = |element: &BytesStart<'_>, name: &str| {
-            Ok::<_, Error>(UnitF64::clamped_from(attr(element, name)?.unwrap_or(0.)))
+            UnitF64::clamped_from(attr_or(element, name, 0.))
         };
         let cmyk = Cmyk {
-            c: part(element, "c")?,
-            m: part(element, "m")?,
-            y: part(element, "y")?,
-            k: part(element, "k")?,
+            c: part(element, "c"),
+            m: part(element, "m"),
+            y: part(element, "y"),
+            k: part(element, "k"),
         };
-        let name = attr(element, "name")?.unwrap_or_default();
-        let opacity = UnitF64::clamped_from(attr(element, "opacity")?.unwrap_or(1.));
+        let name = attr_or(element, "name", String::new());
+        let opacity = UnitF64::clamped_from(attr_or(element, "opacity", 1.));
         let priority = required(element, "priority")?;
 
         // Where each value comes from; `None` if converted from the other.
@@ -131,9 +131,9 @@ impl Color {
                 ("cmyk", "rgb") => cmyk_side = None,
                 ("rgb", "custom") => {
                     rgb_side = Some(Source::Given(Rgb {
-                        r: part(element, "r")?,
-                        g: part(element, "g")?,
-                        b: part(element, "b")?,
+                        r: part(element, "r"),
+                        g: part(element, "g"),
+                        b: part(element, "b"),
                     }));
                 }
                 ("rgb", "spotcolor") => rgb_side = Some(Source::SpotColors),

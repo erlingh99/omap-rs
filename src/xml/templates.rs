@@ -13,7 +13,7 @@ use crate::templates::{
     TemplateTransform, TemplateTransformations, Templates, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
-use crate::xml::reader::{XmlReader, attr, attr_or, coord};
+use crate::xml::reader::{XmlReader, attr, attr_or, coord, coord_or_zero};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::units::to_file_coords;
 use crate::xml::{Error, Result};
@@ -266,7 +266,7 @@ impl TemplateTransformations {
 impl TemplateTransform {
     fn parse(element: &BytesStart<'_>) -> Self {
         Self {
-            template_pos: coord(element, "x", "y").unwrap_or_default(),
+            template_pos: coord_or_zero(element, "x", "y"),
             template_rotation: attr_or(element, "rotation", 0.),
             template_scale: Coord {
                 x: attr_or(element, "scale_x", 1.),
