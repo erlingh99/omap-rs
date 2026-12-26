@@ -62,13 +62,8 @@ pub struct PointSymbol {
 impl PointSymbol {
     /// Create a new empty point symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
-        let common = SymbolCommon {
-            code,
-            name: name.into(),
-            ..Default::default()
-        };
         Self {
-            common,
+            common: SymbolCommon::new(code, name),
             is_rotatable: true,
             elements: Vec::new(),
             inner_color: SymbolColor::NoColor,
@@ -76,11 +71,6 @@ impl PointSymbol {
             inner_radius: NonNegativeF64::default(),
             outer_width: NonNegativeF64::default(),
         }
-    }
-
-    /// Get the display name of this point symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
     }
 
     /// Set the inner circle colour (builder-style).
@@ -116,12 +106,6 @@ impl PointSymbol {
     /// Set whether the symbol is rotatable (builder-style).
     pub fn with_rotatable(mut self, rotatable: bool) -> Self {
         self.is_rotatable = rotatable;
-        self
-    }
-
-    /// Mark as a helper symbol (builder-style).
-    pub fn as_helper_symbol(mut self) -> Self {
-        self.common.is_helper_symbol = true;
         self
     }
 

@@ -50,11 +50,7 @@ impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private>
     /// Create a new empty combined symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         Self {
-            common: SymbolCommon {
-                code,
-                name: name.into(),
-                ..Default::default()
-            },
+            common: SymbolCommon::new(code, name),
             components: Vec::new(),
         }
     }
@@ -104,20 +100,9 @@ impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private>
         self.components.push(component);
     }
 
-    /// Get the display name of this combined symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
-
     /// Get the number of components in this combined symbol.
     pub fn num_components(&self) -> usize {
         self.components.len()
-    }
-
-    /// Marks the symbol as a helper symbol.
-    pub fn as_helper_symbol(mut self) -> Self {
-        self.common.is_helper_symbol = true;
-        self
     }
 
     /// Whether this symbol references `other`, directly or through a

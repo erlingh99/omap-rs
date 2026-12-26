@@ -21,8 +21,20 @@ pub struct SymbolCommon {
     pub is_hidden: bool,
     /// Protect the symbol in oomapper
     pub is_protected: bool,
-    /// base64 encoded symbol icon
+    /// The symbol's icon, as a `data:image/png;base64,` URL. Mapper drops any
+    /// other value.
     pub custom_icon: Option<String>,
+}
+
+impl SymbolCommon {
+    /// The properties of a symbol with a name and a code, and nothing else.
+    pub fn new(code: Code, name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            code,
+            ..Self::default()
+        }
+    }
 }
 
 /// A symbol of any type.
@@ -65,26 +77,6 @@ impl_from_symbol!(RectangleSymbol, Rectangle);
 impl_from_symbol!(CombinedAreaSymbol, CombinedArea);
 impl_from_symbol!(CombinedLineSymbol, CombinedLine);
 
-macro_rules! impl_symbol_getter {
-    ($method:ident -> $ret_type:ty, |$s:ident| $expr:expr) => {
-        /// Read a property shared by every symbol type.
-        pub fn $method(&self) -> $ret_type {
-            let $s = self.common();
-            $expr
-        }
-    };
-}
-
-macro_rules! impl_symbol_setter {
-    ($method:ident($param:ident: $param_type:ty), |$s:ident| $expr:expr) => {
-        /// Update a property shared by every symbol type.
-        pub fn $method(&mut self, $param: $param_type) {
-            let $s = self.common_mut();
-            $expr;
-        }
-    };
-}
-
 impl Symbol {
     /// The [`SymbolCommon`] properties shared by every symbol type.
     pub fn common(&self) -> &SymbolCommon {
@@ -121,25 +113,15 @@ impl Symbol {
         crate::references::colors_through(self, symbol_set)
     }
 
-    impl_symbol_getter!(custom_icon -> Option<&str>, |s| s.custom_icon.as_deref());
-    impl_symbol_getter!(has_custom_icon -> bool, |s| s.custom_icon.is_some());
-    impl_symbol_setter!(set_custom_icon(icon: Option<String>), |s| s.custom_icon =
-        icon);
-    impl_symbol_getter!(code -> Code, |s| s.code);
-    impl_symbol_setter!(set_code(code: Code), |s| s.code = code);
-    impl_symbol_getter!(is_helper_symbol -> bool, |s| s.is_helper_symbol);
-    impl_symbol_setter!(set_helper_symbol(is_helper: bool), |s| s.is_helper_symbol =
-        is_helper);
-    impl_symbol_getter!(is_hidden -> bool, |s| s.is_hidden);
-    impl_symbol_setter!(set_hidden(is_hidden: bool), |s| s.is_hidden = is_hidden);
-    impl_symbol_getter!(is_protected -> bool, |s| s.is_protected);
-    impl_symbol_setter!(set_protected(is_protected: bool), |s| s.is_protected =
-        is_protected);
-    impl_symbol_getter!(name -> &str, |s| s.name.as_str());
-    impl_symbol_setter!(set_name(name: String), |s| s.name = name);
-    impl_symbol_getter!(description -> &str, |s| s.description.as_str());
-    impl_symbol_setter!(set_description(description: String), |s| s.description =
-        description);
+    /// The symbol's name.
+    pub fn name(&self) -> &str {
+        &self.common().name
+    }
+
+    /// The symbol's code, of the form A.B.C.
+    pub fn code(&self) -> Code {
+        self.common().code
+    }
 
     /// The kind of this symbol, which is also the kind of any handle to it.
     pub fn kind(&self) -> SymbolKind {
@@ -151,62 +133,6 @@ impl Symbol {
             Self::Rectangle(_) => SymbolKind::Rectangle,
             Self::CombinedArea(_) => SymbolKind::CombinedArea,
             Self::CombinedLine(_) => SymbolKind::CombinedLine,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Symbol;
-    use crate::{
-        Code,
-        symbols::{
-            AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol,
-            RectangleSymbol, TextSymbol,
-        },
-    };
-
-    fn one_of_each() -> Vec<Symbol> {
-        let code = Code::new(1, 2, 3);
-        vec![
-            LineSymbol::new(code, "line").into(),
-            AreaSymbol::new(code, "area").into(),
-            PointSymbol::new(code, "point").into(),
-            TextSymbol::new(code, "text").into(),
-            RectangleSymbol::new(code, "rectangle").into(),
-            CombinedAreaSymbol::new(code, "combined area").into(),
-            CombinedLineSymbol::new(code, "combined line").into(),
-        ]
-    }
-
-    #[test]
-    fn common_sees_the_same_values_as_the_individual_getters() {
-        for mut symbol in one_of_each() {
-            symbol.set_helper_symbol(true);
-            symbol.set_description("a description".to_owned());
-
-            let common = symbol.common();
-            assert_eq!(common.code, symbol.code(), "code mismatch");
-            assert_eq!(common.name, symbol.name(), "name mismatch");
-            assert_eq!(common.description, "a description", "description mismatch");
-            assert!(common.is_helper_symbol, "helper flag mismatch");
-            assert!(!common.is_hidden, "hidden flag mismatch");
-        }
-    }
-
-    #[test]
-    fn common_mut_writes_through_to_the_getters() {
-        for mut symbol in one_of_each() {
-            {
-                let common = symbol.common_mut();
-                common.name = "renamed".to_owned();
-                common.code = Code::new(4, 5, 6);
-                common.is_hidden = true;
-            }
-
-            assert_eq!(symbol.name(), "renamed");
-            assert_eq!(symbol.code(), Code::new(4, 5, 6));
-            assert!(symbol.is_hidden());
         }
     }
 }

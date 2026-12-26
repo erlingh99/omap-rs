@@ -100,20 +100,10 @@ pub struct AreaSymbol {
 }
 
 impl AreaSymbol {
-    /// Get the display name of this area symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
-    }
-
     /// Create a new empty area symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
-        let common = SymbolCommon {
-            code,
-            name: name.into(),
-            ..Default::default()
-        };
         Self {
-            common,
+            common: SymbolCommon::new(code, name),
             is_rotatable: true,
             color: SymbolColor::NoColor,
             patterns: Vec::new(),
@@ -142,12 +132,6 @@ impl AreaSymbol {
     /// Set whether the symbol is rotatable (builder-style).
     pub fn with_rotatable(mut self, rotatable: bool) -> Self {
         self.is_rotatable = rotatable;
-        self
-    }
-
-    /// Mark as a helper symbol (builder-style).
-    pub fn as_helper_symbol(mut self) -> Self {
-        self.common.is_helper_symbol = true;
         self
     }
 

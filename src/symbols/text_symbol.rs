@@ -144,13 +144,8 @@ impl TextSymbol {
 
     /// Create a new text symbol with the given code, name, and font family.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
-        let common = SymbolCommon {
-            code,
-            name: name.into(),
-            ..Default::default()
-        };
         Self {
-            common,
+            common: SymbolCommon::new(code, name),
             font_family: String::from("Arial"),
             icon_text: String::new(),
             color: SymbolColor::NoColor,
@@ -172,11 +167,6 @@ impl TextSymbol {
             underline: false,
             kerning: true,
         }
-    }
-
-    /// Get the display name of this text symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
     }
 
     /// Set the font family (builder-style).
@@ -218,12 +208,6 @@ impl TextSymbol {
     /// Set line spacing as factor of original (builder-style).
     pub fn with_line_spacing(mut self, spacing: NonNegativeF64) -> Self {
         self.line_spacing = spacing;
-        self
-    }
-
-    /// Mark as a helper symbol (builder-style).
-    pub fn as_helper_symbol(mut self) -> Self {
-        self.common.is_helper_symbol = true;
         self
     }
 

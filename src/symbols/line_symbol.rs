@@ -68,13 +68,8 @@ pub struct LineSymbol {
 impl LineSymbol {
     /// Create a new empty line symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
-        let common = SymbolCommon {
-            code,
-            name: name.into(),
-            ..Default::default()
-        };
         Self {
-            common,
+            common: SymbolCommon::new(code, name),
             border: None,
             start_symbol: None,
             mid_symbol: None,
@@ -98,11 +93,6 @@ impl LineSymbol {
             cap_style: CapStyle::default(),
             join_style: JoinStyle::default(),
         }
-    }
-
-    /// Get the display name of this line symbol.
-    pub fn name(&self) -> &str {
-        &self.common.name
     }
 
     /// Set the line color (builder-style).
@@ -170,12 +160,6 @@ impl LineSymbol {
     pub fn with_dash_style(mut self, dash: DashStyle) -> Self {
         self.is_dashed = true;
         self.dash_style = dash;
-        self
-    }
-
-    /// Mark as a helper symbol (builder-style).
-    pub fn as_helper_symbol(mut self) -> Self {
-        self.common.is_helper_symbol = true;
         self
     }
 
