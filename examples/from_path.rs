@@ -52,16 +52,17 @@ fn main() -> omap::Result<()> {
                     num_coords += 1;
                 }
                 MapObject::Line(object) => {
-                    let geometry = object.flatten(NonNegativeF64::clamped_from(0.1))?;
-                    let line_string = geometry.geometry();
-                    mean_pos = mean_pos
-                        + line_string
-                            .0
-                            .iter()
-                            .copied()
-                            .reduce(|sum, c| sum + c)
-                            .expect("the example line has at least one coordinate");
-                    num_coords += line_string.0.len();
+                    for path in object.flatten(NonNegativeF64::clamped_from(0.1))? {
+                        let line_string = path.geometry();
+                        mean_pos = mean_pos
+                            + line_string
+                                .0
+                                .iter()
+                                .copied()
+                                .reduce(|sum, c| sum + c)
+                                .expect("the example line has at least one coordinate");
+                        num_coords += line_string.0.len();
+                    }
                 }
                 MapObject::Area(object) => {
                     let geometry = object.flatten(NonNegativeF64::clamped_from(0.1))?;

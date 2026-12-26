@@ -7,14 +7,15 @@ use std::f64::consts::{PI, TAU};
 use geo_types::{Coord, Point, coord};
 use omap::objects::{MapObject, PointObject, TextGeometry, TextObject};
 use omap::templates::{
-    AdjustmentState, ImageTemplate, PassPoint, Template, TemplateCommon, TemplateEntry,
-    TemplateTransform, TemplateTransformations, Templates,
+    ImageTemplate, PassPoint, Template, TemplateCommon, TemplateEntry, TemplateTransform,
+    TemplateTransformations, Templates,
 };
 use omap::{Omap, Standard, UnitF64};
 
 fn image(name: &str) -> TemplateEntry {
     TemplateEntry {
         template: Template::Image(ImageTemplate {
+            crs_spec: None,
             common: TemplateCommon {
                 is_open: true,
                 name: name.to_owned(),
@@ -23,7 +24,8 @@ fn image(name: &str) -> TemplateEntry {
                 is_georeferenced: false,
                 group: None,
                 transformations: Some(TemplateTransformations {
-                    adjustment: AdjustmentState::NoAdjustment,
+                    is_adjusted: false,
+                    is_adjustment_dirty: false,
                     active_transform: TemplateTransform::default(),
                     other_transform: TemplateTransform::default(),
                     passpoints: Vec::new(),

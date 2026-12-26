@@ -22,8 +22,7 @@ use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor}
 use crate::objects::MapObject;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CombinedSymbol, Component, Element, FillPattern,
-    FramingMode, LineSymbol, PointSymbol, Shape, Symbol, SymbolId, SymbolKey, SymbolSet,
-    TextSymbol,
+    LineSymbol, PointSymbol, Shape, Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol,
 };
 
 /// A color or symbol a value refers to.
@@ -225,13 +224,9 @@ impl References for LineSymbol {
         self.color.references(visit);
         self.border.references(visit);
         self.start_symbol.references(visit);
+        self.mid_symbol.references(visit);
         self.end_symbol.references(visit);
-        if let Some(mid) = &self.mid_symbol {
-            mid.mid_symbol.references(visit);
-        }
-        if let Some(dash) = &self.dash_symbol {
-            dash.dash_symbol.references(visit);
-        }
+        self.dash_symbol.references(visit);
     }
 
     fn prune(&mut self, live: &Live) {
@@ -239,12 +234,8 @@ impl References for LineSymbol {
         self.border.prune(live);
         self.start_symbol.prune(live);
         self.end_symbol.prune(live);
-        if let Some(mid) = &mut self.mid_symbol {
-            mid.mid_symbol.prune(live);
-        }
-        if let Some(dash) = &mut self.dash_symbol {
-            dash.dash_symbol.prune(live);
-        }
+        self.mid_symbol.prune(live);
+        self.dash_symbol.prune(live);
     }
 }
 
@@ -304,10 +295,8 @@ impl References for TextSymbol {
         if let Some(below) = &self.line_below {
             below.color.references(visit);
         }
-        match &self.framing_mode {
-            Some(FramingMode::LineFraming(framing)) => framing.color.references(visit),
-            Some(FramingMode::ShadowFraming(framing)) => framing.color.references(visit),
-            None => (),
+        if let Some(framing) = &self.framing {
+            framing.color.references(visit);
         }
     }
 
@@ -316,10 +305,8 @@ impl References for TextSymbol {
         if let Some(below) = &mut self.line_below {
             below.color.prune(live);
         }
-        match &mut self.framing_mode {
-            Some(FramingMode::LineFraming(framing)) => framing.color.prune(live),
-            Some(FramingMode::ShadowFraming(framing)) => framing.color.prune(live),
-            None => (),
+        if let Some(framing) = &mut self.framing {
+            framing.color.prune(live);
         }
     }
 }
@@ -426,9 +413,9 @@ mod tests {
         objects::{LineObject, MapObject, PointObject},
         symbols::{
             AreaOrLineSymbol, AreaSymbol, BorderStyle, ClippingOption, CombinedAreaSymbol,
-            Component, DashSymbol, Element, FillPattern, FramingMode, LineBelow, LineFraming,
-            LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, PathSymbolId, PointSymbol,
-            PointSymbolId, Symbol, SymbolSet, TextSymbol,
+            Component, Element, FillPattern, Framing, FramingMode, LineBelow, LineSymbol,
+            LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId, Symbol, SymbolSet,
+            TextSymbol,
         },
     };
 
@@ -504,26 +491,14 @@ mod tests {
         };
         let mut line = LineSymbol::new(Code::default(), "line");
         line.color = color(gone);
-        line.border = Some(BorderStyle::AsymmetricBorder {
+        line.border = Some(Box::new(BorderStyle::AsymmetricBorder {
             left: border(),
             right: border(),
-        });
+        }));
         line.start_symbol = Some(Box::new(point(gone)));
         line.end_symbol = Some(Box::new(point(gone)));
-        line.mid_symbol = Some(Box::new(MidSymbol {
-            mid_symbols_per_spot: 1,
-            mid_symbol_distance: NonNegativeF64::default(),
-            minimum_mid_symbol_count: 0,
-            minimum_mid_symbol_count_when_closed: 0,
-            show_at_least_one_mid_symbol: false,
-            mid_symbol_placement: MidSymbolPlacement::default(),
-            mid_symbol: point(gone),
-        }));
-        line.dash_symbol = Some(Box::new(DashSymbol {
-            suppress_dash_symbol_at_ends: false,
-            scale_dash_symbol: false,
-            dash_symbol: point(gone),
-        }));
+        line.mid_symbol = Some(Box::new(point(gone)));
+        line.dash_symbol = Some(Box::new(point(gone)));
         line
     }
 
@@ -533,6 +508,8 @@ mod tests {
         area.color = color(gone);
         area.patterns = vec![
             FillPattern::LinePattern {
+                clip_options: ClippingOption::default(),
+                offset_along_line: NonNegativeF64::default(),
                 angle: 0.,
                 line_spacing: NonNegativeF64::default(),
                 line_offset: NonNegativeF64::default(),
@@ -563,10 +540,12 @@ mod tests {
             width: NonNegativeF64::default(),
             distance: NonNegativeF64::default(),
         });
-        text.framing_mode = Some(FramingMode::LineFraming(LineFraming {
+        text.framing = Some(Framing {
+            mode: FramingMode::Line,
             color: color(gone),
-            framing_line_half_width: NonNegativeF64::default(),
-        }));
+            line_half_width: NonNegativeF64::default(),
+            shadow_offset: geo_types::Coord::zero(),
+        });
         text
     }
 

@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-use super::template_transform::{AdjustmentState, TemplateTransformations};
+use super::template_transform::TemplateTransformations;
 use crate::{
     Result,
+    geo_referencing::GeoRef,
     templates::template_transform::{PassPoint, TemplateTransform},
 };
 
@@ -28,6 +29,8 @@ pub enum Template {
 pub struct ImageTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
+    /// Coordinate reference system of the image, if georeferenced.
+    pub crs_spec: Option<String>,
 }
 
 /// A map file template.
@@ -44,10 +47,8 @@ pub struct MapTemplate {
 pub struct TrackTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
-    /// Coordinate reference system of the track data.
-    pub track_crs_spec: String,
-    /// Projected coordinate reference system used for the track.
-    pub projected_crs_spec: String,
+    /// How the track is georeferenced.
+    pub georeferencing: VectorGeoreferencing,
 }
 
 /// A geospatial raster data template (via GDAL).
@@ -56,8 +57,8 @@ pub struct TrackTemplate {
 pub struct GdalTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
-    /// Coordinate reference system of the raster data.
-    pub crs_spec: String,
+    /// Coordinate reference system of the raster data, if georeferenced.
+    pub crs_spec: Option<String>,
 }
 
 /// A geospatial vector data template (via OGR).
@@ -66,12 +67,20 @@ pub struct GdalTemplate {
 pub struct OgrTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
-    /// Coordinate reference system of the vector data.
-    pub crs_spec: String,
-    /// Coordinate reference system of any associated track data.
-    pub track_crs_spec: String,
+    /// How the data is georeferenced.
+    pub georeferencing: VectorGeoreferencing,
+}
+
+/// How a track or other vector data is georeferenced, if other than as the map.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VectorGeoreferencing {
+    /// Coordinate reference system of the data.
+    pub crs_spec: Option<String>,
     /// Projected coordinate reference system used for the data.
-    pub projected_crs_spec: String,
+    pub projected_crs_spec: Option<String>,
+    /// A georeferencing of its own.
+    pub explicit: Option<Box<GeoRef>>,
 }
 
 impl Template {
@@ -165,7 +174,7 @@ pub struct TemplateCommon {
     /// Whether the template is in georeferenced mode.
     pub is_georeferenced: bool,
     /// Template group number (None = ungrouped).
-    pub group: Option<u8>,
+    pub group: Option<i32>,
     /// Transformation data for non-georeferenced templates.
     pub transformations: Option<TemplateTransformations>,
 }
@@ -184,10 +193,5 @@ impl TemplateCommon {
     /// Returns the pass-points, if any.
     pub fn passpoints(&self) -> &[PassPoint] {
         self.transformations.as_ref().map_or(&[], |t| &t.passpoints)
-    }
-
-    /// Returns the adjustment state.
-    pub fn adjustment_state(&self) -> Option<&AdjustmentState> {
-        self.transformations.as_ref().map(|t| &t.adjustment)
     }
 }

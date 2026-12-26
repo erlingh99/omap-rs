@@ -71,6 +71,8 @@ pub enum Section {
     CoordinateWrapper,
     /// A map part.
     MapPart,
+    /// The `view` section.
+    View,
 }
 
 /// A coordinate component required while parsing geometry.
@@ -249,6 +251,12 @@ pub enum Error {
     /// A mid-symbol placement value is unknown.
     #[error("unknown mid-symbol placement")]
     UnknownMidSymbolPlacement,
+    /// An element that should have only text in it has another element.
+    #[error("found an element where there should be only text")]
+    ElementInText,
+    /// A template has an unknown type.
+    #[error("unknown template type {0:?}")]
+    UnknownTemplateType(String),
     /// A template-related error.
     #[error("Template error")]
     TemplateError,

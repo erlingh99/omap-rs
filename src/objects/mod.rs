@@ -7,17 +7,20 @@ mod map_object;
 
 use crate::Transformable;
 use geo_types::{Coord, LineString};
+use indexmap::IndexMap;
 pub use linestring2bezier::{BezierSegment, BezierString};
-use std::collections::HashMap;
 
 pub use area_object::{AreaObject, BezierPolygon, FlattenedPolygon, PatternRotation};
-pub use line_object::LineObject;
+pub use line_object::{BezierPaths, LineObject};
 pub use point_object::PointObject;
 pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 
 pub use map_object::MapObject;
 
 use super::{Error, Result};
+
+/// The tags of an object, in the order they were added.
+pub type Tags = IndexMap<String, String>;
 
 /// A mixed straight/cubic Bézier path with dash-point metadata on its
 /// vertices.
@@ -28,20 +31,42 @@ use super::{Error, Result};
 /// flags. For a closed path, the first and final entries describe the same
 /// seam vertex and have the same value.
 ///
+/// A closed path has its ends in the same place, but a path with its ends in
+/// the same place is not always closed: a line can end where it started. See
+/// [`Self::is_closed`].
+///
 /// The path is the geometry stored by line and area objects.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BezierPath {
     /// The straight and cubic segments forming the path.
     pub(crate) geometry: BezierString,
-    /// Whether each path vertex is a forced dash point.
-    pub(crate) vertex_is_dash_point: Vec<bool>,
+    /// Whether each path vertex is a forced dash point. Boxed to leave room
+    /// for `is_closed`, as a map has a path or more per object.
+    pub(crate) vertex_is_dash_point: Box<[bool]>,
+    pub(crate) is_closed: bool,
+    /// Flags of the last point that say nothing if no path follows. Kept to
+    /// write a file as it was read.
+    #[cfg_attr(feature = "serde", serde(default = "default_end_marks"))]
+    #[cfg_attr(
+        not(any(feature = "serde", feature = "xml")),
+        expect(dead_code, reason = "only a file has it")
+    )]
+    pub(crate) end_marks: u8,
 }
 
-/// Two paths are equal if their coordinates and dash points are.
+/// [`BezierPath::end_marks`] of a path that is not from a file: the flag Mapper
+/// marks the end of a path with.
+fn default_end_marks() -> u8 {
+    16
+}
+
+/// Two paths are equal if their coordinates and dash points are, and both or
+/// neither are closed.
 impl PartialEq for BezierPath {
     fn eq(&self, other: &Self) -> bool {
-        self.vertex_is_dash_point == other.vertex_is_dash_point
+        self.is_closed == other.is_closed
+            && self.vertex_is_dash_point == other.vertex_is_dash_point
             && self.num_segments() == other.num_segments()
             && self.geometry.segments().zip(other.geometry.segments()).all(
                 |segments| match segments {
@@ -57,7 +82,8 @@ impl PartialEq for BezierPath {
 }
 
 impl BezierPath {
-    /// Build a path from its geometry and per-vertex dash flags.
+    /// Build a path from its geometry and per-vertex dash flags. It is closed
+    /// if its ends are in the same place, see [`Self::open`].
     ///
     /// Empty geometry must have no flags. Otherwise there must be one flag for
     /// every segment start plus one for the final segment end, adjacent
@@ -69,8 +95,32 @@ impl BezierPath {
     /// Returns [`Error::InvalidBezierPath`] when an invariant is not upheld.
     pub fn new(geometry: BezierString, vertex_is_dash_point: Vec<bool>) -> Result<Self> {
         let path = Self {
+            is_closed: ends_meet(&geometry),
             geometry,
-            vertex_is_dash_point,
+            vertex_is_dash_point: vertex_is_dash_point.into(),
+            end_marks: default_end_marks(),
+        };
+        path.validate()?;
+        Ok(path)
+    }
+
+    /// Build a path from what [`Self::into_parts`] returned. Unlike with
+    /// [`Self::new`], a path whose ends are in the same place can be open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidBezierPath`] when an invariant is not upheld, such
+    /// as when a path is closed but its ends are apart.
+    pub fn from_parts(
+        geometry: BezierString,
+        vertex_is_dash_point: Vec<bool>,
+        is_closed: bool,
+    ) -> Result<Self> {
+        let path = Self {
+            is_closed,
+            geometry,
+            vertex_is_dash_point: vertex_is_dash_point.into(),
+            end_marks: default_end_marks(),
         };
         path.validate()?;
         Ok(path)
@@ -80,7 +130,9 @@ impl BezierPath {
     pub fn empty() -> Self {
         Self {
             geometry: BezierString::empty(),
-            vertex_is_dash_point: Vec::new(),
+            vertex_is_dash_point: Box::default(),
+            is_closed: false,
+            end_marks: default_end_marks(),
         }
     }
 
@@ -140,7 +192,7 @@ impl BezierPath {
         };
         *flag = is_dash_point;
 
-        if self.is_closed() && self.vertex_is_dash_point.len() > 1 {
+        if self.is_closed && self.vertex_is_dash_point.len() > 1 {
             let last = self.vertex_is_dash_point.len() - 1;
             if index == 0 {
                 self.vertex_is_dash_point[last] = is_dash_point;
@@ -154,7 +206,9 @@ impl BezierPath {
     /// Mutably iterate over the straight and cubic segments.
     ///
     /// This permits editing endpoints and handles but not changing the segment
-    /// count. Use [`Self::into_parts`] and [`Self::new`] for structural edits.
+    /// count. Use [`Self::into_parts`] and [`Self::from_parts`] for structural
+    /// edits. The ends of adjacent segments, and of a closed path, must stay
+    /// together: an invalid path cannot be flattened or written.
     pub fn segments_mut(&mut self) -> std::slice::IterMut<'_, BezierSegment> {
         self.geometry.segments_mut()
     }
@@ -164,19 +218,32 @@ impl BezierPath {
         self.geometry.is_empty()
     }
 
-    /// Return whether the path is empty or its final endpoint equals its start.
+    /// Whether the path is closed, so that it has no ends. An empty path is
+    /// not.
     pub fn is_closed(&self) -> bool {
-        self.geometry.is_closed()
+        self.is_closed
     }
 
-    /// Close a nonempty open path with a straight segment.
+    /// Close a nonempty path, with a straight segment if its ends are not in
+    /// the same place.
     pub fn close(&mut self) {
-        if self.is_empty() || self.is_closed() {
+        if self.is_empty() || self.is_closed {
             return;
         }
-        self.geometry.close();
-        self.vertex_is_dash_point
-            .push(self.vertex_is_dash_point.first().copied().unwrap_or(false));
+        let mut flags = std::mem::take(&mut self.vertex_is_dash_point).into_vec();
+        if ends_meet(&self.geometry) {
+            join_seam(&mut flags);
+        } else {
+            self.geometry.close();
+            flags.push(flags.first().copied().unwrap_or(false));
+        }
+        self.vertex_is_dash_point = flags.into();
+        self.is_closed = true;
+    }
+
+    /// Open a closed path. Its ends stay in the same place.
+    pub fn open(&mut self) {
+        self.is_closed = false;
     }
 
     /// Reverse the path while keeping dash flags attached to their vertices.
@@ -221,12 +288,23 @@ impl BezierPath {
             vertex_is_dash_point[index] = is_dash_point;
         }
 
-        FlattenedPath::new(geometry, vertex_is_dash_point)
+        let path = FlattenedPath {
+            geometry,
+            vertex_is_dash_point,
+            is_closed: self.is_closed,
+        };
+        path.validate()?;
+        Ok(path)
     }
 
-    /// Consume the path and return its geometry and vertex dash flags.
-    pub fn into_parts(self) -> (BezierString, Vec<bool>) {
-        (self.geometry, self.vertex_is_dash_point)
+    /// Consume the path and return its geometry, its vertex dash flags and
+    /// whether it is closed. See [`Self::from_parts`].
+    pub fn into_parts(self) -> (BezierString, Vec<bool>, bool) {
+        (
+            self.geometry,
+            self.vertex_is_dash_point.into_vec(),
+            self.is_closed,
+        )
     }
 
     /// Iterate over segments paired with the dash-point state of their start
@@ -270,7 +348,9 @@ impl BezierPath {
             previous_end = segment.end();
         }
 
-        if self.is_closed() && self.vertex_is_dash_point.first() != self.vertex_is_dash_point.last()
+        if self.is_closed
+            && (!ends_meet(&self.geometry)
+                || self.vertex_is_dash_point.first() != self.vertex_is_dash_point.last())
         {
             return Err(Error::InvalidBezierPath);
         }
@@ -290,28 +370,16 @@ impl Transformable for BezierPath {
     }
 }
 
+/// The path is closed if the ends of the line string are in the same place.
 impl From<LineString> for BezierPath {
     fn from(geometry: LineString) -> Self {
-        if geometry.0.len() < 2 {
-            return Self::empty();
-        }
-
         let vertex_is_dash_point = vec![false; geometry.0.len()];
-        let segments = geometry
-            .0
-            .windows(2)
-            .map(|pair| BezierSegment::new(pair[0], None, pair[1]))
-            .collect();
-        let path = Self {
-            geometry: BezierString::new(segments),
+        FlattenedPath {
+            is_closed: geometry.0.len() > 1 && geometry.is_closed(),
+            geometry,
             vertex_is_dash_point,
-        };
-        debug_assert_eq!(
-            path.num_vertices(),
-            path.num_segments() + 1,
-            "a line string must create one dash flag per segment start plus the final end"
-        );
-        path
+        }
+        .into()
     }
 }
 
@@ -325,10 +393,12 @@ impl From<LineString> for BezierPath {
 pub struct FlattenedPath {
     geometry: LineString,
     vertex_is_dash_point: Vec<bool>,
+    is_closed: bool,
 }
 
 impl FlattenedPath {
-    /// Construct flattened geometry and validate its metadata.
+    /// Construct flattened geometry and validate its metadata. It is closed if
+    /// its ends are in the same place.
     ///
     /// # Errors
     ///
@@ -336,11 +406,38 @@ impl FlattenedPath {
     /// the coordinate count and a closed path's seam flags agree.
     pub fn new(geometry: LineString, vertex_is_dash_point: Vec<bool>) -> Result<Self> {
         let path = Self {
+            is_closed: geometry.0.len() > 1 && geometry.is_closed(),
             geometry,
             vertex_is_dash_point,
         };
         path.validate()?;
         Ok(path)
+    }
+
+    /// Construct flattened geometry from what [`Self::into_parts`] returned.
+    /// Unlike with [`Self::new`], a path whose ends are in the same place can be
+    /// open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidFlattenedPath`] when an invariant is not upheld.
+    pub fn from_parts(
+        geometry: LineString,
+        vertex_is_dash_point: Vec<bool>,
+        is_closed: bool,
+    ) -> Result<Self> {
+        let path = Self {
+            geometry,
+            vertex_is_dash_point,
+            is_closed,
+        };
+        path.validate()?;
+        Ok(path)
+    }
+
+    /// Whether the path is closed, as for [`BezierPath::is_closed`].
+    pub fn is_closed(&self) -> bool {
+        self.is_closed
     }
 
     /// Get the flattened coordinates.
@@ -363,9 +460,10 @@ impl FlattenedPath {
         self.vertex_is_dash_point.len()
     }
 
-    /// Consume the path and return its coordinates and dash flags.
-    pub fn into_parts(self) -> (LineString, Vec<bool>) {
-        (self.geometry, self.vertex_is_dash_point)
+    /// Consume the path and return its coordinates, its dash flags and whether
+    /// it is closed. See [`Self::from_parts`].
+    pub fn into_parts(self) -> (LineString, Vec<bool>, bool) {
+        (self.geometry, self.vertex_is_dash_point, self.is_closed)
     }
 
     /// Validate the coordinate and dash-flag counts.
@@ -375,9 +473,9 @@ impl FlattenedPath {
     /// Returns [`Error::InvalidFlattenedPath`] when an invariant is not upheld.
     pub fn validate(&self) -> Result<()> {
         if self.geometry.0.len() != self.num_vertices()
-            || (self.geometry.0.len() > 1
-                && self.geometry.is_closed()
-                && self.vertex_is_dash_point.first() != self.vertex_is_dash_point.last())
+            || (self.is_closed
+                && (!self.geometry.is_closed()
+                    || self.vertex_is_dash_point.first() != self.vertex_is_dash_point.last()))
         {
             return Err(Error::InvalidFlattenedPath);
         }
@@ -387,7 +485,11 @@ impl FlattenedPath {
 
 impl From<FlattenedPath> for BezierPath {
     fn from(path: FlattenedPath) -> Self {
-        let (geometry, vertex_is_dash_point) = path.into_parts();
+        let FlattenedPath {
+            geometry,
+            vertex_is_dash_point,
+            is_closed,
+        } = path;
         if geometry.0.len() < 2 {
             return Self::empty();
         }
@@ -398,7 +500,9 @@ impl From<FlattenedPath> for BezierPath {
             .collect();
         let path = Self {
             geometry: BezierString::new(segments),
-            vertex_is_dash_point,
+            vertex_is_dash_point: vertex_is_dash_point.into(),
+            is_closed,
+            end_marks: default_end_marks(),
         };
         debug_assert_eq!(
             path.num_vertices(),
@@ -409,10 +513,50 @@ impl From<FlattenedPath> for BezierPath {
     }
 }
 
-fn empty_tags() -> &'static HashMap<String, String> {
-    static EMPTY: std::sync::LazyLock<HashMap<String, String>> =
-        std::sync::LazyLock::new(HashMap::new);
-    &EMPTY
+/// Whether a nonempty path ends where it starts.
+fn ends_meet(geometry: &BezierString) -> bool {
+    !geometry.is_empty() && geometry.is_closed()
+}
+
+/// Gives both ends of a closed path the same dash flag.
+fn join_seam(vertex_is_dash_point: &mut [bool]) {
+    if let [first, .., last] = vertex_is_dash_point {
+        *first |= *last;
+        *last = *first;
+    }
+}
+
+/// The tags of an object. Boxed, as most objects have none.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub(crate) struct ObjectTags(pub(crate) Option<Box<Tags>>);
+
+impl ObjectTags {
+    fn get(&self) -> &Tags {
+        static EMPTY: std::sync::LazyLock<Tags> = std::sync::LazyLock::new(Tags::default);
+        self.0.as_deref().unwrap_or(&EMPTY)
+    }
+
+    /// Allocates the tags on first use.
+    fn get_mut(&mut self) -> &mut Tags {
+        self.0.get_or_insert_with(Box::default)
+    }
+
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only skips a field")
+    )]
+    fn is_empty(&self) -> bool {
+        self.get().is_empty()
+    }
+}
+
+/// No tags are equal to an empty list of them.
+impl PartialEq for ObjectTags {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
 }
 
 #[cfg(test)]
@@ -420,7 +564,7 @@ mod tests {
     use geo_types::{Coord, LineString};
     use linestring2bezier::{BezierSegment, BezierString};
 
-    use super::{BezierPath, FlattenedPath};
+    use super::{BezierPath, FlattenedPath, PointObject};
     use crate::{Error, NonNegativeF64, Result, Transformable as _};
 
     fn assert_vertex_flag_count(path: &BezierPath) {
@@ -431,6 +575,16 @@ mod tests {
         };
         assert_eq!(path.num_vertices(), expected);
         assert_eq!(path.vertex_is_dash_point().len(), expected);
+    }
+
+    #[test]
+    fn no_tags_are_equal_to_removed_ones() {
+        let object = PointObject::new(None, geo_types::Point::new(0., 0.));
+        let mut changed = object.clone();
+        let _old = changed.tags_mut().insert("key".to_owned(), String::new());
+        assert_ne!(changed, object);
+        changed.tags_mut().clear();
+        assert_eq!(changed, object);
     }
 
     #[test]
@@ -477,6 +631,29 @@ mod tests {
             ),
             Err(Error::InvalidFlattenedPath)
         ));
+        Ok(())
+    }
+
+    /// Also one that is open though it ends where it started.
+    #[test]
+    fn a_path_taken_apart_can_be_put_together_again() -> Result<()> {
+        let ring = LineString::from(vec![(0., 0.), (1., 0.), (0., 0.)]);
+        let closed = BezierPath::from(ring);
+        let mut open = closed.clone();
+        open.open();
+        assert!(open.set_vertex_is_dash_point(0, true));
+
+        for path in [closed, open] {
+            let flat = path.flatten(NonNegativeF64::one())?;
+            let (geometry, flags, is_closed) = flat.clone().into_parts();
+            assert_eq!(FlattenedPath::from_parts(geometry, flags, is_closed)?, flat);
+
+            let (geometry, flags, is_closed) = path.clone().into_parts();
+            assert_eq!(BezierPath::from_parts(geometry, flags, is_closed)?, path);
+        }
+        let apart = LineString::from(vec![(0., 0.), (1., 0.)]);
+        let (geometry, flags, _) = BezierPath::from(apart).into_parts();
+        assert!(BezierPath::from_parts(geometry, flags, true).is_err());
         Ok(())
     }
 

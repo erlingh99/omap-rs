@@ -1,7 +1,9 @@
 use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon};
-use crate::Code;
-use crate::colors::ColorId;
-use crate::symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet};
+use crate::{
+    Code,
+    colors::ColorId,
+    symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet},
+};
 
 /// The trait behind [`Shape`]. It is public so it can bound [`Shape`], and
 /// in a private module so only this crate implements it.

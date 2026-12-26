@@ -9,16 +9,17 @@ use quick_xml::{Reader, Writer};
 use crate::geo_referencing::{CrsType, GeoRef};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
+use crate::xml::units::decimal;
 use crate::xml::{Error, Result, Section};
 
 impl GeoRef {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         let mut bytes_start = BytesStart::new("georeferencing")
             .with_attributes([("scale", self.scale_denominator.to_string().as_str())]);
-        if self.combined_scale_factor() != 1. {
+        if decimal(self.combined_scale_factor(), 12) != "1" {
             bytes_start.push_attribute((
                 "grid_scale_factor",
-                self.combined_scale_factor().to_string().as_str(),
+                decimal(self.combined_scale_factor(), 12).as_str(),
             ));
         }
         if self.auxiliary_scale_factor.get() != 1. {
@@ -30,8 +31,9 @@ impl GeoRef {
         if self.declination_deg != 0. {
             bytes_start.push_attribute(("declination", self.declination_deg.to_string().as_str()));
         }
-        if self.grivation_deg() != 0. {
-            bytes_start.push_attribute(("grivation", self.grivation_deg().to_string().as_str()));
+        let grivation = decimal(self.grivation_deg(), 12);
+        if grivation != "0" {
+            bytes_start.push_attribute(("grivation", grivation.as_str()));
         }
 
         writer.write_event(Event::Start(bytes_start))?;

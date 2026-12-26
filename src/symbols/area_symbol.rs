@@ -1,6 +1,8 @@
 use super::{PointSymbol, SymbolCommon};
-use crate::colors::{ColorId, SymbolColor};
-use crate::{Code, NonNegativeF64};
+use crate::{
+    Code, NonNegativeF64,
+    colors::{ColorId, SymbolColor},
+};
 
 /// A fill pattern applied to an area.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +16,10 @@ pub enum FillPattern {
         line_spacing: NonNegativeF64,
         /// Perpendicular offset of the pattern lines.
         line_offset: NonNegativeF64,
+        /// Has no effect on lines, but the format has it.
+        offset_along_line: NonNegativeF64,
+        /// Has no effect on lines, but the format has it.
+        clip_options: ClippingOption,
         /// Color of the pattern lines.
         line_color: SymbolColor,
         /// Width of the pattern lines.

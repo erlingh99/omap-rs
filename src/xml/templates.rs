@@ -6,20 +6,24 @@ use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
+use crate::geo_referencing::GeoRef;
 use crate::templates::{
-    AdjustmentState, GdalTemplate, ImageTemplate, MapTemplate, Matrix3x3, OgrTemplate, PassPoint,
-    Template, TemplateCommon, TemplateDefaults, TemplateEntry, TemplateTransform,
-    TemplateTransformations, Templates, TrackTemplate,
+    GdalTemplate, ImageTemplate, MapTemplate, Matrix3x3, OgrTemplate, PassPoint, Template,
+    TemplateCommon, TemplateDefaults, TemplateEntry, TemplateTransform, TemplateTransformations,
+    Templates, TrackTemplate, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
-use crate::xml::attrs::{parse_attr_raw, try_get_attr_raw};
+use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::xml::{Error, Result, Section};
 
 impl TemplateDefaults {
     fn parse_attrs(bs: &BytesStart<'_>) -> Self {
-        let mut d = Self::default();
+        let mut d = Self {
+            use_meters_per_pixel: false,
+            ..Self::default()
+        };
         for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "use_meters_per_pixel" => {
@@ -52,9 +56,9 @@ impl TemplateDefaults {
             ),
             (
                 "meters_per_pixel",
-                format!("{:.2}", self.meters_per_pixel.get()).as_str(),
+                self.meters_per_pixel.get().to_string().as_str(),
             ),
-            ("dpi", format!("{:.2}", self.dpi.get()).as_str()),
+            ("dpi", self.dpi.get().to_string().as_str()),
             ("scale", self.scale.to_string().as_str()),
         ])))?;
         Ok(())
@@ -148,50 +152,32 @@ impl Templates {
     }
 }
 
-impl TrackTemplate {
+impl VectorGeoreferencing {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        if !self.track_crs_spec.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("track_crs_spec")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.track_crs_spec)))?;
-            writer.write_event(Event::End(BytesEnd::new("track_crs_spec")))?;
-        }
-        if !self.projected_crs_spec.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("projected_crs_spec")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.projected_crs_spec)))?;
-            writer.write_event(Event::End(BytesEnd::new("projected_crs_spec")))?;
+        write_spec(writer, "crs_spec", self.crs_spec.as_deref())?;
+        write_spec(
+            writer,
+            "projected_crs_spec",
+            self.projected_crs_spec.as_deref(),
+        )?;
+        if let Some(georeferencing) = &self.explicit {
+            georeferencing.write(writer)?;
         }
         Ok(())
     }
 }
 
-impl GdalTemplate {
-    fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("crs_spec")))?;
-        writer.write_event(Event::Text(BytesText::new(&self.crs_spec)))?;
-        writer.write_event(Event::End(BytesEnd::new("crs_spec")))?;
-        Ok(())
+fn write_spec<W: std::io::Write>(
+    writer: &mut Writer<W>,
+    name: &str,
+    spec: Option<&str>,
+) -> Result<()> {
+    if let Some(spec) = spec {
+        writer.write_event(Event::Start(BytesStart::new(name)))?;
+        writer.write_event(Event::Text(BytesText::new(spec)))?;
+        writer.write_event(Event::End(BytesEnd::new(name)))?;
     }
-}
-
-impl OgrTemplate {
-    fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        if !self.crs_spec.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("crs_spec")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.crs_spec)))?;
-            writer.write_event(Event::End(BytesEnd::new("crs_spec")))?;
-        }
-        if !self.track_crs_spec.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("track_crs_spec")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.track_crs_spec)))?;
-            writer.write_event(Event::End(BytesEnd::new("track_crs_spec")))?;
-        }
-        if !self.projected_crs_spec.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("projected_crs_spec")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.projected_crs_spec)))?;
-            writer.write_event(Event::End(BytesEnd::new("projected_crs_spec")))?;
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 impl Template {
@@ -211,9 +197,9 @@ impl Template {
             match attr.key.local_name().as_ref() {
                 "type" => template_type = parse_attr_raw(attr.value).unwrap_or(template_type),
                 "open" => is_open = attr.as_bool().unwrap_or(false),
-                "name" => name = parse_attr_raw(attr.value).unwrap_or(name),
-                "path" => path = parse_attr_raw(attr.value).unwrap_or(path),
-                "relpath" => relpath = parse_attr_raw(attr.value).unwrap_or(relpath),
+                "name" => name = parse_attr(attr).unwrap_or(name),
+                "path" => path = parse_attr(attr).unwrap_or(path),
+                "relpath" => relpath = parse_attr(attr).unwrap_or(relpath),
                 "georef" => is_georeferenced = attr.as_bool().unwrap_or(false),
                 "group" => group = parse_attr_raw(attr.value).ok(),
                 _ => {}
@@ -221,9 +207,7 @@ impl Template {
         }
 
         let mut transformations = None;
-        let mut crs_spec = String::new();
-        let mut track_crs_spec = String::new();
-        let mut projected_crs_spec = String::new();
+        let mut georeferencing = VectorGeoreferencing::default();
 
         let mut buf = Vec::new();
         loop {
@@ -232,14 +216,15 @@ impl Template {
                     "transformations" => {
                         transformations = Some(TemplateTransformations::parse(reader, &child)?);
                     }
-                    "crs_spec" => {
-                        crs_spec = read_text(reader)?;
+                    // Older versions of this crate wrote the latter.
+                    "crs_spec" | "track_crs_spec" => {
+                        georeferencing.crs_spec = Some(read_text(reader)?);
                     }
                     "projected_crs_spec" => {
-                        projected_crs_spec = read_text(reader)?;
+                        georeferencing.projected_crs_spec = Some(read_text(reader)?);
                     }
-                    "track_crs_spec" => {
-                        track_crs_spec = read_text(reader)?;
+                    "georeferencing" => {
+                        georeferencing.explicit = Some(Box::new(GeoRef::parse(reader, &child)?));
                     }
                     _ => {}
                 },
@@ -264,19 +249,22 @@ impl Template {
         let template = match template_type.as_str() {
             "TemplateTrack" => Self::Track(TrackTemplate {
                 common,
-                track_crs_spec,
-                projected_crs_spec,
+                georeferencing,
             }),
             "TemplateMap" => Self::Map(MapTemplate { common }),
-            "GdalTemplate" => Self::Gdal(GdalTemplate { common, crs_spec }),
+            "GdalTemplate" => Self::Gdal(GdalTemplate {
+                common,
+                crs_spec: georeferencing.crs_spec,
+            }),
             "OgrTemplate" => Self::Ogr(OgrTemplate {
                 common,
-                crs_spec,
-                track_crs_spec,
-                projected_crs_spec,
+                georeferencing,
             }),
-            "TemplateImage" => Self::Image(ImageTemplate { common }),
-            _ => return Err(Error::TemplateError),
+            "TemplateImage" => Self::Image(ImageTemplate {
+                common,
+                crs_spec: georeferencing.crs_spec,
+            }),
+            _ => return Err(Error::UnknownTemplateType(template_type)),
         };
         Ok(template)
     }
@@ -306,10 +294,11 @@ impl Template {
         }
 
         match &self {
-            Self::Gdal(t) => t.write(writer)?,
-            Self::Track(t) => t.write(writer)?,
-            Self::Ogr(t) => t.write(writer)?,
-            Self::Image(_) | Self::Map(_) => {}
+            Self::Image(t) => write_spec(writer, "crs_spec", t.crs_spec.as_deref())?,
+            Self::Gdal(t) => write_spec(writer, "crs_spec", t.crs_spec.as_deref())?,
+            Self::Track(t) => t.georeferencing.write(writer)?,
+            Self::Ogr(t) => t.georeferencing.write(writer)?,
+            Self::Map(_) => {}
         }
 
         writer.write_event(Event::End(BytesEnd::new("template")))?;
@@ -320,10 +309,11 @@ impl Template {
 impl TemplateTransformations {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         let mut start = BytesStart::new("transformations");
-        match self.adjustment {
-            AdjustmentState::Adjusted => start.push_attribute(("adjusted", "true")),
-            AdjustmentState::AdjustmentDirty => start.push_attribute(("adjustment_dirty", "true")),
-            AdjustmentState::NoAdjustment => {}
+        if self.is_adjusted {
+            start.push_attribute(("adjusted", "true"));
+        }
+        if self.is_adjustment_dirty {
+            start.push_attribute(("adjustment_dirty", "true"));
         }
         start.push_attribute(("passpoints", self.passpoints.len().to_string().as_str()));
 
@@ -336,14 +326,12 @@ impl TemplateTransformations {
             pp.write(writer)?;
         }
 
-        if let Some(map_to_template) = &self.map_to_template {
-            map_to_template.write(writer, "map_to_template")?;
-        }
-        if let Some(template_to_map) = &self.template_to_map {
-            template_to_map.write(writer, "template_to_map")?;
-        }
-        if let Some(template_to_map_other) = &self.template_to_map_other {
-            template_to_map_other.write(writer, "template_to_map_other")?;
+        for (matrix, role) in [
+            (&self.map_to_template, "map_to_template"),
+            (&self.template_to_map, "template_to_map"),
+            (&self.template_to_map_other, "template_to_map_other"),
+        ] {
+            Matrix3x3::write(matrix.as_ref(), writer, role)?;
         }
 
         writer.write_event(Event::End(BytesEnd::new("transformations")))?;
@@ -356,22 +344,12 @@ impl TemplateTransformations {
         reader: &mut Reader<R>,
         bs: &BytesStart<'_>,
     ) -> Result<Self> {
-        let mut adjustment = AdjustmentState::NoAdjustment;
-
-        for attr in bs.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "adjusted" if attr.as_bool().unwrap_or(false) => {
-                    adjustment = AdjustmentState::Adjusted;
-                }
-                "adjustment_dirty" if attr.as_bool().unwrap_or(false) => {
-                    adjustment = AdjustmentState::AdjustmentDirty;
-                }
-                _ => {}
-            }
-        }
+        let flag = |name| try_get_attr_raw(bs, name).ok().flatten().unwrap_or(false);
+        let is_adjusted = flag("adjusted");
+        let is_adjustment_dirty = flag("adjustment_dirty");
 
         let mut active_transform = TemplateTransform::default();
-        let mut other_transform = TemplateTransform::default();
+        let mut other_transform = None;
         let mut passpoints = Vec::new();
         let mut map_to_template = None;
         let mut template_to_map = None;
@@ -389,7 +367,7 @@ impl TemplateTransformations {
                             .find(|a| a.key.local_name().as_ref() == "role")
                         {
                             match role.value.as_ref() {
-                                "other" => other_transform = t,
+                                "other" => other_transform = Some(t),
                                 _ => active_transform = t,
                             }
                         }
@@ -405,9 +383,9 @@ impl TemplateTransformations {
                             .find(|a| a.key.local_name().as_ref() == "role")
                         {
                             match role.value.as_ref() {
-                                "map_to_template" => map_to_template = Some(m),
-                                "template_to_map" => template_to_map = Some(m),
-                                "template_to_map_other" => template_to_map_other = Some(m),
+                                "map_to_template" => map_to_template = m,
+                                "template_to_map" => template_to_map = m,
+                                "template_to_map_other" => template_to_map_other = m,
                                 _ => {}
                             }
                         }
@@ -425,9 +403,10 @@ impl TemplateTransformations {
         }
 
         Ok(Self {
-            adjustment,
+            is_adjusted,
+            is_adjustment_dirty,
+            other_transform: other_transform.unwrap_or_else(|| active_transform.clone()),
             active_transform,
-            other_transform,
             passpoints,
             map_to_template,
             template_to_map,
@@ -527,10 +506,7 @@ impl PassPoint {
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         writer.write_event(Event::Start(BytesStart::new("passpoint").with_attributes(
-            [(
-                "error",
-                format!("{:.5}", self.error().unwrap_or(-1.)).as_str(),
-            )],
+            [("error", self.error().unwrap_or(-1.).to_string().as_str())],
         )))?;
         write_coord_wrapper(writer, "source", &self.src_coord)?;
         write_coord_wrapper(writer, "destination", &self.dest_coord)?;
@@ -542,15 +518,16 @@ impl PassPoint {
 }
 
 impl Matrix3x3 {
-    pub(in crate::xml) fn parse<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<Self> {
-        let mut values = [0.; 9];
-        let mut i = 0;
+    /// Reads a `<matrix>`. A template that has not been placed has empty ones.
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
+        reader: &mut Reader<R>,
+    ) -> Result<Option<Self>> {
+        let mut values = Vec::new();
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(child) if child.local_name().as_ref() == "element" => {
-                    values[i] = try_get_attr_raw(&child, "value")?.unwrap_or(0.);
-                    i += 1;
+                    values.push(try_get_attr_raw(&child, "value")?.unwrap_or(0.));
                 }
                 Event::End(be) if be.local_name().as_ref() == "matrix" => break,
                 Event::Eof => {
@@ -560,22 +537,30 @@ impl Matrix3x3 {
             }
         }
 
-        Ok(Self(values))
+        if values.is_empty() {
+            return Ok(None);
+        }
+        let values = values
+            .try_into()
+            .map_err(|_not_nine: Vec<f64>| Error::TemplateError)?;
+        Ok(Some(Self(values)))
     }
 
+    /// Writes a `<matrix>`, which is empty if there is none.
     pub(in crate::xml) fn write<W: std::io::Write>(
-        &self,
+        matrix: Option<&Self>,
         writer: &mut Writer<W>,
         role: &str,
     ) -> Result<()> {
+        let size = if matrix.is_some() { "3" } else { "0" };
         writer.write_event(Event::Start(BytesStart::new("matrix").with_attributes([
             ("role", role),
-            ("n", "3"),
-            ("m", "3"),
+            ("n", size),
+            ("m", size),
         ])))?;
-        for val in self.0 {
+        for val in matrix.into_iter().flat_map(|matrix| matrix.0) {
             writer.write_event(Event::Empty(
-                BytesStart::new("element").with_attributes([("value", format!("{val}").as_str())]),
+                BytesStart::new("element").with_attributes([("value", val.to_string().as_str())]),
             ))?;
         }
         writer.write_event(Event::End(BytesEnd::new("matrix")))?;
