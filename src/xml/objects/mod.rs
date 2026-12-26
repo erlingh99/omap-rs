@@ -11,7 +11,7 @@ use geo_types::Coord;
 use quick_xml::Writer;
 
 use crate::objects::{
-    BezierPath, BezierSegment, BezierString, MapObject, ObjectExtras, PatternRotation, Tags,
+    BezierPath, BezierSegment, MapObject, ObjectExtras, PathBuilder, PatternRotation, Tags,
     VertexMarks,
 };
 use crate::xml::Result;
@@ -69,64 +69,33 @@ fn paths_from_file_coords(coords: &[FileCoord]) -> Vec<BezierPath> {
     coords
         .split_inclusive(|(_, flags)| flags & COORD_FLAGS_PATH_END != 0)
         .filter_map(bezier_from_file_coords)
-        .filter(|path| !path.is_empty())
         .collect()
 }
 
-/// Build the exact mixed line/Bézier representation encoded by Mapper's raw
-/// coordinate flags.
-///
-/// A coordinate with bit 0 set starts a cubic Bézier whose two handles and end
-/// point are the following three coordinates. An end point may also start the
-/// next curve, so it is deliberately visited again in that case.
+/// The path through `coords`. A curve is its start, which has a flag for it, two
+/// handles and its end, which can be the start of the next.
 fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
-    let mut segments = Vec::new();
-    let mut vertex_marks = coords
-        .first()
-        .map(|&(_, flags)| marks(flags))
-        .into_iter()
-        .collect::<Vec<_>>();
-    let mut previous_anchor = None;
-    let mut index = 0;
-
-    while index < coords.len() {
-        let (file_coord, flag) = coords[index];
-        let coord = from_file_coords(file_coord);
-
-        if let Some((previous_index, previous_coord)) = previous_anchor
-            && previous_index != index
-        {
-            segments.push(BezierSegment::new(previous_coord, None, coord));
-            vertex_marks.push(marks(flag));
-        }
-
-        if flag & COORD_FLAG_CURVE_START != 0 && index + 3 < coords.len() {
-            let handle1 = from_file_coords(coords[index + 1].0);
-            let handle2 = from_file_coords(coords[index + 2].0);
-            let end_index = index + 3;
-            let end = from_file_coords(coords[end_index].0);
-            segments.push(BezierSegment::new(coord, Some((handle1, handle2)), end));
-            vertex_marks.push(marks(coords[end_index].1));
-            previous_anchor = Some((end_index, end));
-
-            if coords[end_index].1 & COORD_FLAG_CURVE_START != 0 {
-                index = end_index;
-            } else {
-                index = end_index + 1;
+    let ((start, start_flags), (_, end_flags)) = (*coords.first()?, *coords.last()?);
+    let mut path = PathBuilder::default();
+    path.line_to(from_file_coords(start), marks(start_flags));
+    let mut rest = coords;
+    while let [(_, flags), after @ ..] = rest {
+        rest = match after {
+            [(first, _), (second, _), (end, end_flags), ..]
+                if flags & COORD_FLAG_CURVE_START != 0 =>
+            {
+                let handles = (from_file_coords(*first), from_file_coords(*second));
+                path.curve_to(handles, from_file_coords(*end), marks(*end_flags));
+                &after[2..]
             }
-        } else {
-            previous_anchor = Some((index, coord));
-            index += 1;
-        }
+            [(end, end_flags), ..] => {
+                path.line_to(from_file_coords(*end), marks(*end_flags));
+                after
+            }
+            [] => break,
+        };
     }
-
-    let mut path = BezierPath {
-        geometry: BezierString::new(segments),
-        vertex_marks: vertex_marks.into(),
-        is_closed: false,
-    };
-    path.validate().ok()?;
-    let end_flags = coords.last().map_or(0, |(_, flags)| *flags);
+    let mut path = path.finish()?;
     if end_flags & COORD_FLAG_CLOSE_POINT != 0 {
         path.close();
     }

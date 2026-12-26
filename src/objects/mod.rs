@@ -392,7 +392,7 @@ fn straight_segments(line_string: &LineString) -> BezierString {
 }
 
 /// A path being read from a file, vertex by vertex.
-#[cfg(feature = "ocd")]
+#[cfg(any(feature = "xml", feature = "ocd"))]
 #[derive(Default)]
 pub(crate) struct PathBuilder {
     last: Option<Coord>,
@@ -400,7 +400,7 @@ pub(crate) struct PathBuilder {
     marks: Vec<VertexMarks>,
 }
 
-#[cfg(feature = "ocd")]
+#[cfg(any(feature = "xml", feature = "ocd"))]
 impl PathBuilder {
     /// Goes straight to `end`, or starts there.
     pub(crate) fn line_to(&mut self, end: Coord, marks: VertexMarks) {
