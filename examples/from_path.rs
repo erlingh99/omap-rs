@@ -2,14 +2,8 @@
     not(all(target_family = "wasm", target_os = "unknown")),
     expect(
         clippy::print_stdout,
-        reason = "the example intentionally displays the map data it reads"
-    )
-)]
-#![cfg_attr(
-    not(all(target_family = "wasm", target_os = "unknown")),
-    expect(
         clippy::expect_used,
-        reason = "the bundled example map has known geometry, symbols, and map parts"
+        reason = "the example shows what it reads from a bundled map with known content"
     )
 )]
 #![cfg_attr(
