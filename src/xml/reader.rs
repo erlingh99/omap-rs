@@ -17,7 +17,7 @@ use crate::xml::format_info::check_declaration;
 use crate::xml::units::from_file_coords;
 use crate::xml::{Error, Result};
 
-/// How deep elements can be in each other. Maps use about ten levels, but
+/// How deep elements can be in each other. Maps use up to 15 levels, but
 /// nothing stops a file from having a symbol in a symbol in a symbol.
 const MAX_DEPTH: usize = 50;
 
