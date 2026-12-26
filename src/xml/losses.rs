@@ -5,8 +5,8 @@
 
 use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
-    OuterDashes, PointSymbol, Symbol, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, Element, FramingMode, JoinStyle, LineSymbol, OuterDashes,
+    PatternKind, PointSymbol, Symbol, TextSymbol,
 };
 use crate::warning::{Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
@@ -90,11 +90,11 @@ fn point_issues(point: &PointSymbol) -> Vec<&'static str> {
 fn area_issues(area: &AreaSymbol) -> Vec<&'static str> {
     let mut issues = Vec::new();
     for pattern in &area.patterns {
-        if let FillPattern::PointPattern {
+        if let PatternKind::Points {
             irregularity,
             point,
             ..
-        } = pattern
+        } = &pattern.kind
         {
             if !irregularity.is_regular() {
                 issues.push("an irregular pattern was made regular");
