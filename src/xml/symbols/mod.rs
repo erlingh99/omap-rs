@@ -156,7 +156,13 @@ impl SymbolSet {
         }
         let (symbols, components): (Vec<_>, Vec<_>) = read.into_values().unzip();
 
-        let lines = combined_lines(&symbols, &components);
+        let named = components.iter().flatten().map(|c| c.file_index);
+        if let Some(unknown) = named.max().filter(|&index| index >= symbols.len()) {
+            return Err(Error::UnknownSymbol(unknown));
+        }
+
+        let lines =
+            combined_lines(&symbols, &components).ok_or(crate::Error::CyclicSymbolDefinition)?;
         let symbols = symbols
             .into_iter()
             .zip(lines)
@@ -167,10 +173,6 @@ impl SymbolSet {
             .collect();
         let mut symbol_set = Self { symbols, name };
         symbol_set.resolve_components(components)?;
-        if symbol_set.has_cycle() {
-            return Err(crate::Error::CyclicSymbolDefinition.into());
-        }
-
         Ok(symbol_set)
     }
 
@@ -225,14 +227,6 @@ impl SymbolSet {
         }
         Ok(())
     }
-
-    /// Whether some combined symbol contains itself.
-    fn has_cycle(&self) -> bool {
-        self.iter().any(|symbol| {
-            self.symbols_reached_by(symbol.symbol())
-                .any(|(id, _)| id == symbol.id())
-        })
-    }
 }
 
 impl SymbolKind {
@@ -267,59 +261,73 @@ fn set_public<Id, S>(combined: &mut CombinedSymbol<Id, S>, position: usize, id: 
     }
 }
 
-/// Which of the combined symbols read from a file are combined line symbols.
+/// The indices of symbols with these components, each after those of its own
+/// components, which must all be there. `None` if a symbol contains itself.
+fn components_first(components: &[Vec<UnresolvedComponent>]) -> Option<Vec<usize>> {
+    let mut named_by = vec![Vec::new(); components.len()];
+    let mut missing = vec![0; components.len()];
+    for (index, component) in components.iter().enumerate() {
+        for component in component {
+            named_by[component.file_index].push(index);
+            missing[index] += 1;
+        }
+    }
+    let mut order: Vec<usize> = (0..missing.len()).filter(|&i| missing[i] == 0).collect();
+    let mut next = 0;
+    while let Some(&index) = order.get(next) {
+        for &combined in &named_by[index] {
+            missing[combined] -= 1;
+            if missing[combined] == 0 {
+                order.push(combined);
+            }
+        }
+        next += 1;
+    }
+    (order.len() == components.len()).then_some(order)
+}
+
+/// Which of the combined symbols read from a file are combined line symbols, or
+/// `None` if one contains itself.
 ///
 /// The format has one combined symbol type, so every combined symbol is read
 /// as an area symbol. One is a line symbol if it reaches a line and no area. If
 /// it reaches neither there is nothing to tell by: it stays an area, unless a
 /// line symbol names it, which can only name lines. `components` holds each
 /// symbol's public components that name a symbol, by file index.
-fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -> Vec<bool> {
-    // Whether each symbol itself, or a combined symbol through its components
-    // at any depth, is as `is` says.
-    let reaches = |is: &dyn Fn(&Symbol) -> bool| {
-        let mut found: Vec<bool> = symbols.iter().map(is).collect();
-        while let Some(index) = (0..found.len()).find(|&index| {
-            !found[index]
-                && components[index]
-                    .iter()
-                    .any(|component| found.get(component.file_index) == Some(&true))
-        }) {
-            found[index] = true;
-        }
-        found
-    };
-    let reaches_line = reaches(&|symbol| match symbol {
-        Symbol::Line(_) => true,
-        Symbol::CombinedArea(combined) => combined
-            .private_components()
-            .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
-        _ => false,
-    });
-    let reaches_other = reaches(&|symbol| match symbol {
-        Symbol::Line(_) => false,
-        Symbol::CombinedArea(combined) => combined.has_private_area(),
-        _ => true,
-    });
-
-    let mut lines: Vec<bool> = symbols
-        .iter()
-        .enumerate()
-        .map(|(index, symbol)| {
-            matches!(symbol, Symbol::CombinedArea(_))
-                && reaches_line[index]
-                && !reaches_other[index]
-        })
-        .collect();
-    let mut pending: Vec<usize> = (0..lines.len()).filter(|&index| lines[index]).collect();
-    while let Some(index) = pending.pop() {
+fn combined_lines(
+    symbols: &[Symbol],
+    components: &[Vec<UnresolvedComponent>],
+) -> Option<Vec<bool>> {
+    let order = components_first(components)?;
+    // Whether each symbol is or reaches a line, and anything else.
+    let mut reaches = vec![(false, false); symbols.len()];
+    for &index in &order {
+        let mut reached = match &symbols[index] {
+            Symbol::Line(_) => (true, false),
+            Symbol::CombinedArea(combined) => (
+                combined
+                    .private_components()
+                    .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
+                combined.has_private_area(),
+            ),
+            _ => (false, true),
+        };
         for component in &components[index] {
-            let named = component.file_index;
-            if matches!(symbols.get(named), Some(Symbol::CombinedArea(_))) && !lines[named] {
-                lines[named] = true;
-                pending.push(named);
+            let (line, other) = reaches[component.file_index];
+            reached = (reached.0 || line, reached.1 || other);
+        }
+        reaches[index] = reached;
+    }
+    let is_combined = |index: usize| matches!(symbols[index], Symbol::CombinedArea(_));
+    let mut lines: Vec<bool> = (0..symbols.len())
+        .map(|index| is_combined(index) && reaches[index] == (true, false))
+        .collect();
+    for &index in order.iter().rev().filter(|&&index| is_combined(index)) {
+        if lines[index] {
+            for component in &components[index] {
+                lines[component.file_index] |= is_combined(component.file_index);
             }
         }
     }
-    lines
+    Some(lines)
 }
