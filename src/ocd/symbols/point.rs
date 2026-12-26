@@ -1,0 +1,159 @@
+//! Point symbols, and the point patterns line and area symbols embed: lists
+//! of dots, circles, lines and areas.
+
+use std::io::Cursor;
+
+use binrw::BinRead as _;
+use geo_types::{Coord, Point};
+
+use super::raw::{BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements};
+use super::{PLAIN_LINE_STYLES, Reader, read_line_style};
+use crate::Code;
+use crate::colors::SymbolColor;
+use crate::objects::{AreaObject, LineObject, PointObject};
+use crate::ocd::Result;
+use crate::ocd::geometry::{read_polygon, read_rings};
+use crate::ocd::units::length;
+use crate::symbols::{
+    AreaSymbol, CapStyle, Element, JoinStyle, LineSymbol, PointSymbol, SymbolCommon,
+};
+
+impl Reader<'_> {
+    /// A point symbol.
+    pub(super) fn point_symbol(
+        &mut self,
+        common: SymbolCommon,
+        base: &BaseSymbol,
+        cursor: &mut Cursor<&[u8]>,
+    ) -> Result<PointSymbol> {
+        let tail = PointTail::read_le(cursor)?;
+        let elements = read_elements(cursor, tail.data_size)?;
+        let mut symbol = self.point_pattern(common.code, &elements);
+        symbol.common = common;
+        symbol.is_rotatable = base.flags & BaseSymbol::ROTATABLE != 0;
+        Ok(symbol)
+    }
+
+    /// The point symbol `elements` draw, for the symbol numbered `code`.
+    ///
+    /// As Mapper does, the first dot or circle centered on the origin becomes
+    /// the symbol's own circle; every other element is embedded.
+    pub(super) fn point_pattern(&mut self, code: Code, elements: &[FileElement]) -> PointSymbol {
+        let mut symbol = PointSymbol::new(Code::default(), "");
+        let mut own_circle_used = false;
+        for element in elements {
+            let header = &element.header;
+            match header.element_type {
+                ElementHeader::DOT | ElementHeader::CIRCLE => {
+                    let Some(circle) = self.circle(header) else {
+                        continue;
+                    };
+                    if !own_circle_used && element.position() == Coord::zero() {
+                        own_circle_used = true;
+                        circle.apply_to(&mut symbol);
+                    } else {
+                        let mut embedded =
+                            PointSymbol::new(Code::default(), "").with_rotatable(false);
+                        circle.apply_to(&mut embedded);
+                        symbol.elements.push(Element::Point {
+                            symbol: Box::new(embedded),
+                            object: Box::new(PointObject::new(None, Point(element.position()))),
+                        });
+                    }
+                }
+                ElementHeader::LINE => {
+                    if header.line_width <= 0 {
+                        continue;
+                    }
+                    let (cap_style, join_style) = read_line_style(PLAIN_LINE_STYLES, header.flags)
+                        .unwrap_or((CapStyle::Flat, JoinStyle::Bevel));
+                    let line = LineSymbol::new(Code::default(), "")
+                        .with_color(self.color(header.color))
+                        .with_line_width(length(header.line_width))
+                        .with_cap_style(cap_style)
+                        .with_join_style(join_style);
+                    for ring in read_rings(&element.coords) {
+                        symbol.elements.push(Element::Line {
+                            symbol: Box::new(line.clone()),
+                            object: Box::new(LineObject::new(None, ring)),
+                        });
+                    }
+                }
+                ElementHeader::AREA => {
+                    let area =
+                        AreaSymbol::new(Code::default(), "").with_color(self.color(header.color));
+                    if let Some(polygon) = read_polygon(&element.coords) {
+                        symbol.elements.push(Element::Area {
+                            symbol: Box::new(area),
+                            object: Box::new(AreaObject::new(None, polygon)),
+                        });
+                    }
+                }
+                _ => self
+                    .warnings
+                    .symbol(code, "an element of an unknown type was skipped"),
+            }
+        }
+        symbol
+    }
+
+    /// The circle a dot or circle element draws, if it draws anything.
+    fn circle(&mut self, header: &ElementHeader) -> Option<Circle> {
+        if header.element_type == ElementHeader::DOT {
+            return (header.diameter > 0).then(|| Circle {
+                inner_color: self.color(header.color),
+                inner_radius: f64::from(header.diameter) / 2.,
+                outer_color: SymbolColor::NoColor,
+                outer_width: 0.,
+            });
+        }
+        // The diameter includes the line width once; Mapper reads the radius
+        // as the distance to the middle of the line.
+        let line_width = f64::from(header.line_width);
+        let radius = (f64::from(header.diameter) - line_width) / 2.;
+        if line_width <= 0. || radius + line_width <= 0. {
+            return None;
+        }
+        let color = self.color(header.color);
+        Some(if radius > 0. {
+            Circle {
+                inner_color: SymbolColor::NoColor,
+                inner_radius: radius,
+                outer_color: color,
+                outer_width: line_width,
+            }
+        } else {
+            // The line leaves no hole: a dot.
+            Circle {
+                inner_color: color,
+                inner_radius: radius + line_width,
+                outer_color: SymbolColor::NoColor,
+                outer_width: 0.,
+            }
+        })
+    }
+}
+
+/// A point symbol's own circle, with lengths in file units.
+struct Circle {
+    inner_color: SymbolColor,
+    inner_radius: f64,
+    outer_color: SymbolColor,
+    outer_width: f64,
+}
+
+impl Circle {
+    fn apply_to(self, symbol: &mut PointSymbol) {
+        symbol.inner_color = self.inner_color;
+        symbol.inner_radius = length(self.inner_radius);
+        symbol.outer_color = self.outer_color;
+        symbol.outer_width = length(self.outer_width);
+    }
+}
+
+/// Whether `symbol` draws nothing.
+pub fn is_empty(symbol: &PointSymbol) -> bool {
+    symbol.elements.is_empty()
+        && (symbol.inner_color == SymbolColor::NoColor || symbol.inner_radius.get() <= 0.)
+        && (symbol.outer_color == SymbolColor::NoColor || symbol.outer_width.get() <= 0.)
+}

@@ -1,0 +1,130 @@
+//! The file's units: lengths in hundredths of a millimetre of paper, angles in
+//! tenths of a degree counter-clockwise, and coordinates that carry flags in
+//! their lowest 8 bits.
+//!
+//! The file's y axis points up, as the map's does, so coordinates change only
+//! in scale.
+
+use binrw::binrw;
+use geo_types::Coord;
+
+use crate::NonNegativeF64;
+use crate::objects::VertexMarks;
+
+/// File length units in one millimetre.
+const UNITS_PER_MM: f64 = 100.;
+
+/// A file length in millimetres.
+pub fn mm(value: impl Into<f64>) -> f64 {
+    value.into() / UNITS_PER_MM
+}
+
+/// A file length in millimetres, with negative lengths read as 0.
+pub fn length(value: impl Into<f64>) -> NonNegativeF64 {
+    NonNegativeF64::clamped_from(mm(value))
+}
+
+/// A file angle in radians, counter-clockwise, in `[0, 2π)`.
+pub fn radians(tenths_of_degree: impl Into<f64>) -> f64 {
+    (tenths_of_degree.into() / 10.)
+        .rem_euclid(360.)
+        .to_radians()
+}
+
+/// A coordinate as the file stores it: the value in the upper 24 bits of
+/// each component, flags in the lowest 8.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileCoord {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl FileCoord {
+    /// Flag on x: the first control point of a Bézier curve.
+    pub const FIRST_CONTROL_POINT: i32 = 0x01;
+    /// Flag on y: a corner point.
+    pub const CORNER_POINT: i32 = 0x01;
+    /// Flag on y: the first point of a hole in an area.
+    pub const HOLE_START: i32 = 0x02;
+    /// Flag on y: a dash point.
+    pub const DASH_POINT: i32 = 0x08;
+
+    /// Flag on x: a double line has no left border up to the next point.
+    const NO_LEFT_BORDER: i32 = 0x04;
+    /// Flag on y: a double line has no right border up to the next point.
+    const NO_RIGHT_BORDER: i32 = 0x04;
+
+    /// Flag on x: the border of an area, or a line, has a gap here.
+    const VIRTUAL_GAP: i32 = 0x08;
+
+    /// The point in map millimetres.
+    pub fn coord(self) -> Coord {
+        Coord {
+            x: mm(value(self.x)),
+            y: mm(value(self.y)),
+        }
+    }
+
+    pub fn is_first_control_point(self) -> bool {
+        self.x & Self::FIRST_CONTROL_POINT != 0
+    }
+
+    pub fn is_hole_start(self) -> bool {
+        self.y & Self::HOLE_START != 0
+    }
+
+    /// Whether a double line lacks a border from this point to the next.
+    pub fn lacks_border(self) -> bool {
+        self.x & Self::NO_LEFT_BORDER != 0 || self.y & Self::NO_RIGHT_BORDER != 0
+    }
+
+    /// Whether a line, or the border of an area, has a gap here that its symbol
+    /// does not make.
+    pub fn has_virtual_gap(self) -> bool {
+        self.x & Self::VIRTUAL_GAP != 0
+    }
+
+    /// Whether this is a corner point or a dash point.
+    pub fn marks(self) -> VertexMarks {
+        VertexMarks {
+            is_corner: self.y & Self::CORNER_POINT != 0,
+            is_dash_point: self.y & Self::DASH_POINT != 0,
+        }
+    }
+}
+
+/// A coordinate component's value, without its flags.
+fn value(component: i32) -> i32 {
+    // Mapper 0.6.2 to 0.6.4 wrote -0.001 to -0.004 mm as this value (its
+    // issue 749). It is the largest negative value, so no real data uses it.
+    const BROKEN_ZERO: i32 = i32::MIN >> 8;
+    match component >> 8 {
+        BROKEN_ZERO => 0,
+        value => value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FileCoord, radians};
+    use crate::objects::VertexMarks;
+    use geo_types::Coord;
+
+    #[test]
+    fn coordinates_are_hundredths_of_a_millimetre_above_the_flags() {
+        let file = FileCoord {
+            x: (1234 << 8) | FileCoord::FIRST_CONTROL_POINT,
+            y: (-50 << 8) | FileCoord::DASH_POINT,
+        };
+        assert_eq!(file.coord(), Coord { x: 12.34, y: -0.5 });
+        assert!(file.is_first_control_point());
+        assert_eq!(file.marks(), VertexMarks::DASH_POINT);
+    }
+
+    #[test]
+    fn angles_wrap_into_one_turn() {
+        assert!((radians(-900) - 270_f64.to_radians()).abs() < 1e-12);
+    }
+}

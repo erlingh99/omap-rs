@@ -49,11 +49,11 @@ pub enum Warning {
 }
 
 /// The warnings collected while reading or writing one map, each only once.
-#[cfg(feature = "xml")]
+#[cfg(any(feature = "ocd", feature = "xml"))]
 #[derive(Debug, Default)]
 pub(crate) struct Warnings(indexmap::IndexSet<Warning>);
 
-#[cfg(feature = "xml")]
+#[cfg(any(feature = "ocd", feature = "xml"))]
 impl Warnings {
     pub(crate) fn add(&mut self, warning: Warning) {
         self.0.insert(warning);
@@ -69,5 +69,12 @@ impl Warnings {
 
     pub(crate) fn into_vec(self) -> Vec<Warning> {
         self.0.into_iter().collect()
+    }
+}
+
+#[cfg(feature = "ocd")]
+impl Warnings {
+    pub(crate) fn object(&mut self, index: usize, issue: &'static str) {
+        self.add(Warning::Object { index, issue });
     }
 }
