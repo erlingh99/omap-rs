@@ -6,7 +6,7 @@ A library for working with OpenOrienteering Mapper's .omap files.
 
 ```toml
 [dependencies]
-omap = { version = "0.13", features = ["geo_ref"] }
+omap = { version = "0.14", features = ["geo_ref"] }
 ```
 
 Two features are off by default: `geo_ref` calculates georeferencing and converts between projections, and `serde` makes a map serializable. The `xml` feature is on by default, see [File formats](#file-formats).
