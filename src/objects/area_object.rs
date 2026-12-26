@@ -1,16 +1,14 @@
-use crate::{Transformable, geo_referencing::try_transform_all};
-use std::collections::HashMap;
-
-use geo_types::{Coord, Polygon};
-
 use super::{BezierPath, FlattenedPath};
-use crate::{
-    Error, NonNegativeF64, Result, symbols::AreaPathSymbolId, utils::try_transform_position,
-};
+use crate::geo_referencing::try_transform_all;
+use crate::symbols::AreaPathSymbolId;
+use crate::utils::LocalTransform;
+use crate::{Error, NonNegativeF64, Result, Transformable};
+use geo_types::{Coord, Polygon};
+use std::collections::HashMap;
 
 /// A polygon whose exterior and interior rings retain straight and cubic
 /// Bézier segments and dash-point metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BezierPolygon {
     /// The polygon's exterior ring.
@@ -174,7 +172,7 @@ impl From<Polygon> for BezierPolygon {
 }
 
 /// An owned flattened polygon whose rings retain dash-point metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlattenedPolygon {
     /// The flattened exterior ring.
@@ -241,7 +239,7 @@ impl From<FlattenedPolygon> for BezierPolygon {
 }
 
 /// A fill pattern rotation and origin used by area objects.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PatternRotation {
     /// Rotation of the fill pattern in radians.
@@ -251,7 +249,7 @@ pub struct PatternRotation {
 }
 
 /// An area object whose geometry retains straight and cubic rings.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaObject {
     #[cfg_attr(
@@ -330,12 +328,11 @@ impl AreaObject {
     {
         let geometry =
             std::mem::replace(&mut self.geometry, BezierPolygon::empty()).transform(&transform);
-        let (pattern_coord, pattern_rotation, _) =
-            crate::utils::transform_position(self.pattern_rotation.coord, &transform);
+        let pattern = LocalTransform::at(self.pattern_rotation.coord, &transform);
 
         self.geometry = geometry;
-        self.pattern_rotation.coord = pattern_coord;
-        self.pattern_rotation.rotation += pattern_rotation;
+        self.pattern_rotation.coord = pattern.position;
+        self.pattern_rotation.rotation = pattern.rotate(self.pattern_rotation.rotation);
     }
 
     /// Try to transform the polygon and pattern orientation.
@@ -349,12 +346,11 @@ impl AreaObject {
         F: Fn(Coord) -> Result<Coord, E>,
     {
         let geometry = self.geometry.clone().try_transform(&transform)?;
-        let (pattern_coord, pattern_rotation, _) =
-            try_transform_position(self.pattern_rotation.coord, &transform)?;
+        let pattern = LocalTransform::try_at(self.pattern_rotation.coord, &transform)?;
 
         self.geometry = geometry;
-        self.pattern_rotation.coord = pattern_coord;
-        self.pattern_rotation.rotation += pattern_rotation;
+        self.pattern_rotation.coord = pattern.position;
+        self.pattern_rotation.rotation = pattern.rotate(self.pattern_rotation.rotation);
         Ok(())
     }
 

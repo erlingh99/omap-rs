@@ -1,20 +1,13 @@
-use std::num::NonZeroU32;
-
-use crate::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
-
+use crate::colors::ColorSet;
+use crate::geo_referencing::{GeoRef, MapTransform};
+use crate::objects::MapObject;
+use crate::parts::{MapPart, MapParts};
+use crate::symbols::{Component, Symbol, SymbolId, SymbolSet};
+use crate::templates::Templates;
+use crate::view::View;
+use crate::{Result, ValidationError};
 use geo_types::Coord;
-
-use crate::{
-    colors::ColorSet,
-    geo_referencing::{GeoRef, MapTransform},
-    objects::MapObject,
-    parts::MapPart,
-    parts::MapParts,
-    symbols::SymbolSet,
-    templates::Templates,
-    view::View,
-    {Result, ValidationError},
-};
+use std::num::NonZeroU32;
 
 /// All objects are in map coordinates i.e given in mm of paper
 /// relative the ref point with positive y towards the magnetic north
@@ -72,6 +65,10 @@ impl Omap {
     }
 
     /// Transforms every object and non-georeferenced template.
+    ///
+    /// Symbols cannot be mirrored. If `transform` mirrors, the direction a point
+    /// symbol faces and that of a fill pattern's rotation are, and text stays
+    /// readable.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(Coord) -> Coord,
@@ -130,20 +127,18 @@ impl Omap {
     /// Drop every reference to a symbol or color that is no longer in its set.
     ///
     /// A dangling symbol reference becomes `None`, which writes as the format's
-    /// `-1`; a dangling color reference becomes
-    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling combined-symbol
-    /// component or mixed-color component is dropped.
+    /// `-1`, also in a public combined-symbol component, which keeps its place;
+    /// a dangling color reference becomes
+    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling mixed-color
+    /// component is dropped.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
     /// references to removed values change. [`Omap::validate`] reports the
     /// references this removes.
     pub fn prune_dangling_references(&mut self) {
-        let live = crate::prune::Live {
-            symbols: self.symbol_set.ids().map(|id| id.0).collect(),
-            colors: self.color_set.ids().map(|id| id.0).collect(),
-        };
+        let live = crate::references::Live::of(&self.color_set, &self.symbol_set);
 
-        use crate::prune::Prune as _;
+        use crate::references::References as _;
         for color in self.color_set.values_mut() {
             color.prune(&live);
         }
@@ -172,16 +167,16 @@ impl Omap {
             let components: Vec<Option<SymbolId>> = match symbol {
                 Symbol::CombinedArea(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => id.map(SymbolId::from),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => id.map(SymbolId::from),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 _ => continue,

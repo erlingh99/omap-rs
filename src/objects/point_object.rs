@@ -1,15 +1,11 @@
+use crate::Result;
+use crate::symbols::PointSymbolId;
+use crate::utils::LocalTransform;
+use geo_types::{Coord, Point};
 use std::collections::HashMap;
 
-use geo_types::{Coord, Point};
-
-use crate::{
-    Result,
-    symbols::PointSymbolId,
-    utils::{transform_position, try_transform_position},
-};
-
 /// A point object placed at a single location on the map.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointObject {
     #[cfg_attr(
@@ -59,9 +55,9 @@ impl PointObject {
     where
         F: Fn(Coord) -> Coord,
     {
-        let (position, rotation, _) = transform_position(self.geometry.0, transform);
-        self.geometry.0 = position;
-        self.rotation += rotation;
+        let local = LocalTransform::at(self.geometry.0, transform);
+        self.geometry.0 = local.position;
+        self.rotation = local.rotate(self.rotation);
     }
 
     /// Try to transform the point position and symbol rotation.
@@ -74,9 +70,9 @@ impl PointObject {
     where
         F: Fn(Coord) -> Result<Coord, E>,
     {
-        let (position, rotation, _) = try_transform_position(self.geometry.0, transform)?;
-        self.geometry.0 = position;
-        self.rotation += rotation;
+        let local = LocalTransform::try_at(self.geometry.0, transform)?;
+        self.geometry.0 = local.position;
+        self.rotation = local.rotate(self.rotation);
         Ok(())
     }
 }

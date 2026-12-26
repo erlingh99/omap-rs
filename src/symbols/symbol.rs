@@ -2,8 +2,8 @@ use super::{
     AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, SymbolKind,
     SymbolSet, TextSymbol,
 };
-
-use crate::{Code, colors::ColorId};
+use crate::Code;
+use crate::colors::ColorId;
 
 /// Common properties shared by all symbol types.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct SymbolCommon {
 }
 
 /// A symbol of any type.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Symbol {
     /// A line symbol.
@@ -113,14 +113,7 @@ impl Symbol {
     /// symbol's public components live in the set rather than in the symbol.
     /// A component no longer in the set contributes no colors.
     pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        match self {
-            Self::Line(symbol) => symbol.colors(),
-            Self::Area(symbol) => symbol.colors(),
-            Self::Point(symbol) => symbol.colors(),
-            Self::Text(symbol) => symbol.colors(),
-            Self::CombinedArea(symbol) => symbol.colors(symbol_set),
-            Self::CombinedLine(symbol) => symbol.colors(symbol_set),
-        }
+        crate::references::colors_through(self, symbol_set)
     }
 
     impl_symbol_getter!(custom_icon -> Option<&str>, |s| s.custom_icon.as_deref());

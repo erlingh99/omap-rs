@@ -1,14 +1,11 @@
+use crate::symbols::TextSymbolId;
+use crate::utils::{LocalTransform, TextMirror};
+use crate::{NonNegativeF64, Result};
+use geo_types::Coord;
 use std::collections::HashMap;
 
-use crate::{
-    NonNegativeF64, Result,
-    symbols::TextSymbolId,
-    utils::{transform_position, try_transform_position},
-};
-use geo_types::Coord;
-
 /// The geometry of a text object, which is either a single anchor or a wrap box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextGeometry {
     /// A single anchor point.
@@ -36,7 +33,7 @@ impl TextGeometry {
 }
 
 /// A rectangular bounding box for wrapped text.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WrapBox {
     /// The anchor (origin) coordinate of the box.
@@ -60,6 +57,17 @@ pub enum HorizontalAlign {
     Right = 2,
 }
 
+impl HorizontalAlign {
+    /// The alignment on the other side of the anchor.
+    fn mirrored(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::HCenter => Self::HCenter,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
 /// Vertical text alignment.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -75,8 +83,20 @@ pub enum VerticalAlign {
     Bottom = 3,
 }
 
+impl VerticalAlign {
+    /// The alignment on the other side of the anchor. Nothing hangs from the
+    /// baseline, so text above it comes to hang from its top.
+    fn mirrored(self) -> Self {
+        match self {
+            Self::Baseline | Self::Bottom => Self::Top,
+            Self::Top => Self::Bottom,
+            Self::VCenter => Self::VCenter,
+        }
+    }
+}
+
 /// A text object placed on the map.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextObject {
     #[cfg_attr(
@@ -133,22 +153,28 @@ impl TextObject {
         self.tags.get_or_insert_with(Box::default)
     }
 
-    /// Transform the text anchor and rotation.
+    /// Turns the text with a transform around its anchor. If mirrored, it stays
+    /// readable, and its alignment changes to keep it on the mirrored side.
+    fn turn(&mut self, local: &LocalTransform) {
+        let (rotation, mirror) = local.rotate_text(self.rotation);
+        self.rotation = rotation;
+        match mirror {
+            Some(TextMirror::Horizontal) => self.h_align = self.h_align.mirrored(),
+            Some(TextMirror::Vertical) => self.v_align = self.v_align.mirrored(),
+            None => (),
+        }
+    }
+
+    /// Transform the text anchor and rotation. If `transform` mirrors, the text
+    /// stays readable and its alignment is mirrored instead.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(Coord) -> Coord,
     {
-        let anchor = match &self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor,
-        };
-        let (anchor, rotation, _) = transform_position(anchor, transform);
-
-        match &mut self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord = anchor,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor = anchor,
-        }
-        self.rotation += rotation;
+        let anchor = self.geometry.anchor_coord_mut();
+        let local = LocalTransform::at(*anchor, transform);
+        *anchor = local.position;
+        self.turn(&local);
     }
 
     /// Try to transform the text anchor and rotation.
@@ -161,17 +187,10 @@ impl TextObject {
     where
         F: Fn(Coord) -> Result<Coord, E>,
     {
-        let anchor = match &self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor,
-        };
-        let (anchor, rotation, _) = try_transform_position(anchor, transform)?;
-
-        match &mut self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord = anchor,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor = anchor,
-        }
-        self.rotation += rotation;
+        let anchor = self.geometry.anchor_coord_mut();
+        let local = LocalTransform::try_at(*anchor, transform)?;
+        *anchor = local.position;
+        self.turn(&local);
         Ok(())
     }
 }

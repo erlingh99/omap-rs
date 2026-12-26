@@ -376,7 +376,7 @@ impl LineSymbol {
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
-    /// [`Symbol::write`] does not reach: private parts of a combined symbol,
+    /// [`Symbol::write`] does not reach: private components of a combined symbol,
     /// and point-symbol elements.
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,

@@ -7,12 +7,9 @@ use crate::{
 };
 
 /// The framing mode for a text symbol.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramingMode {
-    /// No framing.
-    #[default]
-    NoFraming,
     /// An outline framing around each character.
     LineFraming(LineFraming),
     /// A shadow behind the text.
@@ -23,7 +20,6 @@ impl FramingMode {
     /// Get the numeric identifier for this framing mode.
     pub fn id(&self) -> u8 {
         match self {
-            Self::NoFraming => 0,
             Self::LineFraming(_) => 1,
             Self::ShadowFraming(_) => 2,
         }
@@ -31,7 +27,7 @@ impl FramingMode {
 }
 
 /// Line-based framing (halo) around text characters.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineFraming {
     /// Color of the framing line.
@@ -41,7 +37,7 @@ pub struct LineFraming {
 }
 
 /// Shadow framing behind text characters.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ShadowFraming {
     /// Color of the shadow.
@@ -51,7 +47,7 @@ pub struct ShadowFraming {
 }
 
 /// A line drawn below the text (underline).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineBelow {
     /// Color of the line.
@@ -63,7 +59,7 @@ pub struct LineBelow {
 }
 
 /// A text symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextSymbol {
     /// The common symbol fields
@@ -88,7 +84,7 @@ pub struct TextSymbol {
     pub font_size: NonNegativeF64,
     /// Spacing between paragraphs in mm.
     pub paragraph_spacing: f64,
-    /// The framing mode (outline, shadow, or none).
+    /// The framing mode (outline or shadow), or `None` for no framing.
     pub framing_mode: Option<FramingMode>,
 
     /// is the text allowed to be rotated
@@ -184,35 +180,8 @@ impl TextSymbol {
         self
     }
 
+    /// Every color used in this symbol definition.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        if let Some(underline) = &self.line_below
-            && let SymbolColor::Color(id) = &underline.color
-        {
-            colors.push(*id);
-        }
-
-        if let Some(framing) = &self.framing_mode {
-            match framing {
-                FramingMode::NoFraming => (),
-                FramingMode::LineFraming(line_framing) => {
-                    if let SymbolColor::Color(id) = &line_framing.color {
-                        colors.push(*id);
-                    }
-                }
-                FramingMode::ShadowFraming(shadow_framing) => {
-                    if let SymbolColor::Color(id) = &shadow_framing.color {
-                        colors.push(*id);
-                    }
-                }
-            }
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }

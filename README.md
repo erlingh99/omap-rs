@@ -12,7 +12,7 @@ Or you can start from an already existing file with `Omap::open`, and write with
 
 ## Geo-referencing
 With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \
-It is not enabled by default because of the extra dependencies needed (Proj4rs for coordinate projections, WMM for magnetic north calcualtion and Chrono for time as the magnetic north changes over time). Without this feature the georeferencing must be done by hand.
+It is not enabled by default because of the extra dependencies needed (Proj4rs for coordinate projections, WMM for magnetic north calcualtion and Chrono for the date to calculate it for, as the magnetic north changes over time). Without this feature the georeferencing must be done by hand.
 
 **NB!** if you change any field (or the entire thing) in the map's `geo_referencing`-field then all the map objects projected/geographic positions will change as their coordinates are given in mm-of-paper and remain untouched.
 The best practice is to set the map's geo referencing before adding any objects.
@@ -83,6 +83,7 @@ fn main() -> omap::Result<()> {
         proj_center,
         CrsType::Epsg(crs_epsg_code),
         map_center_elevation_meters,
+        omap::chrono::Local::now().date_naive(),
     )
     .expect("the default map initializes at the given projected center");
 

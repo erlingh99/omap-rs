@@ -1,13 +1,15 @@
 use super::{AreaSymbol, LineSymbol};
-use crate::{
-    Code, NonNegativeF64,
-    colors::{ColorId, SymbolColor},
-    objects::{AreaObject, LineObject, PointObject},
-    symbols::SymbolCommon,
-};
+use crate::colors::{ColorId, SymbolColor};
+use crate::objects::{AreaObject, LineObject, PointObject};
+use crate::symbols::SymbolCommon;
+use crate::{Code, NonNegativeF64};
 
-/// An element within a point symbol definition.
-#[derive(Debug, Clone)]
+/// An element within a point symbol definition: a symbol of its own, and an
+/// object drawn with it, in mm from the point symbol's origin.
+///
+/// The object's `symbol` field is not used, as the element's symbol is not in
+/// the symbol set.
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Element {
     /// A nested point sub-symbol with its object.
@@ -48,7 +50,7 @@ impl Element {
 }
 
 /// A point symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointSymbol {
     /// Common symbol properties.
@@ -137,24 +139,8 @@ impl PointSymbol {
         self
     }
 
+    /// Every color used in this symbol definition, its elements' included.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.inner_color {
-            colors.push(*id);
-        }
-        if let SymbolColor::Color(id) = &self.outer_color {
-            colors.push(*id);
-        }
-
-        for element in &self.elements {
-            colors.extend(match element {
-                Element::Point { symbol, object: _ } => symbol.colors(),
-                Element::Line { symbol, object: _ } => symbol.colors(),
-                Element::Area { symbol, object: _ } => symbol.colors(),
-            });
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }

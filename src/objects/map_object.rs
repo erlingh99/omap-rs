@@ -4,7 +4,7 @@ use crate::symbols::SymbolId;
 use std::collections::HashMap;
 
 /// A map object that can be a point, line, area, or text.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MapObject {
     /// A point object.

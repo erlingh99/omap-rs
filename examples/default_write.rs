@@ -24,7 +24,7 @@ use omap::{
     Code, Omap, Standard,
     colors::Color,
     objects::LineObject,
-    symbols::{PublicOrPrivateSymbol, Symbol},
+    symbols::{Component, Symbol},
 };
 
 /// The example reads and saves files, which wasm32-unknown-unknown cannot.
@@ -46,6 +46,7 @@ fn main() -> omap::Result<()> {
             proj_center,
             CrsType::Epsg(crs_epsg_code),
             map_center_elevation_meters,
+            chrono::Local::now().date_naive(),
         )?
     };
     #[cfg(not(feature = "geo_ref"))]
@@ -106,8 +107,8 @@ fn main() -> omap::Result<()> {
             }
         }
         if let Symbol::CombinedLine(s) = symbol {
-            for part in s.components() {
-                if let PublicOrPrivateSymbol::Private(ls) = part {
+            for component in s.components() {
+                if let Component::Private(ls) = component {
                     if let Some(_ss_) = &ls.start_symbol {
                         num += 1;
                     }

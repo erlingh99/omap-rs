@@ -152,7 +152,9 @@ impl Template {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateCommon {
-    /// Whether the template file was open (loaded) when the file was saved.
+    /// Whether the template file was open (loaded) when the file was saved. The
+    /// `.omap` format does not keep the place of a closed one among the others,
+    /// nor on which side of the map it is.
     pub is_open: bool,
     /// The filename without path, e.g. `"map.bmp"`.
     pub name: String,

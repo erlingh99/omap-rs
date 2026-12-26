@@ -46,7 +46,7 @@ impl AreaObject {
         }
         writer.write_event(Event::Start(start))?;
 
-        if !self.tags().is_empty() && symbol_index.is_some() {
+        if !self.tags().is_empty() {
             super::write_tags(writer, self.tags())?;
         }
 

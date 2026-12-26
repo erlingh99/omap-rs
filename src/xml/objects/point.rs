@@ -55,8 +55,7 @@ impl PointObject {
             bs.push_attribute(("rotation", rot.to_string().as_str()));
         }
         writer.write_event(Event::Start(bs))?;
-        // elements are not allowed to have tags
-        if !self.tags().is_empty() && symbol_index.is_some() {
+        if !self.tags().is_empty() {
             super::write_tags(writer, self.tags())?;
         }
         let file_coord = to_file_coords(self.geometry.0)?;

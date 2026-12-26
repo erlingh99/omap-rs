@@ -87,7 +87,12 @@ impl Element {
                         let obj_type = try_get_attr_raw(&e, "type")?.unwrap_or(6_u8);
                         object_data = Some(match obj_type {
                             0 => ElementObjectData::Point(Box::new(PointObject::parse(
-                                reader, None, 0.,
+                                reader,
+                                None,
+                                try_get_attr_raw(&e, "rotation")
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or(0.),
                             )?)),
                             1 => match &symbol_data {
                                 Some(s) => match s {
@@ -214,7 +219,7 @@ impl PointSymbol {
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
-    /// [`Symbol::write`] does not reach: private parts of a combined symbol,
+    /// [`Symbol::write`] does not reach: private components of a combined symbol,
     /// and point-symbol elements.
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
@@ -275,18 +280,51 @@ impl PointSymbol {
 
 #[cfg(test)]
 mod tests {
-    use geo_types::LineString;
-    use quick_xml::Writer;
+    use geo_types::Point;
+    use quick_xml::{Reader, Writer, events::Event};
 
     use super::{Element, PointSymbol, SymbolPosition};
-    use crate::{Code, colors::ColorSet, objects::LineObject, symbols::LineSymbol};
+    use crate::{
+        Code,
+        colors::ColorSet,
+        objects::{BezierPath, LineObject, PointObject},
+        symbols::LineSymbol,
+    };
+
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn an_element_keeps_its_rotation_and_tags() -> TestResult {
+        let mut object = PointObject::new(None, Point::new(1., 2.));
+        object.rotation = 0.5;
+        let _old = object
+            .tags_mut()
+            .insert("key".to_owned(), "a < b".to_owned());
+        let element = Element::Point {
+            symbol: Box::new(
+                PointSymbol::new(Code::default(), "")
+                    .with_inner_color(crate::colors::SymbolColor::RegistrationBlack),
+            ),
+            object: Box::new(object),
+        };
+        let mut writer = Writer::new(Vec::new());
+        element.write(&mut writer, &ColorSet::default())?;
+        let xml = String::from_utf8(writer.into_inner())?;
+
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().expand_empty_elements = true;
+        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        let read = Element::parse_element(&mut reader, &Default::default())?;
+
+        assert_eq!(read, element);
+        Ok(())
+    }
 
     fn empty_line_element() -> Element {
         Element::Line {
             symbol: Box::new(LineSymbol::new(Code::default(), "")),
-            object: Box::new(LineObject::new(None, LineString::new(Vec::new()))),
+            object: Box::new(LineObject::new(None, BezierPath::empty())),
         }
     }
 

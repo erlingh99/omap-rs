@@ -1,11 +1,9 @@
 use super::{PointSymbol, SymbolCommon};
-use crate::{
-    Code, NonNegativeF64,
-    colors::{ColorId, SymbolColor},
-};
+use crate::colors::{ColorId, SymbolColor};
+use crate::{Code, NonNegativeF64};
 
 /// A line symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbol {
     /// Common symbol properties.
@@ -73,7 +71,7 @@ impl LineSymbol {
         &self.common.name
     }
 
-    /// Set the line colour (builder-style).
+    /// Set the line color (builder-style).
     pub fn with_color(mut self, color: SymbolColor) -> Self {
         self.color = color;
         self
@@ -139,50 +137,15 @@ impl LineSymbol {
         self
     }
 
+    /// Every color used in this symbol definition, its borders' and point
+    /// symbols' included.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        if let Some(border) = &self.border {
-            match border {
-                BorderStyle::SymmetricBorder { both } => {
-                    if let SymbolColor::Color(id) = &both.color {
-                        colors.push(*id);
-                    }
-                }
-                BorderStyle::AsymmetricBorder { left, right } => {
-                    if let SymbolColor::Color(id) = &left.color {
-                        colors.push(*id);
-                    }
-                    if let SymbolColor::Color(id) = &right.color {
-                        colors.push(*id);
-                    }
-                }
-            }
-        }
-
-        if let Some(start) = &self.start_symbol {
-            colors.extend(start.colors());
-        }
-        if let Some(dash) = &self.dash_symbol {
-            colors.extend(dash.dash_symbol.colors());
-        }
-        if let Some(mid) = &self.mid_symbol {
-            colors.extend(mid.mid_symbol.colors());
-        }
-        if let Some(end) = &self.end_symbol {
-            colors.extend(end.colors());
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }
 
 /// A dash symbol placed on dashes of a dashed line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DashSymbol {
     /// Whether to suppress the dash symbol at the line ends.
@@ -194,7 +157,7 @@ pub struct DashSymbol {
 }
 
 /// Point symbols placed at regular positions along a line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MidSymbol {
     /// Number of mid symbols per placement spot.
@@ -214,7 +177,7 @@ pub struct MidSymbol {
 }
 
 /// Cap style for line endpoints.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CapStyle {
     /// Flat cap (no extension beyond endpoint).
@@ -229,7 +192,7 @@ pub enum CapStyle {
 }
 
 /// Join style at line vertices.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum JoinStyle {
     /// Bevel join.
@@ -242,7 +205,7 @@ pub enum JoinStyle {
 }
 
 /// Placement of mid symbols relative to the line's dash pattern.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MidSymbolPlacement {
     /// Mid symbols on every dash
@@ -255,7 +218,7 @@ pub enum MidSymbolPlacement {
 }
 
 /// Whether the border is symmetric (same on both sides) or asymmetric.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BorderStyle {
     /// Both sides share the same border definition.
@@ -273,7 +236,7 @@ pub enum BorderStyle {
 }
 
 /// A single border line definition alongside the main line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbolBorder {
     /// Border colour.
@@ -287,7 +250,7 @@ pub struct LineSymbolBorder {
 }
 
 /// Dash parameters for a border line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BorderDash {
     /// Length of each dash in mm.
@@ -297,7 +260,7 @@ pub struct BorderDash {
 }
 
 /// The dash style of a line symbol.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DashStyle {
     /// The line is dashed.
@@ -328,7 +291,7 @@ impl Default for DashStyle {
 }
 
 /// Grouping of dashes in a dash style.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GroupDashes {
     /// Dashes are grouped together.

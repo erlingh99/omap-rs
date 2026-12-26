@@ -1,11 +1,9 @@
 use super::{PointSymbol, SymbolCommon};
-use crate::{
-    Code, NonNegativeF64,
-    colors::{ColorId, SymbolColor},
-};
+use crate::colors::{ColorId, SymbolColor};
+use crate::{Code, NonNegativeF64};
 
 /// A fill pattern applied to an area.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FillPattern {
     /// A pattern of parallel lines.
@@ -45,7 +43,7 @@ pub enum FillPattern {
 }
 
 /// Clipping option for point patterns at area boundaries.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClippingOption {
     /// Clip elements at the boundary.
@@ -60,7 +58,7 @@ pub enum ClippingOption {
 }
 
 /// An area symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaSymbol {
     /// Common symbol properties.
@@ -129,39 +127,8 @@ impl AreaSymbol {
         self
     }
 
+    /// Every color used in this symbol definition, its patterns' included.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        for pattern in &self.patterns {
-            match pattern {
-                FillPattern::LinePattern {
-                    angle: _,
-                    line_spacing: _,
-                    line_offset: _,
-                    line_color,
-                    line_width: _,
-                    rotatable: _,
-                } => {
-                    if let SymbolColor::Color(id) = line_color {
-                        colors.push(*id);
-                    }
-                }
-                FillPattern::PointPattern {
-                    clip_options: _,
-                    angle: _,
-                    line_spacing: _,
-                    line_offset: _,
-                    offset_along_line: _,
-                    point_distance: _,
-                    point,
-                    rotatable: _,
-                } => colors.extend(point.colors()),
-            }
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }

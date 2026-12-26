@@ -11,7 +11,9 @@ mod symbol_set;
 mod text_symbol;
 
 pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern};
-pub use combined_symbol::{CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol};
+pub use combined_symbol::{
+    AreaShape, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component, LineShape, Shape,
+};
 pub(crate) use ids::SymbolKey;
 pub use ids::{
     AreaPathSymbolId, AreaSymbolId, CombinedAreaSymbolId, CombinedLineSymbolId, LinePathSymbolId,
@@ -27,18 +29,8 @@ pub use symbol_ref::SymbolRef;
 pub use symbol_set::SymbolSet;
 pub use text_symbol::{FramingMode, LineBelow, LineFraming, ShadowFraming, TextSymbol};
 
-/// A combined-symbol part that is either a public (shared) reference or a private (embedded) symbol.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum PublicOrPrivateSymbol<W, P> {
-    /// A public (shared) reference to another symbol in the symbol set.
-    Public(W),
-    /// A private (embedded) sub-symbol.
-    Private(P),
-}
-
-/// An area or line symbol used in private parts of area combined symbols
-#[derive(Debug, Clone)]
+/// An area or line symbol used in private components of area combined symbols
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AreaOrLineSymbol {
     /// An area sub-symbol.

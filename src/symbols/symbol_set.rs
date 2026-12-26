@@ -2,12 +2,13 @@ use std::collections::HashSet;
 
 use super::{Symbol, SymbolKey};
 use crate::arena::Arena;
+use crate::references::{Reference, References};
 use crate::{
     Code, Error, Result,
     symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
-        PublicOrPrivateSymbol, SymbolId, SymbolRef, TextSymbol,
+        AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
+        CombinedLineSymbolId, Component, LineShape, LineSymbol, PathSymbolId, PointSymbol,
+        SymbolId, SymbolRef, TextSymbol,
     },
 };
 
@@ -261,6 +262,63 @@ impl SymbolSet {
     }
 }
 
+/// The symbols a value reaches through public combined-symbol components, at
+/// any depth.
+///
+/// Each symbol comes once, however many paths lead to it, so the walk ends
+/// even if the components form a cycle. Components come in order, each before
+/// its own components. A component no longer in the set is
+/// skipped.
+pub(crate) struct Reached<'a> {
+    symbol_set: &'a SymbolSet,
+    pending: Vec<SymbolId>,
+    visited: HashSet<SymbolId>,
+}
+
+impl<'a> Iterator for Reached<'a> {
+    type Item = (SymbolId, &'a Symbol);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(id) = self.pending.pop() {
+            if !self.visited.insert(id) {
+                continue;
+            }
+            let Some(symbol) = self.symbol_set.symbols.get(id.0) else {
+                continue;
+            };
+            push_public_components(symbol, &mut self.pending);
+            return Some((id, symbol));
+        }
+        None
+    }
+}
+
+/// Pushes every symbol `value` names through a public component, the first
+/// one last, as they are taken from the end.
+fn push_public_components(value: &impl References, pending: &mut Vec<SymbolId>) {
+    let start = pending.len();
+    value.references(&mut |reference| {
+        if let Reference::Symbol(id) = reference {
+            pending.push(id);
+        }
+    });
+    pending[start..].reverse();
+}
+
+impl SymbolSet {
+    /// The symbols `value` reaches through public combined-symbol components,
+    /// at any depth. See [`Reached`].
+    pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
+        let mut pending = Vec::new();
+        push_public_components(value, &mut pending);
+        Reached {
+            symbol_set: self,
+            pending,
+            visited: HashSet::new(),
+        }
+    }
+}
+
 impl SymbolSet {
     /// Add a component to a combined area symbol.
     ///
@@ -276,9 +334,9 @@ impl SymbolSet {
     pub fn add_area_component(
         &mut self,
         target: CombinedAreaSymbolId,
-        component: PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>,
+        component: Component<AreaShape>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), *public)
         {
             return Err(Error::CyclicSymbolDefinition);
@@ -299,9 +357,9 @@ impl SymbolSet {
     pub fn add_line_component(
         &mut self,
         target: CombinedLineSymbolId,
-        component: PublicOrPrivateSymbol<LinePathSymbolId, LineSymbol>,
+        component: Component<LineShape>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), (*public).into())
         {
             return Err(Error::CyclicSymbolDefinition);
