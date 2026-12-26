@@ -1,19 +1,13 @@
-//! Reading map parts.
+//! Reading and merging map parts.
 
-#![cfg(feature = "xml")]
-
-use std::num::NonZeroU32;
-
-use omap::Omap;
+use omap::geo_types::Point;
+use omap::objects::{MapObject, PointObject};
 use omap::parts::MapPart;
 
-fn empty_map() -> Omap {
-    Omap::new(NonZeroU32::new(10_000).expect("nonzero"))
-}
-
+#[cfg(feature = "xml")]
 #[test]
 fn parts_after_an_unknown_element_are_read() {
-    let mut map = empty_map();
+    let mut map = omap::Omap::new(omap::Standard::Isom15000.scale_denominator());
     map.parts.push(MapPart::new("Second"));
     let mut bytes = Vec::new();
     omap::xml::write(&map, &mut bytes).expect("writes");
@@ -28,4 +22,23 @@ fn parts_after_an_unknown_element_are_read() {
     let read = omap::xml::read(text.as_bytes()).expect("reads");
 
     assert_eq!(read.parts.len(), 2);
+}
+
+#[test]
+fn a_merged_part_comes_last() {
+    let part = |name, x| {
+        let mut part = MapPart::new(name);
+        part.add_object(PointObject::new(None, Point::new(x, 0.)));
+        part
+    };
+    let mut merged = part("a", 0.);
+
+    merged.merge(part("b", 1.));
+
+    assert_eq!(merged.name, "a");
+    let places = merged.iter_all_objects().map(|object| match object {
+        MapObject::Point(point) => point.geometry.x(),
+        other => panic!("not a point: {other:?}"),
+    });
+    assert_eq!(places.collect::<Vec<_>>(), [0., 1.]);
 }
