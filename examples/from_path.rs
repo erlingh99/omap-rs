@@ -39,7 +39,7 @@ fn main() -> omap::Result<()> {
 
         let mut mean_pos = Coord::zero();
         let mut num_coords = 0;
-        for obj in map.iter_all_objects() {
+        for obj in map.objects.values() {
             match obj {
                 MapObject::Point(object) => {
                     mean_pos = mean_pos + object.geometry.0;
@@ -108,7 +108,7 @@ fn main() -> omap::Result<()> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow())
         .expect("the example map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -120,15 +120,12 @@ fn main() -> omap::Result<()> {
         .tags
         .insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.parts
-        .get_mut(0)
-        .expect("the example map has a first part")
-        .add_object(ls);
+    map.add_object(ls);
 
     let contour_value = map
         .symbol_set
         .find_by_name("Contour value")
-        .and_then(|symbol| symbol.as_text())
+        .and_then(|symbol| symbol.narrow())
         .expect("no text symbol named Contour value");
 
     let ts = TextObject::new(
@@ -136,10 +133,7 @@ fn main() -> omap::Result<()> {
         TextGeometry::SingleAnchor(Coord { x: 0., y: 0. }),
         "This is the middle of the map".to_owned(),
     );
-    map.parts
-        .get_mut(0)
-        .expect("the example map has a first part")
-        .add_object(ts);
+    map.add_object(ts);
 
     println!("Does the map pass validation: {:?}", map.validate());
 
