@@ -5,7 +5,6 @@ use indexmap::IndexMap;
 /// The values by key, in order.
 #[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "Entries<T>"))]
 #[cfg_attr(
     feature = "serde",
     serde(bound(
@@ -79,9 +78,13 @@ impl<T> Arena<T> {
     ///
     /// Panics if `position > self.len()`.
     pub(crate) fn insert(&mut self, position: usize, value: T) -> u32 {
+        // Serialized data can give a next key that is taken.
+        while self.contains(self.next) {
+            self.next = self.next.wrapping_add(1);
+        }
         let id = self.next;
-        self.next += 1;
         let _none = self.values.shift_insert(position, id, value);
+        self.next = id.wrapping_add(1);
         id
     }
 
@@ -124,28 +127,6 @@ impl<T> FromIterator<T> for Arena<T> {
             arena.push(value);
         }
         arena
-    }
-}
-
-/// An [`Arena`] as it is serialized.
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(bound(deserialize = "T: serde::Deserialize<'de>"))]
-struct Entries<T> {
-    next: u32,
-    #[serde(with = "indexmap::map::serde_seq")]
-    values: IndexMap<u32, T>,
-}
-
-#[cfg(feature = "serde")]
-impl<T> From<Entries<T>> for Arena<T> {
-    fn from(Entries { next, values }: Entries<T>) -> Self {
-        let after_all = values.keys().max().map_or(0, |id| id.saturating_add(1));
-        Self {
-            // No key may be given twice, whatever the data says.
-            next: next.max(after_all),
-            values,
-        }
     }
 }
 
@@ -197,5 +178,8 @@ mod tests {
         let mut restored: Arena<String> = serde_json::from_value(json).expect("deserializes");
         assert!(restored.iter().eq(arena.iter()));
         assert_eq!(restored.push("d".to_owned()), 3);
+        restored.next = u32::MAX;
+        assert_eq!(restored.push("e".to_owned()), u32::MAX);
+        assert_eq!(restored.push("f".to_owned()), 4);
     }
 }

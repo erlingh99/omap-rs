@@ -93,8 +93,13 @@ impl GeoRef {
                 "projected_crs" => {
                     (crs_type, projected_ref_point) = parse_projected_crs(reader, element)?;
                 }
-                // In the `<geographic_crs>`.
-                "ref_point_deg" => geographic_ref_point_deg = point(element, "lon", "lat")?,
+                // Older files also have a `<ref_point>` in it, in radians.
+                "geographic_crs" => reader.children("geographic_crs", |_, name, element| {
+                    if name == "ref_point_deg" {
+                        geographic_ref_point_deg = point(element, "lon", "lat")?;
+                    }
+                    Ok(())
+                })?,
                 "ref_point" => {
                     // for some reason in mm and not µm, but y is flipped
                     map_ref_point = point(element, "x", "y")?;
@@ -242,5 +247,14 @@ mod tests {
         let map = read(&format!("{point}<spec>+proj=utm</spec>")).expect("reads");
         assert_eq!(map.crs_type, CrsType::Proj4("+proj=utm".to_owned()));
         assert_eq!(map.projected_ref_point, Coord { x: 1., y: 2. });
+    }
+
+    #[test]
+    fn a_geographic_point_in_radians_is_not_the_point_on_the_map() {
+        let xml = r#"<georeferencing scale="10000"><ref_point x="12.5" y="7"/><geographic_crs><ref_point lat="1.1" lon="0.17"/><ref_point_deg lat="63" lon="10"/></geographic_crs></georeferencing>"#;
+        let (mut reader, start) = XmlReader::open(xml.as_bytes()).expect("opens");
+        let read = GeoRef::parse(&mut reader, &start).expect("reads");
+        assert_eq!(read.map_ref_point, Coord { x: 12.5, y: -7. });
+        assert_eq!(read.geographic_ref_point_deg, Coord { x: 10., y: 63. });
     }
 }

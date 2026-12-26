@@ -185,6 +185,14 @@ pub(in crate::xml) fn coord(element: &BytesStart<'_>, x: &str, y: &str) -> Resul
     }))
 }
 
+/// Like [`coord`], but zero for each of the two that cannot be read.
+pub(in crate::xml) fn coord_or_zero(element: &BytesStart<'_>, x: &str, y: &str) -> Coord {
+    from_file_coords(Coord {
+        x: attr_or(element, x, 0),
+        y: attr_or(element, y, 0),
+    })
+}
+
 /// The color an attribute refers to.
 pub(in crate::xml) fn color(
     element: &BytesStart<'_>,

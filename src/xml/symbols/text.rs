@@ -71,9 +71,10 @@ impl TextSymbol {
                     });
                 }
                 "tab" => {
-                    let position =
-                        NonNegativeF64::from_file_value(parse_text(&reader.text()?, "tab")?);
-                    symbol.custom_tabs.push(position);
+                    if let Ok(position) = parse_text(&reader.text()?, "tab") {
+                        let position = NonNegativeF64::from_file_value(position);
+                        symbol.custom_tabs.push(position);
+                    }
                 }
                 "icon" => symbol.common.custom_icon = attr(element, "src")?,
                 _ => (),

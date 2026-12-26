@@ -64,7 +64,8 @@ impl format::Format for Xml {
 /// The `undo`, `redo` and `print` sections of the file are ignored. So is a
 /// path of a single point, and a line or area object without any other, and the
 /// mark for gaps in a path, which Mapper only uses while it draws. Most
-/// values in the templates or the view that cannot be read get their default.
+/// values of colors, templates and the view that cannot be read get their
+/// default, and an object without a readable symbol has none.
 /// Everything else is kept when written.
 ///
 /// The sections `georeferencing`, `colors`, `symbols` and `parts` are required.
