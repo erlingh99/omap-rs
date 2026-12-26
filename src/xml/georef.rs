@@ -53,7 +53,8 @@ impl GeoRef {
     }
 
     fn write_projected_crs<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        let (id, spec) = projected_crs(&self.crs_type);
+        let (id, parameter) = projected_crs(&self.crs_type);
+        let spec = self.crs_type.proj_string().zip(parameter);
         Tag::new("projected_crs")
             .attr("id", id)
             .content(writer, |writer| {
@@ -156,39 +157,21 @@ fn parse_projected_crs<R: std::io::BufRead>(
     Ok((crs_type, ref_point))
 }
 
-/// The id of a coordinate system, and its PROJ.4 specification and parameter
-/// unless it is local.
-fn projected_crs(crs: &CrsType) -> (&'static str, Option<(String, String)>) {
-    let (id, spec, parameter) = match crs {
-        CrsType::Local => return ("Local", None),
-        CrsType::Epsg(code) => ("EPSG", format!("+init=epsg:{code}"), code.to_string()),
-        CrsType::Proj4(spec) => ("PROJ.4", spec.clone(), spec.clone()),
-        CrsType::GaussKrueger(code) => {
-            let code = u32::from(code.get());
-            let (lon, x) = (3 * code, 500_000 + code * 1_000_000);
-            (
-                "Gauss-Krueger, datum: Potsdam",
-                format!(
-                    "+proj=tmerc +lat_0=0 +lon_0={lon} +k=1.000000 +x_0={x} +y_0=0 +ellps=bessel +datum=potsdam +units=m +no_defs"
-                ),
-                code.to_string(),
-            )
-        }
+/// The name Mapper has for the kind of `crs`, and its parameter.
+fn projected_crs(crs: &CrsType) -> (&'static str, Option<String>) {
+    match crs {
+        CrsType::Local => ("Local", None),
+        CrsType::Epsg(code) => ("EPSG", Some(code.to_string())),
+        CrsType::Proj4(spec) => ("PROJ.4", Some(spec.clone())),
+        CrsType::GaussKrueger(code) => (
+            "Gauss-Krueger, datum: Potsdam",
+            Some(code.get().to_string()),
+        ),
         CrsType::Utm(code) => {
-            let zone = code.get().abs();
-            let (south, hemisphere) = if code.get() < 0 {
-                (" +south", 'S')
-            } else {
-                ("", 'N')
-            };
-            (
-                "UTM",
-                format!("+proj=utm +datum=WGS84 +zone={zone}{south}"),
-                format!("{zone} {hemisphere}"),
-            )
+            let hemisphere = if code.get() < 0 { 'S' } else { 'N' };
+            ("UTM", Some(format!("{} {hemisphere}", code.get().abs())))
         }
-    };
-    (id, Some((spec, parameter)))
+    }
 }
 
 #[cfg(test)]

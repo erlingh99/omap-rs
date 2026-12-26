@@ -117,8 +117,15 @@ impl Symbol {
             Self::Point(symbol) => symbol.write_body(writer, color_set),
             Self::Text(symbol) => symbol.write_body(writer, color_set),
             Self::Rectangle(symbol) => outline(symbol).write_body(writer, color_set),
-            Self::CombinedArea(symbol) => symbol.write_body(writer, symbol_set, color_set),
-            Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, color_set),
+            Self::CombinedArea(symbol) => {
+                symbol.write_body(writer, symbol_set, |part, writer| match part {
+                    AreaOrLineSymbol::Area(part) => part.write(writer, color_set),
+                    AreaOrLineSymbol::Line(part) => part.write(writer, color_set),
+                })
+            }
+            Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, |part, writer| {
+                part.write(writer, color_set)
+            }),
         };
         self.common().write(writer, self.kind(), Some(index), body)
     }
