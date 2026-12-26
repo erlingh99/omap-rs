@@ -87,7 +87,10 @@ impl Templates {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bs) => match bs.local_name().as_ref() {
                     "template" => {
-                        templates.push(Template::parse(reader, &bs)?);
+                        templates.push(TemplateEntry {
+                            template: Template::parse(reader, &bs)?,
+                            visibility: TemplateVisibility::default(),
+                        });
                     }
                     "defaults" => {
                         defaults = TemplateDefaults::parse_attrs(&bs);
@@ -102,17 +105,10 @@ impl Templates {
             }
         }
 
-        let entries: Vec<_> = templates
-            .into_iter()
-            .map(|t| TemplateEntry {
-                template: t,
-                visibility: TemplateVisibility::default(),
-            })
-            .collect();
-
+        let in_front = templates.split_off(first_in_front.min(templates.len()));
         Ok(Self {
-            first_in_front: first_in_front.min(entries.len()),
-            entries,
+            behind: templates,
+            in_front,
             defaults,
         })
     }
@@ -127,19 +123,16 @@ impl Templates {
         writer: &mut Writer<W>,
     ) -> Result<Vec<TemplateVisibility>> {
         let is_open = |entry: &&TemplateEntry| entry.template.common().is_open;
-        let open_behind = self
-            .iter()
-            .take(self.first_in_front)
-            .filter(is_open)
-            .count();
+        let count = self.behind.len() + self.in_front.len();
+        let open_behind = self.behind.iter().filter(is_open).count();
         writer.write_event(Event::Start(BytesStart::new("templates").with_attributes(
             [
-                ("count", self.len().to_string().as_str()),
+                ("count", count.to_string().as_str()),
                 ("first_front_template", open_behind.to_string().as_str()),
             ],
         )))?;
         writer.get_mut().write_all(b"\n")?;
-        let mut visibilities = Vec::with_capacity(self.len());
+        let mut visibilities = Vec::with_capacity(count);
         let closed = self.iter().filter(|entry| !is_open(entry));
         for entry in self.iter().filter(is_open).chain(closed) {
             visibilities.push(entry.write(writer)?);

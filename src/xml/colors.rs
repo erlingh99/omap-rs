@@ -12,7 +12,7 @@ use crate::colors::{
 use crate::utils::UnitF64;
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
-use crate::xml::units::decimal;
+use crate::xml::units::rounded;
 use crate::xml::{Error, Result, Section};
 
 /// The colors read from a file, in the order of the file. Symbols refer to a
@@ -353,10 +353,10 @@ impl SpotColor {
         writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
             ("priority", priority.to_string().as_str()),
             ("name", self.name.as_str()),
-            ("c", decimal(cmyk.c.get(), 6).as_str()),
-            ("m", decimal(cmyk.m.get(), 6).as_str()),
-            ("y", decimal(cmyk.y.get(), 6).as_str()),
-            ("k", decimal(cmyk.k.get(), 6).as_str()),
+            ("c", rounded(cmyk.c.get(), 6).to_string().as_str()),
+            ("m", rounded(cmyk.m.get(), 6).to_string().as_str()),
+            ("y", rounded(cmyk.y.get(), 6).to_string().as_str()),
+            ("k", rounded(cmyk.k.get(), 6).to_string().as_str()),
             ("opacity", self.opacity.get().to_string().as_str()),
         ])))?;
         writer.write_event(Event::Start(
@@ -399,10 +399,10 @@ impl MixedColor {
         writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
             ("priority", priority.to_string().as_str()),
             ("name", self.name.as_str()),
-            ("c", decimal(cmyk.c.get(), 6).as_str()),
-            ("m", decimal(cmyk.m.get(), 6).as_str()),
-            ("y", decimal(cmyk.y.get(), 6).as_str()),
-            ("k", decimal(cmyk.k.get(), 6).as_str()),
+            ("c", rounded(cmyk.c.get(), 6).to_string().as_str()),
+            ("m", rounded(cmyk.m.get(), 6).to_string().as_str()),
+            ("y", rounded(cmyk.y.get(), 6).to_string().as_str()),
+            ("k", rounded(cmyk.k.get(), 6).to_string().as_str()),
             ("opacity", self.opacity.get().to_string().as_str()),
         ])))?;
         let components: Vec<_> = self
@@ -423,7 +423,7 @@ impl MixedColor {
             for (factor, priority) in components {
                 writer.write_event(Event::Empty(BytesStart::new("component").with_attributes(
                     [
-                        ("factor", decimal(factor.get(), 6).as_str()),
+                        ("factor", rounded(factor.get(), 6).to_string().as_str()),
                         ("spotcolor", priority.to_string().as_str()),
                     ],
                 )))?;
@@ -444,6 +444,15 @@ impl SymbolColor {
         match index {
             -900 => Self::RegistrationBlack,
             _ => colors.get(index).map_or(Self::NoColor, Self::Color),
+        }
+    }
+
+    /// The number that the file has for this color.
+    pub(in crate::xml) fn to_index(self, colors: &ColorSet) -> i32 {
+        match self {
+            Self::Color(id) => colors.priority_of(id).map_or(-1, |place| place as i32),
+            Self::RegistrationBlack => -900,
+            Self::NoColor => -1,
         }
     }
 }
@@ -496,9 +505,9 @@ fn write_sides<W: std::io::Write>(
     };
     writer.write_event(Event::Empty(BytesStart::new("rgb").with_attributes([
         ("method", rgb_method),
-        ("r", decimal(rgb_value.r.get(), 6).as_str()),
-        ("g", decimal(rgb_value.g.get(), 6).as_str()),
-        ("b", decimal(rgb_value.b.get(), 6).as_str()),
+        ("r", rounded(rgb_value.r.get(), 6).to_string().as_str()),
+        ("g", rounded(rgb_value.g.get(), 6).to_string().as_str()),
+        ("b", rounded(rgb_value.b.get(), 6).to_string().as_str()),
     ])))?;
     Ok(())
 }

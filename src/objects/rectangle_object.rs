@@ -1,6 +1,8 @@
 use geo_types::Coord;
 
-use crate::{NonNegativeF64, Result, objects::ObjectExtras, symbols::RectangleSymbolId};
+use crate::{
+    NonNegativeF64, Result, Transformable, objects::ObjectExtras, symbols::RectangleSymbolId,
+};
 
 /// A rectangle placed on the map.
 ///
@@ -13,7 +15,8 @@ pub struct RectangleObject {
         feature = "serde",
         serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) extras: ObjectExtras,
+    /// The tags of the object, and what else few objects have.
+    pub extras: ObjectExtras,
     /// The rectangle symbol used to render this object.
     pub symbol: Option<RectangleSymbolId>,
     /// The bottom left, bottom right, top right and top left corners, as the
@@ -54,53 +57,29 @@ impl RectangleObject {
         }
     }
 
-    extras_accessors!();
-
     /// The rotation in radians, by the bottom side.
     pub fn rotation(&self) -> f64 {
         let [bottom_left, bottom_right, ..] = self.corners;
         let side = bottom_right - bottom_left;
         side.y.atan2(side.x)
     }
+}
 
-    /// Transform the corners. If `transform` mirrors, the text in the rectangle
-    /// stays readable.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        match self.try_transform(|coord| Ok::<_, std::convert::Infallible>(transform(coord))) {
-            Ok(()) => (),
-            Err(never) => match never {},
-        }
-    }
-
-    /// Try to transform the corners.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced by `transform`. The object is unchanged on
-    /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
+impl Transformable for RectangleObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
         let before = self.corners;
-        let [a, b, c, d] = before;
-        let moved = [transform(a)?, transform(b)?, transform(c)?, transform(d)?];
-        self.corners = if turns_left(before) == turns_left(moved) {
-            moved
-        } else {
+        self.corners.try_transform(transform)?;
+        if turns_left(before) != turns_left(self.corners) {
             // Mirrored. Exchange left and right, or if the text would be upside
             // down then, top and bottom.
-            let [a, b, c, d] = moved;
+            let [a, b, c, d] = self.corners;
             let is_turned = (before[1].x - before[0].x) * (a.x - b.x) < 0.;
-            if is_turned {
+            self.corners = if is_turned {
                 [d, c, b, a]
             } else {
                 [b, a, d, c]
-            }
-        };
+            };
+        }
         Ok(())
     }
 }
@@ -113,6 +92,7 @@ fn turns_left([a, b, _, d]: [Coord; 4]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::Transformable as _;
     use geo_types::{Coord, coord};
 
     use super::RectangleObject;

@@ -1,8 +1,8 @@
 use crate::{
-    NonNegativeF64, Result, Transformable as _,
+    NonNegativeF64, Transformable,
     objects::{BezierPath, BezierSegment, ObjectExtras},
     symbols::TextSymbolId,
-    utils::{LocalTransform, TextMirror},
+    utils::LocalTransform,
 };
 use geo_types::Coord;
 
@@ -121,7 +121,8 @@ pub struct TextObject {
         feature = "serde",
         serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) extras: ObjectExtras,
+    /// The tags of the object, and what else few objects have.
+    pub extras: ObjectExtras,
     /// Weak reference to the text symbol used to render this object.
     pub symbol: Option<TextSymbolId>,
     /// Where the object is, in mm of paper.
@@ -154,42 +155,33 @@ impl TextObject {
         }
     }
 
-    extras_accessors!();
-
-    /// Turns the text with a transform around its anchor. If mirrored, it stays
-    /// readable, and its alignment changes to keep it on the mirrored side.
+    /// Turns the text with a transform around its anchor. If mirrored, it runs
+    /// along the mirrored line, but not upside down if it was not before, and its
+    /// alignment changes to keep it on the mirrored side.
     fn turn(&mut self, local: &LocalTransform) {
-        let (rotation, mirror) = local.rotate_text(self.rotation);
-        self.rotation = rotation;
-        match mirror {
-            Some(TextMirror::Horizontal) => self.h_align = self.h_align.mirrored(),
-            Some(TextMirror::Vertical) => self.v_align = self.v_align.mirrored(),
-            None => (),
+        let before = self.rotation;
+        self.rotation = local.rotate(before);
+        if !local.is_mirrored() {
+            return;
+        }
+        // Which way is up: by the sine if the text is vertical, so that its
+        // cosine is only a rounding error.
+        let is_turned = if before.cos().abs() > 1e-9 {
+            self.rotation.cos() * before.cos() < 0.
+        } else {
+            self.rotation.sin() * before.sin() < 0.
+        };
+        if is_turned {
+            self.rotation += std::f64::consts::PI;
+            self.v_align = self.v_align.mirrored();
+        } else {
+            self.h_align = self.h_align.mirrored();
         }
     }
+}
 
-    /// Transform the text anchor and rotation. If `transform` mirrors, the text
-    /// stays readable and its alignment is mirrored instead.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        match self.try_transform(|coord| Ok::<_, std::convert::Infallible>(transform(coord))) {
-            Ok(()) => (),
-            Err(never) => match never {},
-        }
-    }
-
-    /// Try to transform the text anchor and rotation.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced by `transform`. The object is unchanged on
-    /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
+impl Transformable for TextObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
         match &mut self.geometry {
             TextGeometry::SingleAnchor(anchor) | TextGeometry::WrapBox(WrapBox { anchor, .. }) => {
                 let local = LocalTransform::try_at(*anchor, transform)?;
@@ -202,7 +194,7 @@ impl TextObject {
                     return Ok(());
                 };
                 let local = LocalTransform::try_at(start, &transform)?;
-                **path = (**path).clone().try_transform(transform)?;
+                path.try_transform(transform)?;
                 // The text still runs from start to end, with its other side to
                 // the path.
                 if local.is_mirrored() {

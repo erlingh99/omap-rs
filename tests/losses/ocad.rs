@@ -8,7 +8,7 @@ use omap::objects::{
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
-    FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LineShape, LineSymbol,
+    FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId, LineSymbol,
     LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, RectangleGrid,
     RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
 };
@@ -401,8 +401,6 @@ fn hatch(color: SymbolColor, line_offset: f64, angle: f64) -> FillPattern {
         angle,
         line_spacing: mm(1.),
         line_offset: mm(line_offset),
-        offset_along_line: mm(0.),
-        clip_options: ClippingOption::default(),
         line_color: color,
         line_width: mm(0.1),
         rotatable: true,
@@ -912,7 +910,8 @@ fn box_text_that_moves_to_the_top_is_reported() {
 fn tags_are_reported() {
     let mut point = PointObject::new(None, Point::new(0., 0.));
     point
-        .tags_mut()
+        .extras
+        .tags
         .insert("name".to_owned(), "hill".to_owned());
     assert_warns(&object_warnings(map().0, point), &["object tags"]);
 }
@@ -964,7 +963,7 @@ fn what_templates_lose_is_reported() {
         }),
     };
     let mut map = empty_map();
-    map.templates.add_in_front(TemplateEntry {
+    map.templates.in_front.push(TemplateEntry {
         template: Template::Image(ImageTemplate {
             common,
             crs_spec: None,
@@ -981,14 +980,14 @@ fn imported_objects_keep_their_layer() {
     let mut map = map().0;
     for layer in layers {
         let mut point = PointObject::new(None, Point::new(0., 0.));
-        point.set_layer(layer.map(str::to_owned));
+        point.extras.layer = layer.map(str::to_owned);
         add(&mut map, point);
     }
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let read: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.layer())
+        .map(|object| object.extras().layer.as_deref())
         .collect();
     assert_eq!(read, layers);
 }
@@ -998,14 +997,14 @@ fn a_hidden_object_stays_hidden() {
     let mut map = map().0;
     for is_hidden in [true, false] {
         let mut point = PointObject::new(None, Point::new(0., 0.));
-        point.set_hidden(is_hidden);
+        point.extras.is_hidden = is_hidden;
         add(&mut map, point);
     }
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let hidden: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.is_hidden())
+        .map(|object| object.extras().is_hidden)
         .collect();
     assert_eq!(hidden, [true, false]);
 }
@@ -1329,7 +1328,7 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
 fn nested_combined_symbols_are_written_once_per_different_part() {
     let mut map = empty_map();
     let symbols = &mut map.symbol_set;
-    let mut combine = |parts: Vec<Component<LineShape>>| {
+    let mut combine = |parts: Vec<Component<LinePathSymbolId, LineSymbol>>| {
         let combined = CombinedLineSymbol::new(Code::new(101, 0, 0), "nested");
         let id = symbols.add_combined_line_symbol(combined);
         for part in parts {
@@ -1412,8 +1411,6 @@ fn what_ocad_has_no_place_for_is_reported_once() {
             angle: 0.,
             line_spacing: one,
             line_offset: mm(0.),
-            offset_along_line: mm(0.),
-            clip_options: ClippingOption::default(),
             line_color: black,
             line_width: one,
             rotatable: false,

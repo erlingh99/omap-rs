@@ -1,5 +1,6 @@
-use super::{AreaObject, LineObject, PointObject, RectangleObject, Tags, TextObject};
-use crate::{Result, symbols::SymbolId};
+use super::{AreaObject, LineObject, ObjectExtras, PointObject, RectangleObject, TextObject};
+use crate::{Result, Transformable, symbols::SymbolId};
+use geo_types::Coord;
 
 /// A map object that can be a point, line, area, text or rectangle.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,8 +19,7 @@ pub enum MapObject {
 }
 
 impl MapObject {
-    /// The symbol this object is rendered with, or `None` for the format's
-    /// unknown-symbol sentinel.
+    /// The symbol this object is rendered with, if it has one.
     pub fn symbol(&self) -> Option<SymbolId> {
         match self {
             Self::Point(object) => object.symbol.map(Into::into),
@@ -30,100 +30,31 @@ impl MapObject {
         }
     }
 
-    /// Get the tags of the object
-    pub fn tags(&self) -> &Tags {
+    /// The tags of the object, and what else few objects have.
+    pub fn extras(&self) -> &ObjectExtras {
         match self {
-            Self::Point(o) => o.tags(),
-            Self::Line(o) => o.tags(),
-            Self::Area(o) => o.tags(),
-            Self::Text(o) => o.tags(),
-            Self::Rectangle(o) => o.tags(),
+            Self::Point(object) => &object.extras,
+            Self::Line(object) => &object.extras,
+            Self::Area(object) => &object.extras,
+            Self::Text(object) => &object.extras,
+            Self::Rectangle(object) => &object.extras,
         }
     }
 
-    /// Get mutable tags of the object
-    pub fn tags_mut(&mut self) -> &mut Tags {
+    /// The tags of the object, and what else few objects have, to change.
+    pub fn extras_mut(&mut self) -> &mut ObjectExtras {
         match self {
-            Self::Point(o) => o.tags_mut(),
-            Self::Line(o) => o.tags_mut(),
-            Self::Area(o) => o.tags_mut(),
-            Self::Text(o) => o.tags_mut(),
-            Self::Rectangle(o) => o.tags_mut(),
+            Self::Point(object) => &mut object.extras,
+            Self::Line(object) => &mut object.extras,
+            Self::Area(object) => &mut object.extras,
+            Self::Text(object) => &mut object.extras,
+            Self::Rectangle(object) => &mut object.extras,
         }
     }
+}
 
-    /// Whether this object is hidden, whatever its symbol. An object is also
-    /// not drawn if its symbol is hidden, which this does not tell.
-    pub fn is_hidden(&self) -> bool {
-        match self {
-            Self::Point(o) => o.is_hidden(),
-            Self::Line(o) => o.is_hidden(),
-            Self::Area(o) => o.is_hidden(),
-            Self::Text(o) => o.is_hidden(),
-            Self::Rectangle(o) => o.is_hidden(),
-        }
-    }
-
-    /// Hides this object, or shows it again.
-    pub fn set_hidden(&mut self, is_hidden: bool) {
-        match self {
-            Self::Point(o) => o.set_hidden(is_hidden),
-            Self::Line(o) => o.set_hidden(is_hidden),
-            Self::Area(o) => o.set_hidden(is_hidden),
-            Self::Text(o) => o.set_hidden(is_hidden),
-            Self::Rectangle(o) => o.set_hidden(is_hidden),
-        }
-    }
-
-    /// The name of the layer the object was on in the file it was imported from,
-    /// such as a DXF file. OCAD keeps it.
-    pub fn layer(&self) -> Option<&str> {
-        match self {
-            Self::Point(o) => o.layer(),
-            Self::Line(o) => o.layer(),
-            Self::Area(o) => o.layer(),
-            Self::Text(o) => o.layer(),
-            Self::Rectangle(o) => o.layer(),
-        }
-    }
-
-    /// Sets the layer the object was imported from.
-    pub fn set_layer(&mut self, layer: Option<String>) {
-        match self {
-            Self::Point(o) => o.set_layer(layer),
-            Self::Line(o) => o.set_layer(layer),
-            Self::Area(o) => o.set_layer(layer),
-            Self::Text(o) => o.set_layer(layer),
-            Self::Rectangle(o) => o.set_layer(layer),
-        }
-    }
-
-    /// Transform this object, preserving Bézier control points for line and
-    /// area objects.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(geo_types::Coord) -> geo_types::Coord,
-    {
-        match self {
-            Self::Point(object) => object.transform(transform),
-            Self::Line(object) => object.transform(transform),
-            Self::Area(object) => object.transform(transform),
-            Self::Text(object) => object.transform(transform),
-            Self::Rectangle(object) => object.transform(transform),
-        }
-    }
-
-    /// Try to transform this object, preserving Bézier control points for line
-    /// and area objects.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced while transforming the object. The object is
-    /// unchanged on failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
-    {
+impl Transformable for MapObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
         match self {
             Self::Point(object) => object.try_transform(transform),
             Self::Line(object) => object.try_transform(transform),
@@ -166,6 +97,7 @@ impl From<RectangleObject> for MapObject {
 
 #[cfg(test)]
 mod tests {
+    use crate::Transformable as _;
     use std::f64::consts::FRAC_PI_2;
 
     use geo_types::{LineString, Point, Polygon, coord};

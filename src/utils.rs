@@ -1,14 +1,11 @@
-use std::{convert::Infallible, f64::consts::PI, str::FromStr};
+use std::{f64::consts::PI, str::FromStr};
 
 use geo_types::Coord;
 
 use crate::{Error, Result};
 
 /// A symbol code of the form `A.B.C`, where `C` and `B` can be left out.
-///
-/// `101` and `101.0` are equal, but each is displayed and written as it was
-/// parsed. The default is the empty code, which equals `0`.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Code {
     /// Major version / code component.
@@ -17,9 +14,6 @@ pub struct Code {
     pub minor: u16,
     /// Patch version / code component.
     pub patch: u16,
-    /// How many components to display, even if zero.
-    #[cfg_attr(feature = "serde", serde(default))]
-    components: u8,
 }
 
 impl Code {
@@ -29,72 +23,28 @@ impl Code {
             major,
             minor,
             patch,
-            components: 1,
         }
-    }
-
-    /// What codes are compared by.
-    fn key(self) -> (u16, u16, u16) {
-        (self.major, self.minor, self.patch)
-    }
-}
-
-impl PartialEq for Code {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Eq for Code {}
-
-impl std::hash::Hash for Code {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.key().hash(state);
-    }
-}
-
-impl PartialOrd for Code {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Code {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.key().cmp(&other.key())
     }
 }
 
 impl FromStr for Code {
     type Err = Error;
     fn from_str(value: &str) -> Result<Self> {
-        let mut code = Self::default();
-        if value.is_empty() {
-            return Ok(code);
-        }
         let mut numbers = [0; 3];
         for (index, part) in value.split('.').enumerate() {
             *numbers.get_mut(index).ok_or(Error::BadCode)? = part.parse()?;
-            code.components += 1;
         }
-        [code.major, code.minor, code.patch] = numbers;
-        Ok(code)
+        let [major, minor, patch] = numbers;
+        Ok(Self::new(major, minor, patch))
     }
 }
 
 impl std::fmt::Display for Code {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let needed = match self.key() {
-            (0, 0, 0) => 0,
-            (_, 0, 0) => 1,
-            (_, _, 0) => 2,
-            _ => 3,
-        };
-        match self.components.max(needed) {
-            0 => Ok(()),
-            1 => write!(f, "{}", self.major),
-            2 => write!(f, "{}.{}", self.major, self.minor),
-            _ => write!(f, "{}.{}.{}", self.major, self.minor, self.patch),
+        match (self.minor, self.patch) {
+            (0, 0) => write!(f, "{}", self.major),
+            (minor, 0) => write!(f, "{}.{minor}", self.major),
+            (minor, patch) => write!(f, "{}.{minor}.{patch}", self.major),
         }
     }
 }
@@ -223,16 +173,6 @@ impl TryFrom<f64> for NonNegativeF64 {
     }
 }
 
-/// How a mirrored text lies around its anchor compared to before, seen along
-/// the text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextMirror {
-    /// What was left of the anchor is right of it.
-    Horizontal,
-    /// What was above the anchor is below it.
-    Vertical,
-}
-
 /// A transformed position, and what the transform does around it.
 pub(crate) struct LocalTransform {
     pub(crate) position: Coord,
@@ -259,50 +199,16 @@ impl LocalTransform {
         }
     }
 
-    /// The rotation of a text, from its rotation before, and which way it is
-    /// mirrored. If mirrored, it runs along the mirrored line, but not upside
-    /// down if it was not before. A vertical text keeps its direction.
-    pub(crate) fn rotate_text(&self, rotation: f64) -> (f64, Option<TextMirror>) {
-        let rotated = self.rotate(rotation);
-        if !self.is_mirrored() {
-            return (rotated, None);
-        }
-        // Which way is up: by the sine if the text is vertical, so that its
-        // cosine is only a rounding error.
-        let is_turned = if rotation.cos().abs() > 1e-9 {
-            rotated.cos() * rotation.cos() < 0.
-        } else {
-            rotated.sin() * rotation.sin() < 0.
-        };
-        if is_turned {
-            (rotated + PI, Some(TextMirror::Vertical))
-        } else {
-            (rotated, Some(TextMirror::Horizontal))
-        }
-    }
-
     /// Transform `position` and estimate the transform around it.
-    pub(crate) fn at<F>(position: Coord, transform: F) -> Self
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        match Self::try_at(position, |coord| Ok::<_, Infallible>(transform(coord))) {
-            Ok(transformed) => transformed,
-            Err(never) => match never {},
-        }
-    }
-
-    /// Try to transform `position` and estimate the transform around it.
     pub(crate) fn try_at<E, F>(position: Coord, transform: F) -> Result<Self, E>
     where
         F: Fn(Coord) -> Result<Coord, E>,
     {
-        const D: f64 = 1.;
         let delta = |half: Coord| -> Result<Coord, E> {
-            Ok((transform(position + half)? - transform(position - half)?) / D)
+            Ok(transform(position + half)? - transform(position - half)?)
         };
-        let x_axis = delta(Coord { x: D / 2., y: 0. })?;
-        let y_axis = delta(Coord { x: 0., y: D / 2. })?;
+        let x_axis = delta(Coord { x: 0.5, y: 0. })?;
+        let y_axis = delta(Coord { x: 0., y: 0.5 })?;
         Ok(Self {
             position: transform(position)?,
             x_axis,
@@ -316,15 +222,16 @@ mod tests {
     use super::Code;
 
     #[test]
-    fn a_code_is_displayed_as_parsed_but_compares_by_its_numbers() {
-        for text in ["", "0", "101", "101.0", "101.2", "101.0.0", "101.0.3"] {
+    fn a_code_is_parsed_and_displayed_without_trailing_zeros() {
+        for (text, displayed) in [
+            ("101", "101"),
+            ("101.0", "101"),
+            ("101.2", "101.2"),
+            ("101.0.3", "101.0.3"),
+        ] {
             let code: Code = text.parse().expect("is a code");
-            assert_eq!(code.to_string(), text);
+            assert_eq!(code.to_string(), displayed);
         }
-        let parse = |text: &str| text.parse::<Code>().expect("is a code");
-        assert_eq!(parse("101.0"), Code::new(101, 0, 0));
-        assert_eq!(Code::new(101, 0, 0).to_string(), "101");
-        assert!(parse("101.0") < parse("101.1"));
         assert!("1.2.3.4".parse::<Code>().is_err());
         assert!("101.".parse::<Code>().is_err());
     }

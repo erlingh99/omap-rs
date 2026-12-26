@@ -5,44 +5,49 @@
 use omap::geo_types::LineString;
 use omap::objects::{LineObject, MapObject};
 use omap::symbols::{
-    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component, LineSymbol, Symbol, SymbolId,
-    SymbolKind,
+    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component, LineSymbol, Symbol, SymbolKind,
 };
 use omap::{Code, Omap, xml};
 
+/// The file does not say which kind it is, so what it is made of decides.
 #[test]
-fn a_combined_symbol_reads_back_with_its_kind() {
+fn a_combined_symbol_is_a_line_only_if_it_is_made_of_lines() {
+    use SymbolKind::{Area, CombinedArea, CombinedLine, Line};
+    // The components of each combined symbol, by index. `None` was removed.
+    let combined: [(&[Option<usize>], SymbolKind); 7] = [
+        (&[Some(0)], CombinedLine),
+        (&[Some(2)], CombinedLine),
+        (&[Some(1)], CombinedArea),
+        (&[Some(0), Some(4)], CombinedArea),
+        (&[], CombinedArea),
+        (&[None], CombinedArea),
+        (&[Some(0), None], CombinedLine),
+    ];
     let mut map = Omap::new(omap::Standard::Isom15000.scale_denominator());
     let symbols = &mut map.symbol_set;
-    let line = symbols.add_line_symbol(LineSymbol::new(Code::new(101, 0, 0), "line"));
-    let combined =
-        symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(102, 0, 0), "combined"));
-    symbols
-        .add_line_component(combined, Component::Public(Some(line.into())))
-        .expect("is no cycle");
-    let _empty =
-        symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::new(104, 0, 0), "empty"));
-    let area = symbols.add_area_symbol(AreaSymbol::new(Code::new(105, 0, 0), "area"));
-    let removed =
-        symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::new(106, 0, 0), "removed"));
-    symbols
-        .add_area_component(removed, Component::Public(Some(area.into())))
-        .expect("is no cycle");
-    let _removed = symbols.remove(SymbolId::from(area));
+    symbols.add_line_symbol(LineSymbol::new(Code::default(), "line"));
+    symbols.add_area_symbol(AreaSymbol::new(Code::default(), "area"));
+    for (components, _) in combined {
+        let id =
+            symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::default(), "combined"));
+        for component in components {
+            let component = component.map(|index| {
+                let component = symbols.find_at(index).expect("is there");
+                component.as_path().expect("is a path symbol")
+            });
+            symbols
+                .add_area_component(id, Component::Public(component))
+                .expect("is no cycle");
+        }
+    }
     let mut bytes = Vec::new();
     xml::write(&map, &mut bytes).expect("writes");
 
     let read = xml::read(bytes.as_slice()).expect("reads");
 
-    let kind = |name| {
-        read.symbol_set
-            .find_by_name(name)
-            .expect("read back")
-            .kind()
-    };
-    assert_eq!(kind("combined"), SymbolKind::CombinedLine, "made of a line");
-    assert_eq!(kind("empty"), SymbolKind::CombinedArea, "as it was written");
-    assert_eq!(kind("removed"), SymbolKind::CombinedArea, "nothing left");
+    let kinds: Vec<_> = read.symbol_set.values().map(Symbol::kind).collect();
+    let expected = combined.map(|(_, kind)| kind);
+    assert_eq!(kinds, [&[Line, Area], expected.as_slice()].concat());
 }
 
 /// An empty component says nothing about what the others make.

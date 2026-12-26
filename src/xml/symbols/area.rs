@@ -72,8 +72,6 @@ impl FillPattern {
                     angle,
                     line_spacing,
                     line_offset,
-                    offset_along_line,
-                    clip_options,
                     line_color,
                     line_width,
                     rotatable,
@@ -124,17 +122,12 @@ impl FillPattern {
                 angle,
                 line_spacing,
                 line_offset,
-                offset_along_line,
-                clip_options,
                 line_color,
                 line_width,
                 rotatable,
             } => {
                 let mut bs = BytesStart::new("pattern")
                     .with_attributes([("type", "1"), ("angle", angle.to_string().as_str())]);
-                if *clip_options as u8 > 0 {
-                    bs.push_attribute(("no_clipping", (*clip_options as u8).to_string().as_str()));
-                }
                 if *rotatable {
                     bs.push_attribute(("rotatable", "true"));
                 }
@@ -146,11 +139,8 @@ impl FillPattern {
                     "line_offset",
                     line_offset.to_file_value()?.to_string().as_str(),
                 ));
-                bs.push_attribute((
-                    "offset_along_line",
-                    offset_along_line.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute(("color", line_color.priority(color_set).to_string().as_str()));
+                bs.push_attribute(("offset_along_line", "0"));
+                bs.push_attribute(("color", line_color.to_index(color_set).to_string().as_str()));
                 bs.push_attribute((
                     "line_width",
                     line_width.to_file_value()?.to_string().as_str(),
@@ -277,7 +267,7 @@ impl AreaSymbol {
         let mut bs = BytesStart::new("area_symbol");
         bs.push_attribute((
             "inner_color",
-            self.color.priority(color_set).to_string().as_str(),
+            self.color.to_index(color_set).to_string().as_str(),
         ));
         bs.push_attribute((
             "min_area",

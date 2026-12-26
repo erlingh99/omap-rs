@@ -1,8 +1,10 @@
+use crate::Transformable as _;
 use crate::colors::ColorSet;
 use crate::geo_referencing::{GeoRef, MapTransform};
 use crate::objects::MapObject;
 use crate::parts::{MapPart, MapParts};
-use crate::symbols::{Component, Symbol, SymbolId, SymbolSet};
+use crate::references::{Live, Reference, References as _};
+use crate::symbols::SymbolSet;
 use crate::templates::Templates;
 use crate::view::View;
 use crate::{Result, ValidationError};
@@ -126,19 +128,16 @@ impl Omap {
 
     /// Drop every reference to a symbol or color that is no longer in its set.
     ///
-    /// A dangling symbol reference becomes `None`, which writes as the format's
-    /// `-1`, also in a public combined-symbol component, which keeps its place;
-    /// a dangling color reference becomes
-    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling mixed-color
-    /// component is dropped. The framing symbol of a text symbol becomes `None`.
+    /// A symbol reference becomes `None`. In a combined symbol, the component
+    /// keeps its place. A color reference becomes
+    /// [`crate::colors::SymbolColor::NoColor`], and a component of a mixed color
+    /// is removed.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
     /// references to removed values change. [`Omap::validate`] reports the
     /// references this removes.
     pub fn prune_dangling_references(&mut self) {
-        let live = crate::references::Live::of(&self.color_set, &self.symbol_set);
-
-        use crate::references::References as _;
+        let live = Live::of(&self.color_set, &self.symbol_set);
         for color in self.color_set.values_mut() {
             color.prune(&live);
         }
@@ -154,56 +153,28 @@ impl Omap {
     ///
     /// # Errors
     ///
-    /// Returns the first invalid reference with its map location, or an error
-    /// if a symbol cannot be borrowed during validation.
+    /// Returns where the first reference is that
+    /// [`Self::prune_dangling_references`] would drop.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
-            for color in symbol.colors(&self.symbol_set) {
-                if !self.color_set.contains(color) {
-                    return Err(ValidationError::DanglingSymbolColor { symbol_index });
-                }
-            }
-
-            if let Symbol::Text(text) = symbol
-                && let Some(framing_symbol) = text.framing_symbol
-                && !self.symbol_set.contains(framing_symbol.into())
-            {
-                return Err(ValidationError::DanglingFramingSymbol { symbol_index });
-            }
-
-            let components: Vec<Option<SymbolId>> = match symbol {
-                Symbol::CombinedArea(combined) => combined
-                    .components()
-                    .map(|component| match component {
-                        Component::Public(id) => id.map(SymbolId::from),
-                        Component::Private(_) => None,
-                    })
-                    .collect(),
-                Symbol::CombinedLine(combined) => combined
-                    .components()
-                    .map(|component| match component {
-                        Component::Public(id) => id.map(SymbolId::from),
-                        Component::Private(_) => None,
-                    })
-                    .collect(),
-                _ => continue,
-            };
-            for (component_index, component) in components.into_iter().enumerate() {
-                if let Some(component) = component
-                    && !self.symbol_set.contains(component)
-                {
-                    return Err(ValidationError::DanglingCombinedComponent {
-                        symbol_index,
-                        component_index,
-                    });
-                }
+        let live = Live::of(&self.color_set, &self.symbol_set);
+        for (color_index, color) in self.color_set.values().enumerate() {
+            if color.dangling(&live).is_some() {
+                return Err(ValidationError::DanglingColorComponent { color_index });
             }
         }
-
+        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
+            match symbol.dangling(&live) {
+                Some(Reference::Color(_)) => {
+                    return Err(ValidationError::DanglingSymbolColor { symbol_index });
+                }
+                Some(Reference::Symbol(_)) => {
+                    return Err(ValidationError::DanglingSymbolReference { symbol_index });
+                }
+                None => (),
+            }
+        }
         for (object_index, object) in self.iter_all_objects().enumerate() {
-            if let Some(symbol) = object.symbol()
-                && !self.symbol_set.contains(symbol)
-            {
+            if object.dangling(&live).is_some() {
                 return Err(ValidationError::DanglingObjectSymbol { object_index });
             }
         }
@@ -411,12 +382,36 @@ mod tests {
         let _removed = map.symbol_set.remove(frame.into());
         assert!(matches!(
             map.validate(),
-            Err(ValidationError::DanglingFramingSymbol { symbol_index: 0 })
+            Err(ValidationError::DanglingSymbolReference { symbol_index: 0 })
         ));
         map.prune_dangling_references();
         assert!(map.validate().is_ok());
         let text = map.symbol_set.text_symbol(text).expect("is kept");
         assert_eq!(text.framing_symbol, None);
+    }
+
+    #[test]
+    fn a_mixed_color_with_a_removed_component_is_found() -> Result<()> {
+        use crate::colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SpotColorId};
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let cmyk = Cmyk::new(0., 0., 0., 1.)?;
+        let spot = map.color_set.push(SpotColor::new("spot", "spot", cmyk));
+        let component = ColorComponent {
+            factor: crate::UnitF64::one(),
+            color: SpotColorId::try_from(map.color_set.get(spot).expect("was added"))?,
+        };
+        map.color_set
+            .push(MixedColor::new("mixed", vec![component]));
+        assert!(map.validate().is_ok());
+
+        let _removed = map.color_set.remove(spot);
+        assert!(matches!(
+            map.validate(),
+            Err(ValidationError::DanglingColorComponent { color_index: 0 })
+        ));
+        map.prune_dangling_references();
+        assert!(map.validate().is_ok());
+        Ok(())
     }
 
     /// A dangling reference must prune to `None`, never to whatever value later

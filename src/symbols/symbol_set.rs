@@ -6,21 +6,20 @@ use crate::references::{Reference, References};
 use crate::{
     Code, Error, Result,
     symbols::{
-        AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, Component, LineShape, LineSymbol, PathSymbolId, PointSymbol,
+        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
+        CombinedLineSymbolId, Component, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
         RectangleSymbol, SymbolId, SymbolRef, TextSymbol,
     },
 };
 
 /// A collection of symbols.
 ///
-/// Position in the set is the symbol's file index, which is what the `.omap`
-/// format stores in every object and every combined-symbol component. A
-/// [`SymbolId`] is independent of that: it keeps naming the same symbol across
+/// The order is that of the symbols in Mapper's symbol pane. A [`SymbolId`] is
+/// independent of that: it keeps naming the same symbol across
 /// [`SymbolSet::sort`], and stops resolving once that symbol is removed.
 ///
-/// A [`SymbolId`] left over from a removed symbol is written as the format's
-/// `-1` unknown-symbol sentinel, exactly as a dangling weak reference was.
+/// A [`SymbolId`] left over from a removed symbol names no symbol when the map is
+/// written.
 ///
 /// # A handle belongs to one set
 ///
@@ -228,7 +227,7 @@ impl SymbolSet {
             .filter(move |s| s.common().code.major == major && s.common().code.minor == minor)
     }
 
-    /// Get the symbol at a file index.
+    /// Get the symbol at a position.
     pub fn find_at(&self, index: usize) -> Option<SymbolRef<'_>> {
         Some(SymbolRef::new(
             SymbolId(self.symbols.id_at(index)?),
@@ -236,15 +235,12 @@ impl SymbolSet {
         ))
     }
 
-    /// Get the file index of a symbol, or `None` if it is not in this set.
-    ///
-    /// This is the integer the `.omap` format stores for every reference to the
-    /// symbol, and the lookup every write performs.
+    /// Get the position of a symbol, or `None` if it is not in this set.
     pub fn index_of(&self, id: SymbolId) -> Option<usize> {
         self.symbols.position(id.0)
     }
 
-    /// Iterate over the symbols and their handles, in file order.
+    /// Iterate over the symbols and their handles, in order.
     pub fn iter(&self) -> impl Iterator<Item = SymbolRef<'_>> {
         self.symbols
             .iter()
@@ -344,7 +340,7 @@ impl SymbolSet {
     pub fn add_area_component(
         &mut self,
         target: CombinedAreaSymbolId,
-        component: Component<AreaShape>,
+        component: Component<PathSymbolId, AreaOrLineSymbol>,
     ) -> Result<()> {
         if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), *public)
@@ -367,7 +363,7 @@ impl SymbolSet {
     pub fn add_line_component(
         &mut self,
         target: CombinedLineSymbolId,
-        component: Component<LineShape>,
+        component: Component<LinePathSymbolId, LineSymbol>,
     ) -> Result<()> {
         if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), (*public).into())

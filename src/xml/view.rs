@@ -279,7 +279,7 @@ impl View {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bs) if bs.local_name().as_ref() == "ref" => {
                     if let Ok(Some(index)) = try_get_attr_raw::<usize>(&bs, "template")
-                        && let Some(entry) = templates.get_mut(index)
+                        && let Some(entry) = templates.iter_mut().nth(index)
                     {
                         entry.visibility = TemplateVisibility::parse_map_attrs(&bs);
                     }

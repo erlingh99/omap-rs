@@ -1,9 +1,9 @@
-use crate::{Transformable, geo_referencing::try_transform_all};
-
 use geo_types::{Coord, Polygon};
 
-use super::{BezierPath, FlattenedPath, ObjectExtras};
-use crate::{Error, NonNegativeF64, Result, symbols::AreaPathSymbolId, utils::LocalTransform};
+use super::{BezierPath, ObjectExtras};
+use crate::{
+    NonNegativeF64, Result, Transformable, symbols::AreaPathSymbolId, utils::LocalTransform,
+};
 
 /// A polygon whose exterior and interior rings retain straight and cubic
 /// Bézier segments and the marks of their vertices.
@@ -106,28 +106,33 @@ impl BezierPolygon {
         self.exterior.is_empty()
     }
 
-    /// Flatten every ring while retaining the marks. Open rings are
-    /// closed, as they are filled as if they were.
+    /// The polygon with its curves replaced by straight segments, at most
+    /// `allowed_error` from them. Marks are kept, and open rings stay open.
     ///
     /// # Errors
     ///
     /// Returns an error when a tolerance is too small or a ring is invalid.
-    pub fn flatten(&self, allowed_error: NonNegativeF64) -> Result<FlattenedPolygon> {
-        let flatten = |ring: &BezierPath| {
-            let mut ring = std::borrow::Cow::Borrowed(ring);
-            if !ring.is_closed() {
-                ring.to_mut().close();
-            }
-            ring.flatten(allowed_error)
-        };
-        let exterior = flatten(&self.exterior)?;
-        let interiors = self
-            .interiors
-            .iter()
-            .filter(|ring| !ring.is_empty())
-            .map(flatten)
-            .collect::<Result<Vec<_>>>()?;
-        FlattenedPolygon::new(exterior, interiors)
+    pub fn flatten(&self, allowed_error: NonNegativeF64) -> Result<Self> {
+        let flatten = |ring: &BezierPath| ring.flatten(allowed_error);
+        Ok(Self {
+            exterior: flatten(&self.exterior)?,
+            interiors: self.interiors.iter().map(flatten).collect::<Result<_>>()?,
+        })
+    }
+
+    /// The area that is filled, with its curves replaced by straight segments,
+    /// at most `allowed_error` from them. Open rings are closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the tolerance is too small.
+    pub fn to_polygon(&self, allowed_error: NonNegativeF64) -> Result<Polygon> {
+        let flatten = |ring: &BezierPath| ring.to_line_string(allowed_error);
+        let interiors = self.interiors.iter().map(flatten);
+        Ok(Polygon::new(
+            flatten(&self.exterior)?,
+            interiors.collect::<Result<_>>()?,
+        ))
     }
 
     /// Reverse the winding order of every ring.
@@ -155,13 +160,9 @@ impl BezierPolygon {
 
 /// Every ring is transformed; topology and marks are kept.
 impl Transformable for BezierPolygon {
-    fn try_transform<E>(
-        mut self,
-        transform: impl Fn(Coord) -> Result<Coord, E>,
-    ) -> Result<Self, E> {
-        self.exterior = self.exterior.try_transform(&transform)?;
-        self.interiors = try_transform_all(self.interiors, transform)?;
-        Ok(self)
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.exterior.try_transform(&transform)?;
+        self.interiors.try_transform(transform)
     }
 }
 
@@ -175,75 +176,7 @@ impl From<Polygon> for BezierPolygon {
     }
 }
 
-/// An owned flattened polygon whose rings retain their marks.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct FlattenedPolygon {
-    /// The flattened exterior ring.
-    exterior: FlattenedPath,
-    /// The flattened interior rings.
-    interiors: Vec<FlattenedPath>,
-}
-
-impl FlattenedPolygon {
-    /// Construct a flattened polygon from closed rings.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::OpenPolygonRing`] when a nonempty ring is not closed.
-    pub fn new(exterior: FlattenedPath, interiors: Vec<FlattenedPath>) -> Result<Self> {
-        if (!exterior.geometry().0.is_empty() && !exterior.geometry().is_closed())
-            || interiors
-                .iter()
-                .any(|ring| !ring.geometry().0.is_empty() && !ring.geometry().is_closed())
-        {
-            return Err(Error::OpenPolygonRing);
-        }
-        Ok(Self {
-            exterior,
-            interiors,
-        })
-    }
-
-    /// Get the exterior ring.
-    pub fn exterior(&self) -> &FlattenedPath {
-        &self.exterior
-    }
-
-    /// Get the interior rings.
-    pub fn interiors(&self) -> &[FlattenedPath] {
-        &self.interiors
-    }
-
-    /// Consume the polygon and return its rings.
-    pub fn into_parts(self) -> (FlattenedPath, Vec<FlattenedPath>) {
-        (self.exterior, self.interiors)
-    }
-
-    /// Consume the flattened polygon and discard dash metadata.
-    pub fn into_polygon(self) -> Polygon {
-        let exterior = self.exterior.into_parts().0;
-        let interiors = self
-            .interiors
-            .into_iter()
-            .map(|ring| ring.into_parts().0)
-            .collect();
-        Polygon::new(exterior, interiors)
-    }
-}
-
-impl From<FlattenedPolygon> for BezierPolygon {
-    fn from(polygon: FlattenedPolygon) -> Self {
-        let (exterior, interiors) = polygon.into_parts();
-        Self {
-            exterior: exterior.into(),
-            interiors: interiors.into_iter().map(BezierPath::from).collect(),
-        }
-    }
-}
-
-/// A fill pattern rotation and origin. The format also has one on line
-/// objects, where it has no effect.
+/// A fill pattern rotation and origin.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PatternRotation {
@@ -253,11 +186,12 @@ pub struct PatternRotation {
     pub coord: Coord,
 }
 
-impl PatternRotation {
-    /// Moves the origin and turns the pattern with a transform around it.
-    pub(super) fn apply(&mut self, local: &LocalTransform) {
+impl Transformable for PatternRotation {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        let local = LocalTransform::try_at(self.coord, transform)?;
         self.coord = local.position;
         self.rotation = local.rotate(self.rotation);
+        Ok(())
     }
 }
 
@@ -269,7 +203,8 @@ pub struct AreaObject {
         feature = "serde",
         serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) extras: ObjectExtras,
+    /// The tags of the object, and what else few objects have.
+    pub extras: ObjectExtras,
     /// The fill-pattern rotation and origin.
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
@@ -289,76 +224,16 @@ impl AreaObject {
         }
     }
 
-    extras_accessors!();
-
-    /// The geometry flattened into straight segments.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when flattening fails.
-    pub fn flatten(&self, allowed_error: NonNegativeF64) -> Result<FlattenedPolygon> {
-        self.geometry.flatten(allowed_error)
-    }
-
-    /// Replace the rings with straight flattened segments.
-    pub fn replace_with_flattened(&mut self, geometry: FlattenedPolygon) {
-        self.geometry = geometry.into();
-    }
-
-    /// Permanently replace curves with their flattened straight segments. Open
-    /// rings stay open.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when flattening fails. The object is then unchanged.
-    pub fn flatten_in_place(&mut self, allowed_error: NonNegativeF64) -> Result<()> {
-        let flatten = |ring: &BezierPath| Ok(ring.flatten(allowed_error)?.into());
-        self.geometry = BezierPolygon {
-            exterior: flatten(&self.geometry.exterior)?,
-            interiors: self
-                .geometry
-                .interiors
-                .iter()
-                .map(flatten)
-                .collect::<Result<_>>()?,
-        };
-        Ok(())
-    }
-
-    /// Transform the polygon and pattern orientation.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        let geometry =
-            std::mem::replace(&mut self.geometry, BezierPolygon::empty()).transform(&transform);
-        let pattern = LocalTransform::at(self.pattern_rotation.coord, &transform);
-
-        self.geometry = geometry;
-        self.pattern_rotation.apply(&pattern);
-    }
-
-    /// Try to transform the polygon and pattern orientation.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first transformation error. The object is unchanged on
-    /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let geometry = self.geometry.clone().try_transform(&transform)?;
-        let pattern = LocalTransform::try_at(self.pattern_rotation.coord, &transform)?;
-
-        self.geometry = geometry;
-        self.pattern_rotation.apply(&pattern);
-        Ok(())
-    }
-
     /// Reverse the winding order of every ring.
     pub fn reverse(&mut self) {
         self.geometry.reverse();
+    }
+}
+
+impl Transformable for AreaObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.pattern_rotation.try_transform(&transform)?;
+        self.geometry.try_transform(transform)
     }
 }
 

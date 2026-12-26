@@ -5,6 +5,7 @@
 use std::f64::consts::{PI, TAU};
 
 use geo_types::{Coord, Point, coord};
+use omap::Transformable as _;
 use omap::objects::{MapObject, PointObject, TextGeometry, TextObject};
 use omap::templates::{
     ImageTemplate, PassPoint, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -23,16 +24,7 @@ fn image(name: &str) -> TemplateEntry {
                 relpath: name.into(),
                 is_georeferenced: false,
                 group: None,
-                transformations: Some(TemplateTransformations {
-                    is_adjusted: false,
-                    is_adjustment_dirty: false,
-                    active_transform: TemplateTransform::default(),
-                    other_transform: TemplateTransform::default(),
-                    passpoints: Vec::new(),
-                    map_to_template: None,
-                    template_to_map: None,
-                    template_to_map_other: None,
-                }),
+                transformations: Some(TemplateTransformations::default()),
             },
         }),
         visibility: Default::default(),
@@ -56,87 +48,37 @@ fn round_trip(map: &Omap) -> Omap {
 
 /// The names back-to-front, with `|` for the map.
 fn order(templates: &Templates) -> String {
-    let names: Vec<_> = templates
-        .iter()
-        .map(|entry| entry.template.common().name.as_str())
-        .collect();
-    let (behind, in_front) = names.split_at(templates.first_in_front());
-    format!("{}|{}", behind.concat(), in_front.concat())
+    let names = |templates: &[TemplateEntry]| {
+        let names = templates.iter().map(|entry| &*entry.template.common().name);
+        names.collect::<String>()
+    };
+    format!(
+        "{}|{}",
+        names(&templates.behind),
+        names(&templates.in_front)
+    )
 }
 
 /// `ab|cd`
 fn four() -> Templates {
-    let mut templates = Templates::default();
-    templates.add_behind_map(image("a"));
-    templates.add_behind_map(image("b"));
-    templates.add_in_front(image("c"));
-    templates.add_in_front(image("d"));
-    templates
+    Templates {
+        behind: vec![image("a"), image("b")],
+        in_front: vec![image("c"), image("d")],
+        ..Templates::default()
+    }
 }
 
 #[test]
 fn templates_read_back_in_order_with_their_visibility() {
     let mut map = Omap::from_standard(Standard::Isom15000);
     map.templates = four();
-    map.templates
-        .get_mut(2)
-        .expect("there are four")
-        .visibility
-        .opacity = UnitF64::clamped_from(0.25);
+    map.templates.in_front[0].visibility.opacity = UnitF64::clamped_from(0.25);
 
     let read = round_trip(&map).templates;
 
     assert_eq!(order(&read), "ab|cd");
     let opacity: Vec<_> = read.iter().map(|e| e.visibility.opacity.get()).collect();
     assert_eq!(opacity, [1., 1., 0.25, 1.]);
-}
-
-#[test]
-fn inserting_and_removing_leaves_the_others_on_their_side_of_the_map() {
-    for (position, expected) in ["xab|cd", "axb|cd", "ab|xcd", "ab|cxd", "ab|cdx"]
-        .into_iter()
-        .enumerate()
-    {
-        let mut templates = four();
-        templates.insert(position, image("x")).expect("in range");
-        assert_eq!(order(&templates), expected);
-    }
-    for (position, expected) in ["b|cd", "a|cd", "ab|d", "ab|c"].into_iter().enumerate() {
-        let mut templates = four();
-        assert!(templates.remove(position).is_some());
-        assert_eq!(order(&templates), expected);
-    }
-    assert!(four().insert(5, image("x")).is_err());
-    assert!(four().remove(4).is_none());
-}
-
-#[test]
-fn moving_a_template_leaves_the_others_on_their_side_of_the_map() {
-    for (from, to, expected) in [
-        (0, 0, "ab|cd"),
-        (0, 1, "ba|cd"),
-        (0, 2, "b|cad"),
-        (0, 3, "b|cda"),
-        (3, 0, "dab|c"),
-        (3, 1, "adb|c"),
-        (3, 2, "ab|dc"),
-        (2, 3, "ab|dc"),
-    ] {
-        let mut templates = four();
-        templates.move_to(from, to).expect("in range");
-        assert_eq!(order(&templates), expected, "{from} to {to}");
-    }
-    assert!(four().move_to(0, 4).is_err());
-}
-
-#[test]
-fn the_map_moves_between_the_templates() {
-    let mut templates = four();
-    templates.set_first_in_front(3).expect("in range");
-    assert_eq!(order(&templates), "abc|d");
-    templates.set_first_in_front(4).expect("in range");
-    assert_eq!(order(&templates), "abcd|");
-    assert!(templates.set_first_in_front(5).is_err());
 }
 
 #[test]
@@ -151,11 +93,11 @@ fn a_dragged_pass_point_keeps_its_position_but_has_no_error() {
     };
     transformations(&mut entry).passpoints =
         vec![point(0., true), point(0., false), point(6., false)];
-    map.templates.add_behind_map(entry);
+    map.templates.behind.push(entry);
 
     let mut read = round_trip(&map);
 
-    let points: Vec<_> = transformations(read.templates.get_mut(0).expect("was written"))
+    let points: Vec<_> = transformations(&mut read.templates.behind[0])
         .passpoints
         .iter()
         .map(|point| (point.calculated_coord.x, point.error()))
@@ -168,10 +110,8 @@ fn a_dragged_pass_point_keeps_its_position_but_has_no_error() {
 fn closed_templates_are_written_last_and_not_counted() {
     let mut map = Omap::from_standard(Standard::Isom15000);
     map.templates = four();
-    let closed = map.templates.get_mut(0).expect("there are four");
-    closed.template.common_mut().is_open = false;
-    let last = map.templates.get_mut(3).expect("there are four");
-    last.visibility.visible = true;
+    map.templates.behind[0].template.common_mut().is_open = false;
+    map.templates.in_front[1].visibility.visible = true;
 
     let read = round_trip(&map).templates;
 
@@ -309,16 +249,4 @@ fn mirrored_text_stays_beside_its_anchor() {
 
     let turn = |c: Coord| coord! { x: -c.y, y: c.x };
     assert_eq!(mirrored(0., turn), (1, Left, Top), "not mirrored");
-}
-
-#[cfg(feature = "serde")]
-#[test]
-fn templates_with_the_map_out_of_range_are_not_deserialized() {
-    let mut templates = Templates::default();
-    templates.add_behind_map(image("a"));
-    let mut json = serde_json::to_value(&templates).expect("serializes");
-    let read = |json: &serde_json::Value| serde_json::from_value::<Templates>(json.clone());
-    assert_eq!(read(&json).expect("is valid").first_in_front(), 1);
-    json["first_in_front"] = 2.into();
-    assert!(read(&json).is_err());
 }

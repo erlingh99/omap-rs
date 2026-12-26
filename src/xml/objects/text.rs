@@ -71,7 +71,7 @@ impl TextObject {
             bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
         }
         writer.write_event(Event::Start(bs))?;
-        write_tags(writer, self.tags())?;
+        write_tags(writer, &self.extras.tags)?;
 
         match &self.geometry {
             TextGeometry::SingleAnchor(coord) => {
@@ -119,11 +119,11 @@ impl TextObject {
             }
             HorizontalAlign::Right => (1., HorizontalAlign::Right),
         };
-        let flat = path.flatten(NonNegativeF64::clamped_from(0.05))?;
-        let steps: Vec<_> = flat.geometry().lines().collect();
+        let line = path.to_line_string(NonNegativeF64::clamped_from(0.05))?;
+        let steps: Vec<_> = line.lines().collect();
         let length = |step: &geo_types::Line| step.delta().x.hypot(step.delta().y);
         let mut left = share * steps.iter().map(length).sum::<f64>();
-        let mut anchor = flat.geometry().0.first().copied().unwrap_or_default();
+        let mut anchor = line.0.first().copied().unwrap_or_default();
         let mut rotation = 0.;
         for step in steps.iter().filter(|step| length(step) > 0.) {
             let along = (left / length(step)).min(1.);

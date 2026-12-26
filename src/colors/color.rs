@@ -280,17 +280,7 @@ pub enum SymbolColor {
 }
 
 impl SymbolColor {
-    /// Get the priority index of this color in the color set.
-    /// Returns -1 for `NoColor`, -900 for `RegistrationBlack`.
-    pub fn priority(&self, color_set: &ColorSet) -> i32 {
-        match self {
-            Self::Color(id) => color_set.priority_of(*id).map_or(-1, |p| p as i32),
-            Self::RegistrationBlack => -900,
-            Self::NoColor => -1,
-        }
-    }
-
-    /// The color this refers to, if it is a map color still in `color_set`.
+    /// The color this refers to, if it is a map color.
     pub fn id(&self) -> Option<ColorId> {
         match self {
             Self::Color(id) => Some(*id),

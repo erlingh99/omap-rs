@@ -165,13 +165,15 @@ pub fn read_objects(
         };
         let mut read = reader.map_objects(object);
         for object in &mut read {
-            object.set_hidden(entry.status == ObjectIndexEntry::HIDDEN);
+            if entry.status == ObjectIndexEntry::HIDDEN {
+                object.extras_mut().is_hidden = true;
+            }
             if entry.layer > 0 {
                 // One without a name goes by its number.
                 let name = layers.get(&entry.layer).cloned();
                 let name = name.unwrap_or_else(|| entry.layer.to_string());
                 file.count_read(name.len())?;
-                object.set_layer(Some(name));
+                object.extras_mut().layer = Some(name);
             }
         }
         objects.extend(read);

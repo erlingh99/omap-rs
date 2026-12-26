@@ -52,29 +52,21 @@ fn main() -> omap::Result<()> {
                     num_coords += 1;
                 }
                 MapObject::Line(object) => {
-                    for path in object.flatten(NonNegativeF64::clamped_from(0.1))? {
-                        let line_string = path.geometry();
-                        mean_pos = mean_pos
-                            + line_string
-                                .0
-                                .iter()
-                                .copied()
-                                .reduce(|sum, c| sum + c)
-                                .expect("the example line has at least one coordinate");
+                    for path in object.geometry.iter() {
+                        let line_string = path.to_line_string(NonNegativeF64::clamped_from(0.1))?;
                         num_coords += line_string.0.len();
+                        mean_pos = line_string.0.into_iter().fold(mean_pos, |sum, c| sum + c);
                     }
                 }
                 MapObject::Area(object) => {
-                    let geometry = object.flatten(NonNegativeF64::clamped_from(0.1))?;
-                    let exterior = geometry.exterior().geometry();
-                    mean_pos = mean_pos
-                        + exterior
-                            .0
-                            .iter()
-                            .copied()
-                            .reduce(|sum, c| sum + c)
-                            .expect("the example area exterior has at least one coordinate");
-                    num_coords += exterior.0.len();
+                    let polygon = object
+                        .geometry
+                        .to_polygon(NonNegativeF64::clamped_from(0.1))?;
+                    num_coords += polygon.exterior().0.len();
+                    mean_pos = polygon
+                        .exterior()
+                        .coords()
+                        .fold(mean_pos, |sum, c| sum + *c);
                 }
                 // The example map has none.
                 MapObject::Rectangle(_) => (),
@@ -130,7 +122,8 @@ fn main() -> omap::Result<()> {
         // geometry coordinates are always in mm of paper
         LineString::new(vec![Coord { x: -60., y: -50. }, Coord { x: 60., y: -50. }]),
     );
-    ls.tags_mut()
+    ls.extras
+        .tags
         .insert("Some Key".to_owned(), "My value".to_owned());
 
     map.parts

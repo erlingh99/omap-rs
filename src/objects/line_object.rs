@@ -1,9 +1,7 @@
-use crate::{Transformable, geo_referencing::try_transform_all};
-
 use geo_types::Coord;
 
-use super::{BezierPath, FlattenedPath, ObjectExtras, PatternRotation};
-use crate::{NonNegativeF64, Result, symbols::LinePathSymbolId, utils::LocalTransform};
+use super::{BezierPath, ObjectExtras};
+use crate::{NonNegativeF64, Result, Transformable, symbols::LinePathSymbolId};
 
 /// The paths of a line object. Nearly every line has exactly one, but a file can
 /// have several, such as one for each ring of an area with a hole.
@@ -45,6 +43,18 @@ impl BezierPaths {
         }
     }
 
+    /// The paths with their curves replaced by straight segments, at most
+    /// `allowed_error` from them. Marks are kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the tolerance is too small or a path is invalid.
+    pub fn flatten(&self, allowed_error: NonNegativeF64) -> Result<Self> {
+        self.iter()
+            .map(|path| path.flatten(allowed_error))
+            .collect()
+    }
+
     /// Whether every path is empty.
     pub fn is_empty(&self) -> bool {
         self.iter().all(BezierPath::is_empty)
@@ -81,11 +91,9 @@ impl IntoIterator for BezierPaths {
 
 /// Every path is transformed; topology and marks are kept.
 impl Transformable for BezierPaths {
-    fn try_transform<E>(self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<Self, E> {
-        Ok(Self {
-            first: self.first.try_transform(&transform)?,
-            others: try_transform_all(self.others, transform)?,
-        })
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.iter_mut()
+            .try_for_each(|path| path.try_transform(&transform))
     }
 }
 
@@ -97,13 +105,12 @@ pub struct LineObject {
         feature = "serde",
         serde(default, skip_serializing_if = "ObjectExtras::is_empty")
     )]
-    pub(crate) extras: ObjectExtras,
+    /// The tags of the object, and what else few objects have.
+    pub extras: ObjectExtras,
     /// The line or combined-line symbol used to render this object.
     pub symbol: Option<LinePathSymbolId>,
     /// Where the object is, in mm of paper.
     pub geometry: BezierPaths,
-    /// `None` if it is the default. Boxed, as it is on nearly every line.
-    pub(crate) pattern_rotation: Option<Box<PatternRotation>>,
 }
 
 impl LineObject {
@@ -114,81 +121,7 @@ impl LineObject {
             extras: ObjectExtras::default(),
             symbol,
             geometry: geometry.into(),
-            pattern_rotation: None,
         }
-    }
-
-    extras_accessors!();
-
-    /// The rotation and origin of a fill pattern. The format has them on lines
-    /// too, where they have no effect.
-    pub fn pattern_rotation(&self) -> PatternRotation {
-        self.pattern_rotation
-            .as_deref()
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// Sets the rotation and origin of a fill pattern.
-    pub fn set_pattern_rotation(&mut self, pattern_rotation: PatternRotation) {
-        self.pattern_rotation =
-            (pattern_rotation != PatternRotation::default()).then(|| Box::new(pattern_rotation));
-    }
-
-    /// The paths flattened into straight segments.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the tolerance is too small or a path is invalid.
-    pub fn flatten(&self, allowed_error: NonNegativeF64) -> Result<Vec<FlattenedPath>> {
-        self.geometry
-            .iter()
-            .map(|path| path.flatten(allowed_error))
-            .collect()
-    }
-
-    /// Permanently replace curves with their flattened straight segments.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when flattening fails.
-    pub fn flatten_in_place(&mut self, allowed_error: NonNegativeF64) -> Result<()> {
-        self.geometry = self.flatten(allowed_error)?.into_iter().collect();
-        Ok(())
-    }
-
-    /// Transform the geometry while preserving curves and marks.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        if let Some(mut pattern) = self.pattern_rotation.as_deref().copied() {
-            pattern.apply(&LocalTransform::at(pattern.coord, &transform));
-            self.set_pattern_rotation(pattern);
-        }
-        self.geometry =
-            std::mem::replace(&mut self.geometry, BezierPath::empty().into()).transform(transform);
-    }
-
-    /// Try to transform the geometry while preserving curves and marks.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first error produced by `transform`. The object is unchanged
-    /// when transformation fails.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let mut pattern_rotation = self.pattern_rotation.as_deref().copied();
-        if let Some(pattern) = &mut pattern_rotation {
-            pattern.apply(&LocalTransform::try_at(pattern.coord, &transform)?);
-        }
-        self.geometry = self.geometry.clone().try_transform(transform)?;
-        if let Some(pattern) = pattern_rotation {
-            self.set_pattern_rotation(pattern);
-        }
-        Ok(())
     }
 
     /// Reverse every path while keeping marks attached to their vertices.
@@ -197,83 +130,8 @@ impl LineObject {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use geo_types::LineString;
-
-    use super::LineObject;
-    use crate::{
-        NonNegativeF64, Result,
-        objects::{BezierPath, BezierSegment, FlattenedPath, VertexMarks},
-    };
-
-    #[test]
-    fn fitted_line_string_can_construct_line_object() -> Result<()> {
-        let path = BezierPath::fit_line_string(
-            LineString::from(vec![
-                (0.0, 0.0),
-                (1.0, 1.0),
-                (2.0, 0.0),
-                (3.0, -1.0),
-                (4.0, 0.0),
-            ]),
-            NonNegativeF64::clamped_from(0.1),
-        )?;
-        let line = LineObject::new(None, path);
-
-        assert!(
-            line.geometry
-                .first()
-                .geometry()
-                .segments()
-                .any(BezierSegment::is_bezier_curve)
-        );
-        assert_eq!(
-            line.geometry.first().num_vertices(),
-            line.geometry.first().num_segments() + 1
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_pattern_moved_back_to_the_default_is_the_default() {
-        let path = |x: f64| LineString::from(vec![(x, 0.), (x + 1., 0.)]);
-        let mut line = LineObject::new(None, path(1.));
-        line.set_pattern_rotation(crate::objects::PatternRotation {
-            rotation: 0.,
-            coord: geo_types::Coord { x: 1., y: 0. },
-        });
-        line.transform(|c| geo_types::Coord {
-            x: c.x - 1.,
-            y: c.y,
-        });
-        assert_eq!(line, LineObject::new(None, path(0.)));
-    }
-
-    #[test]
-    fn replacing_with_flattened_geometry_makes_straight_segments() -> Result<()> {
-        let flattened = FlattenedPath::new(
-            vec![(0., 0.), (1., 0.), (2., 0.)].into(),
-            vec![VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH],
-        )?;
-        let mut line = LineObject::new(None, flattened.clone());
-        assert!(
-            line.geometry
-                .first()
-                .geometry()
-                .segments()
-                .all(|segment| matches!(segment, BezierSegment::Line(_)))
-        );
-
-        line.geometry = flattened.into();
-        assert_eq!(
-            line.geometry.first().vertex_marks(),
-            [VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH]
-        );
-        assert_eq!(
-            line.geometry.first().num_vertices(),
-            line.geometry.first().num_segments() + 1
-        );
-        Ok(())
+impl Transformable for LineObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.geometry.try_transform(transform)
     }
 }

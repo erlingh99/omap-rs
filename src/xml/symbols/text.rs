@@ -179,7 +179,7 @@ impl TextSymbol {
 
         let ps_file = to_file_value(self.paragraph_spacing)?;
         let mut text = BytesStart::new("text").with_attributes([
-            ("color", self.color.priority(color_set).to_string().as_str()),
+            ("color", self.color.to_index(color_set).to_string().as_str()),
             ("line_spacing", self.line_spacing.get().to_string().as_str()),
             ("paragraph_spacing", ps_file.to_string().as_str()),
             (
@@ -201,7 +201,7 @@ impl TextSymbol {
                 BytesStart::new("framing").with_attributes([
                     (
                         "color",
-                        framing.color.priority(color_set).to_string().as_str(),
+                        framing.color.to_index(color_set).to_string().as_str(),
                     ),
                     ("mode", (framing.mode as u8).to_string().as_str()),
                     (
@@ -221,7 +221,7 @@ impl TextSymbol {
         if let Some(lb) = &self.line_below {
             writer.write_event(Event::Empty(BytesStart::new("line_below").with_attributes(
                 [
-                    ("color", lb.color.priority(color_set).to_string().as_str()),
+                    ("color", lb.color.to_index(color_set).to_string().as_str()),
                     ("width", lb.width.to_file_value()?.to_string().as_str()),
                     (
                         "distance",

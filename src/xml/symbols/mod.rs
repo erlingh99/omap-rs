@@ -12,7 +12,7 @@ use quick_xml::{Reader, Writer};
 use crate::colors::ColorSet;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
-    PointSymbol, RectangleSymbol, Shape, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
+    PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
     TextSymbol,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
@@ -323,7 +323,7 @@ fn outline(rectangle: &RectangleSymbol) -> LineSymbol {
 
 /// Points the public component at `position` at `id`. Does nothing if there is
 /// no public component there.
-fn set_public<S: Shape>(combined: &mut CombinedSymbol<S>, position: usize, id: S::Public) {
+fn set_public<Id, S>(combined: &mut CombinedSymbol<Id, S>, position: usize, id: Id) {
     if let Some(Component::Public(slot)) = combined.components.get_mut(position) {
         *slot = Some(id);
     }
@@ -384,60 +384,4 @@ fn combined_lines(symbols: &[Symbol], components: &[Vec<UnresolvedComponent>]) -
         }
     }
     lines
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{
-        Code,
-        symbols::{AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, Symbol},
-    };
-
-    #[test]
-    fn a_read_combined_symbol_is_a_line_symbol_only_if_it_reaches_only_lines() {
-        // As read: a public component is a placeholder until it is resolved, and
-        // stays one if it names nothing.
-        let combined = |components| {
-            let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
-            for _ in 0..components {
-                symbol.push_component(Component::Public(None));
-            }
-            Symbol::from(symbol)
-        };
-        let component = |file_index| super::UnresolvedComponent {
-            position: 0,
-            file_index,
-        };
-        let symbols = [
-            Symbol::from(LineSymbol::new(Code::default(), "line")),
-            Symbol::from(AreaSymbol::new(Code::default(), "area")),
-            combined(1), // the line
-            combined(1), // combined line 2
-            combined(1), // the area
-            combined(2), // combined 4, so an area
-            combined(0), // nothing, so an area
-            combined(1), // a removed symbol, so an area
-            combined(2), // the line and 9, so a line
-            combined(0), // nothing, but a line names it
-        ];
-        let components = [
-            vec![],
-            vec![],
-            vec![component(0)],
-            vec![component(2)],
-            vec![component(1)],
-            vec![component(0), component(4)],
-            vec![],
-            vec![],
-            vec![component(0), component(9)],
-            vec![],
-        ];
-
-        assert_eq!(
-            super::combined_lines(&symbols, &components),
-            [
-                false, false, true, true, false, false, false, false, true, true
-            ]
-        );
-    }
 }

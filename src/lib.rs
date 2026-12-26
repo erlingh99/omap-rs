@@ -18,7 +18,6 @@ mod omap;
 /// Map parts (layers) and their contained objects.
 pub mod parts;
 mod references;
-mod refused;
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
 pub mod templates;
@@ -42,7 +41,6 @@ pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
 pub use omap::Omap;
-pub use refused::Refused;
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
 #[cfg(feature = "xml")]
 pub use xml::Standard;
@@ -57,14 +55,6 @@ pub enum Error {
     /// A `&str` UTF-8 conversion error.
     #[error(transparent)]
     StrUtf8Error(#[from] std::str::Utf8Error),
-    /// A position is past the end of a collection.
-    #[error("position {position} is out of range for a collection of {len}")]
-    PositionOutOfRange {
-        /// The position asked for.
-        position: usize,
-        /// The number of items in the collection.
-        len: usize,
-    },
     /// Map parts could not be merged (indices out of range or identical).
     #[error("Could not merge map parts. Check that the indices are different and in range")]
     MapPartMergeError,
@@ -103,12 +93,6 @@ pub enum Error {
     /// A Bézier path has disconnected segments or marks that do not match its vertices.
     #[error("invalid Bézier path")]
     InvalidBezierPath,
-    /// A flattened path has marks that do not match its vertices.
-    #[error("invalid flattened path")]
-    InvalidFlattenedPath,
-    /// A polygon contains a nonempty ring that is not closed.
-    #[error("polygon rings must be closed")]
-    OpenPolygonRing,
     /// The value is not in the unit interval `[0, 1]`.
     #[error("The value is not in the unit interval and cannot be converted to a UnitF64")]
     NotInUnitInterval,
@@ -187,21 +171,18 @@ pub enum ValidationError {
         /// The index of the symbol in its symbol set.
         symbol_index: usize,
     },
-    /// A public component of a combined symbol is not owned by the symbol set.
-    #[error(
-        "combined symbol at index {symbol_index} has component {component_index} not in the symbol set"
-    )]
-    DanglingCombinedComponent {
-        /// The index of the combined symbol in its symbol set.
+    /// A combined symbol has a component, or a text symbol a framing symbol, that
+    /// is not owned by the symbol set.
+    #[error("symbol at index {symbol_index} references a symbol not in the symbol set")]
+    DanglingSymbolReference {
+        /// The index of the symbol that has the reference.
         symbol_index: usize,
-        /// The index of the component within that combined symbol.
-        component_index: usize,
     },
-    /// The point symbol that frames a text symbol is not owned by the symbol set.
-    #[error("text symbol at index {symbol_index} is framed by a symbol not in the symbol set")]
-    DanglingFramingSymbol {
-        /// The index of the text symbol in its symbol set.
-        symbol_index: usize,
+    /// A mixed color has a component that is not owned by the color set.
+    #[error("mixed color at index {color_index} has a component not in the color set")]
+    DanglingColorComponent {
+        /// The index of the mixed color in its color set.
+        color_index: usize,
     },
     /// An object references a symbol that is not owned by the symbol set.
     #[error("object at index {object_index} references a symbol not in the symbol set")]

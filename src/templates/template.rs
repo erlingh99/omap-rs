@@ -1,8 +1,9 @@
+use geo_types::Coord;
 use std::path::PathBuf;
 
 use super::template_transform::TemplateTransformations;
 use crate::{
-    Result,
+    Result, Transformable,
     geo_referencing::GeoRef,
     templates::template_transform::{PassPoint, TemplateTransform},
 };
@@ -106,45 +107,6 @@ impl Template {
         }
     }
 
-    /// Transform a non-georeferenced template in map coordinates.
-    ///
-    /// Georeferenced templates are left unchanged because their placement is
-    /// derived from CRS metadata. For non-georeferenced templates, map-space
-    /// transform parameters and passpoint map coordinates are transformed, and
-    /// the adjustment state is marked dirty.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(geo_types::Coord) -> geo_types::Coord,
-    {
-        if self.common().is_georeferenced {
-            return;
-        }
-        if let Some(transformations) = &mut self.common_mut().transformations {
-            transformations.transform(transform);
-        }
-    }
-
-    /// Try to transform a non-georeferenced template in map coordinates.
-    ///
-    /// Georeferenced templates are left unchanged because their placement is
-    /// derived from CRS metadata. The template is unchanged on failure.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced by `transform`.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
-    {
-        if self.common().is_georeferenced {
-            return Ok(());
-        }
-        if let Some(transformations) = &mut self.common_mut().transformations {
-            transformations.try_transform(transform)?;
-        }
-        Ok(())
-    }
-
     /// Returns the template type name as used in the XML format.
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -153,6 +115,20 @@ impl Template {
             Self::Track(_) => "TemplateTrack",
             Self::Gdal(_) => "GdalTemplate",
             Self::Ogr(_) => "OgrTemplate",
+        }
+    }
+}
+
+/// A georeferenced template is left where it is, as its placement is derived from
+/// CRS metadata.
+impl Transformable for Template {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        let common = self.common_mut();
+        match &mut common.transformations {
+            Some(transformations) if !common.is_georeferenced => {
+                transformations.try_transform(transform)
+            }
+            _ => Ok(()),
         }
     }
 }

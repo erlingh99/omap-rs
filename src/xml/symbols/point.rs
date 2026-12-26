@@ -238,7 +238,7 @@ impl PointSymbol {
         ));
         bs.push_attribute((
             "inner_color",
-            self.inner_color.priority(color_set).to_string().as_str(),
+            self.inner_color.to_index(color_set).to_string().as_str(),
         ));
         bs.push_attribute((
             "outer_width",
@@ -246,7 +246,7 @@ impl PointSymbol {
         ));
         bs.push_attribute((
             "outer_color",
-            self.outer_color.priority(color_set).to_string().as_str(),
+            self.outer_color.to_index(color_set).to_string().as_str(),
         ));
         bs.push_attribute(("elements", self.elements.len().to_string().as_str()));
         writer.write_event(Event::Start(bs))?;
@@ -303,7 +303,11 @@ mod tests {
         let path = LineString::from(vec![(0., 0.), (1., 0.), (1., 1.), (0., 0.)]);
         let mut line = LineObject::new(None, path.clone());
         let mut area = AreaObject::new(None, Polygon::new(path, Vec::new()));
-        for tags in [point.tags_mut(), line.tags_mut(), area.tags_mut()] {
+        for tags in [
+            &mut point.extras.tags,
+            &mut line.extras.tags,
+            &mut area.extras.tags,
+        ] {
             let _old = tags.insert("key".to_owned(), "a < b".to_owned());
         }
         let line_symbol = || Box::new(LineSymbol::new(Code::new(2, 0, 0), "line"));

@@ -9,11 +9,11 @@ use crate::xml::{Error, Result};
 /// The largest coordinate, in millimetres, the file's integer micrometres hold.
 const FILE_COORD_MAX: f64 = ((i32::MAX / 1000) - 1) as f64;
 
-/// `value` with up to `places` decimals, for one computed from what a file says:
+/// `value` rounded to `places` decimals, for one computed from what a file says:
 /// this hides that floats are not exact.
-pub(in crate::xml) fn decimal(value: f64, places: i32) -> String {
+pub(in crate::xml) fn rounded(value: f64, places: i32) -> f64 {
     let factor = 10_f64.powi(places);
-    ((value * factor).round() / factor).to_string()
+    (value * factor).round() / factor
 }
 
 pub(in crate::xml) fn to_file_coords(map_coord: Coord) -> Result<Coord<i32>> {

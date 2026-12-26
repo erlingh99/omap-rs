@@ -481,8 +481,8 @@ fn shapes(elements: &[Element]) -> Shapes {
             ElementHeader::LINE | ElementHeader::AREA
         ) {
             for path in read_rings(&element.coords) {
-                if let Ok(path) = path.flatten(allowed_error) {
-                    paths.push(path.geometry().0.clone());
+                if let Ok(path) = path.to_line_string(allowed_error) {
+                    paths.push(path.0);
                 }
             }
         }

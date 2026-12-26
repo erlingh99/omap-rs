@@ -16,10 +16,6 @@ pub enum FillPattern {
         line_spacing: NonNegativeF64,
         /// Perpendicular offset of the pattern lines.
         line_offset: NonNegativeF64,
-        /// Has no effect on lines, but the format has it.
-        offset_along_line: NonNegativeF64,
-        /// Has no effect on lines, but the format has it.
-        clip_options: ClippingOption,
         /// Color of the pattern lines.
         line_color: SymbolColor,
         /// Width of the pattern lines.

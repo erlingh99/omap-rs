@@ -29,7 +29,7 @@ It is not enabled by default because of the extra dependencies needed (`proj-cor
 **NB!** if you change any field (or the entire thing) in the map's `geo_referencing`-field then all the map objects projected/geographic positions will change as their coordinates are given in mm-of-paper and remain untouched.
 The best practice is to set the map's geo referencing before adding any objects.
 
-`omap::geo_referencing::MapTransform` goes back and forth between mm-of-paper and projected coordinates given by the map's georeferencing, with `to_projected` and `to_map`. Obtain one by calling `create_transform` on the map's `geo_referencing` field. Both take any `omap::Transformable` geometry: a `Coord`, `Point`, `LineString`, `Polygon`, `BezierString`, `BezierPath`, `BezierPaths` or `BezierPolygon`.
+`omap::geo_referencing::MapTransform` goes back and forth between mm-of-paper and projected coordinates given by the map's georeferencing, with `to_projected` and `to_map`. Obtain one by calling `create_transform` on the map's `geo_referencing` field. Both take anything that is `omap::Transformable`: a `Coord`, `Point`, `LineString`, `Polygon`, `BezierPath` and the like, or a whole object.
 
 `Omap::reproject` changes the map's georeferencing and keeps objects and non-georeferenced templates at the same real-world positions. Without `geo_ref`, both georeferencings must use the same projection; with `geo_ref`, differing projections are converted automatically.
 
@@ -39,7 +39,7 @@ That projection is compiled by `create_transform`, so hold on to the transform i
 
 ## Reading and writing
 
-Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers may be written differently, such as `0.35` for `0.350`. Paths of a single point are left out. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
+Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
 
 To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` files and run `cargo test --test round_trip`.
 
@@ -67,10 +67,9 @@ fn fit(line_string: LineString, polygon: Polygon) -> omap::Result<(LineObject, A
 Passing a `LineString` or `Polygon` directly to `LineObject::new` or
 `AreaObject::new` instead preserves the input as straight segments.
 
-`flatten(error)` returns the paths of a line as `FlattenedPath`s, or an area as
-a `FlattenedPolygon`, with the marks aligned to every flattened
-coordinate. Flattened geometry is not cached by the crate. `flatten_in_place`
-discards curves by replacing them with straight segments.
+`flatten(error)` on a geometry replaces its curves by straight segments, and
+keeps the marks of its vertices. `BezierPath::to_line_string` and
+`BezierPolygon::to_polygon` give the `geo_types` geometry instead.
 
 Empty line and area geometries can remain in a map part while they are being
 edited, but they are omitted when an `.omap` file is written. Consequently,
@@ -135,7 +134,7 @@ fn main() -> omap::Result<()> {
         LineString::new(vec![Coord { x: 0., y: 0. }, Coord { x: 200., y: 100. }]),
     );
     // Add some tags to the object
-    ls.tags_mut().insert("Some Key".to_string(), "My value".to_string());
+    ls.extras.tags.insert("Some Key".to_string(), "My value".to_string());
 
     // A map can have multiple parts let's add the object to the first one
     map.parts

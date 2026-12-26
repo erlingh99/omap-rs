@@ -56,7 +56,7 @@ pub fn write_objects(
     let mut items = Vec::new();
     let mut layers = Layers::default();
     for (index, object) in map.iter_all_objects().enumerate() {
-        if !object.tags().is_empty() {
+        if !object.extras().tags.is_empty() {
             warnings.map("object tags are not supported");
         }
         match object {
@@ -104,7 +104,7 @@ pub fn write_objects(
             warnings
                 .map("every pattern of an area turns with it in OCAD, also those that should not");
         }
-        let layer = match object.layer() {
+        let layer = match &object.extras().layer {
             Some(name) => layers.number(name)?,
             None => 0,
         };
@@ -125,7 +125,7 @@ pub fn write_objects(
                 warnings.map("lines, areas and texts without any geometry were left out");
             }
             for (mut entry, bytes) in written {
-                if object.is_hidden() {
+                if object.extras().is_hidden {
                     entry.status = ObjectIndexEntry::HIDDEN;
                 }
                 entry.layer = layer;

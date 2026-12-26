@@ -24,10 +24,10 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         if geometry_is_empty(object) {
             warnings.map("lines, areas and texts without any geometry were left out");
         }
-        if object.layer().is_some() {
+        if object.extras().layer.is_some() {
             warnings.map("the layers that objects were imported from were left out");
         }
-        if object.is_hidden() {
+        if object.extras().is_hidden {
             warnings.map("Mapper cannot hide a single object; those hidden were written visible");
         }
         if let MapObject::Text(text) = object

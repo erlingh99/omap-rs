@@ -260,7 +260,8 @@ impl Writer<'_> {
                         );
                     }
                     let flags = self.element_line_style(code, symbol);
-                    let shifted = object.geometry.clone().transform(|c| c + offset);
+                    let mut shifted = object.geometry.clone();
+                    shifted.transform(|c| c + offset);
                     // OCAD knows holes only in areas, so one line per path.
                     for path in shifted.iter() {
                         let coords = write_rings([path], FileCoord::CORNER_POINT)?;
@@ -285,7 +286,8 @@ impl Writer<'_> {
                         self.warnings
                             .symbol(code, "an element area's patterns were dropped");
                     }
-                    let shifted = object.geometry.clone().transform(|c| c + offset);
+                    let mut shifted = object.geometry.clone();
+                    shifted.transform(|c| c + offset);
                     let coords = write_rings(shifted.rings(), FileCoord::CORNER_POINT)?;
                     if coords.is_empty() {
                         continue;

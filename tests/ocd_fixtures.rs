@@ -28,7 +28,7 @@ fn the_example_reads_without_warnings_into_a_valid_map() {
     assert_eq!(reading.map.color_set.len(), 39);
     assert_eq!(reading.map.symbol_set.len(), 171);
     assert_eq!(reading.map.iter_all_objects().count(), 12);
-    assert_eq!(reading.map.templates.len(), 1);
+    assert_eq!(reading.map.templates.behind.len(), 1);
 }
 
 #[test]
@@ -88,7 +88,7 @@ mod against_the_omap {
     use std::cell::RefCell;
     use std::f64::consts::TAU;
 
-    use omap::{Code, Omap};
+    use omap::{Code, Omap, Transformable as _};
 
     use super::{MapObject, ocd, reading};
 

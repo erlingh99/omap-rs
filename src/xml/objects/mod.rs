@@ -124,14 +124,12 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
         geometry: BezierString::new(segments),
         vertex_marks: vertex_marks.into(),
         is_closed: false,
-        end_marks: 0,
     };
     path.validate().ok()?;
     let end_flags = coords.last().map_or(0, |(_, flags)| *flags);
     if end_flags & COORD_FLAG_CLOSE_POINT != 0 {
         path.close();
     }
-    path.end_marks = end_flags & (COORD_FLAG_HOLE_POINT | COORD_FLAG_CURVE_START);
     Some(path)
 }
 
@@ -148,10 +146,6 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
         .map(BezierSegment::end)
         .ok_or(Error::ObjectError)?;
 
-    // With a path after it, the end of the one before must be marked.
-    if let Some((_, flags)) = coords.last_mut() {
-        *flags = *flags & !COORD_FLAG_CURVE_START | COORD_FLAG_HOLE_POINT;
-    }
     coords.reserve(path.geometry.num_points());
     for (index, segment) in path.geometry.segments().enumerate() {
         let dash_flag = dash_flag(path.vertex_marks[index]);
@@ -177,7 +171,7 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
     };
     coords.push((
         to_file_coords(final_vertex)?,
-        path.end_marks | close_flag | final_dash_flag,
+        COORD_FLAG_HOLE_POINT | close_flag | final_dash_flag,
     ));
     Ok(())
 }
@@ -226,7 +220,7 @@ fn parse_tags<R: std::io::BufRead>(
         }
     }
     if !tags.is_empty() {
-        extras.get_mut().tags = tags;
+        extras.tags = tags;
     }
     Ok(())
 }
@@ -374,19 +368,18 @@ mod tests {
     }
 
     #[test]
-    fn the_last_path_is_marked_as_it_was_and_others_always() -> TestResult {
+    fn the_end_of_every_path_is_marked() -> TestResult {
         let read = |flags| {
             bezier_from_file_coords(&[(Coord { x: 0, y: 0 }, 0), (Coord { x: 9, y: 9 }, flags)])
                 .expect("is a path")
         };
+        let mut coords = Vec::new();
         for flags in [0, 1, 16] {
-            let mut coords = Vec::new();
+            assert_eq!(read(flags), read(0), "the paths are the same");
             add_file_coords(&read(flags), &mut coords)?;
-            assert_eq!(coords[1].1, flags);
-            add_file_coords(&read(flags), &mut coords)?;
-            assert_eq!((coords[1].1, coords[3].1), (16, flags));
         }
-        assert_eq!(read(0), read(16), "the paths are the same");
+        let flags: Vec<_> = coords.iter().map(|(_, flags)| *flags).collect();
+        assert_eq!(flags, [0, 16, 0, 16, 0, 16]);
         Ok(())
     }
 
@@ -406,10 +399,7 @@ mod tests {
         let mut open = read(16);
         assert!(!open.is_closed());
         assert_ne!(open, read(2));
-        assert_eq!(
-            BezierPath::from(open.flatten(NonNegativeF64::one()).expect("flattens")),
-            open
-        );
+        assert_eq!(open.flatten(NonNegativeF64::one()).expect("flattens"), open);
         open.close();
         assert_eq!(open, read(2), "closing adds no segment");
         open.open();
@@ -443,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn flattening_and_serialization_retain_dash_points() -> TestResult {
+    fn both_ends_of_a_curve_keep_their_dash_points() -> TestResult {
         let path = BezierPath::new(
             BezierString::new(vec![BezierSegment::new(
                 Coord { x: 0.0, y: 0.0 },
@@ -452,16 +442,6 @@ mod tests {
             )]),
             vec![VertexMarks::BOTH, VertexMarks::BOTH],
         )?;
-
-        let flattened = path.flatten(NonNegativeF64::clamped_from(0.05))?;
-        assert!(flattened.geometry().0.len() > 2);
-        assert_eq!(flattened.vertex_marks().first(), Some(&VertexMarks::BOTH));
-        assert_eq!(flattened.vertex_marks().last(), Some(&VertexMarks::BOTH));
-        assert!(
-            flattened.vertex_marks()[1..flattened.geometry().0.len() - 1]
-                .iter()
-                .all(|marks| !marks.is_marked())
-        );
 
         let mut coords = Vec::new();
         add_file_coords(&path, &mut coords)?;

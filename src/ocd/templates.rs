@@ -17,16 +17,15 @@ use crate::warning::Warnings;
 
 /// Read the background maps.
 pub fn read_templates(strings: &[ParameterString], warnings: &mut Warnings) -> Templates {
-    let mut entries: Vec<TemplateEntry> = strings
+    let mut behind: Vec<TemplateEntry> = strings
         .iter()
         .filter(|string| string.kind == kind::TEMPLATE)
         .map(|string| read_template(string, warnings))
         .collect();
-    entries.reverse();
+    behind.reverse();
     Templates {
-        first_in_front: entries.len(),
-        entries,
-        defaults: Default::default(),
+        behind,
+        ..Templates::default()
     }
 }
 
@@ -111,8 +110,11 @@ fn template_of_kind(path: &Path, common: TemplateCommon) -> Template {
 /// The background map strings for `templates`, in the order reading gives
 /// back.
 pub fn write_templates(templates: &Templates, warnings: &mut Warnings) -> Vec<ParameterString> {
-    let mut in_front = templates.iter().skip(templates.first_in_front());
-    if in_front.any(|entry| entry.template.common().is_open) {
+    if templates
+        .in_front
+        .iter()
+        .any(|entry| entry.template.common().is_open)
+    {
         warnings.map(
             "OCAD draws every background map behind the map; templates in front were moved behind",
         );
@@ -187,12 +189,12 @@ mod tests {
             &mut warnings,
         );
         assert!(warnings.into_vec().is_empty());
-        assert_eq!(templates.entries.len(), 2);
-        assert_eq!(templates.first_in_front(), 2);
+        assert_eq!(templates.behind.len(), 2);
+        assert!(templates.in_front.is_empty());
         // Mapper loses the visibility of a closed template.
         assert!(templates.iter().all(|t| t.template.common().is_open));
 
-        let photo = &templates.entries[0];
+        let photo = &templates.behind[0];
         assert!(matches!(photo.template, Template::Image(_)));
         assert_eq!(photo.template.common().name, "photo.jpg");
         assert_eq!(position(photo), Some(Coord { x: 12.5, y: -3. }));
@@ -204,7 +206,7 @@ mod tests {
         assert!((photo.visibility.opacity.get() - 0.6).abs() < 1e-12);
         assert!(photo.visibility.visible);
 
-        let base = &templates.entries[1];
+        let base = &templates.behind[1];
         assert!(matches!(base.template, Template::Map(_)));
         assert_eq!(
             base.template.common().path.to_string_lossy(),

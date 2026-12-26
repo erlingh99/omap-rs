@@ -1,13 +1,13 @@
 use geo_types::Coord;
 
-use crate::{Result, utils::LocalTransform};
+use crate::{Result, Transformable, utils::LocalTransform};
 
 /// A 3×3 matrix stored in row-major order.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Matrix3x3(pub [f64; 9]);
 
-/// The `<transformations>` block for a non-georeferenced template.
+/// How a template that is not georeferenced is placed on the map.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransformations {
@@ -30,7 +30,7 @@ pub struct TemplateTransformations {
     pub template_to_map_other: Option<Matrix3x3>,
 }
 
-/// Parameters for a single `<transformation>` element.
+/// The position, rotation, scale and shear of a template.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransform {
@@ -79,53 +79,22 @@ impl PassPoint {
     }
 }
 
-impl TemplateTransformations {
-    pub(crate) fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        self.active_transform.transform(&transform);
-        self.other_transform.transform(&transform);
-        for passpoint in &mut self.passpoints {
-            passpoint.transform(&transform);
-        }
+impl Transformable for TemplateTransformations {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.active_transform.try_transform(&transform)?;
+        self.other_transform.try_transform(&transform)?;
+        self.passpoints.try_transform(transform)?;
 
         self.map_to_template = None;
         self.template_to_map = None;
         self.template_to_map_other = None;
         self.is_adjusted = false;
         self.is_adjustment_dirty = true;
-    }
-
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let mut transformed = self.clone();
-        transformed.active_transform.try_transform(&transform)?;
-        transformed.other_transform.try_transform(&transform)?;
-        for passpoint in &mut transformed.passpoints {
-            passpoint.try_transform(&transform)?;
-        }
-
-        transformed.map_to_template = None;
-        transformed.template_to_map = None;
-        transformed.template_to_map_other = None;
-        transformed.is_adjusted = false;
-        transformed.is_adjustment_dirty = true;
-        *self = transformed;
         Ok(())
     }
 }
 
 impl TemplateTransform {
-    pub(crate) fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        self.apply(&LocalTransform::at(self.template_pos, transform));
-    }
-
     /// Applies the linear part of `local` before the rotation, and splits the
     /// product into a rotation and a symmetric matrix of scale and shear again,
     /// as Mapper does.
@@ -165,37 +134,19 @@ impl TemplateTransform {
         };
         self.template_pos = local.position;
     }
+}
 
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
+impl Transformable for TemplateTransform {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
         self.apply(&LocalTransform::try_at(self.template_pos, transform)?);
         Ok(())
     }
 }
 
-impl PassPoint {
-    pub(crate) fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        self.src_coord = transform(self.src_coord);
-        self.dest_coord = transform(self.dest_coord);
-        self.calculated_coord = transform(self.calculated_coord);
-    }
-
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let src_coord = transform(self.src_coord)?;
-        let dest_coord = transform(self.dest_coord)?;
-        let calculated_coord = transform(self.calculated_coord)?;
-
-        self.src_coord = src_coord;
-        self.dest_coord = dest_coord;
-        self.calculated_coord = calculated_coord;
-        Ok(())
+impl Transformable for PassPoint {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.src_coord.try_transform(&transform)?;
+        self.dest_coord.try_transform(&transform)?;
+        self.calculated_coord.try_transform(transform)
     }
 }

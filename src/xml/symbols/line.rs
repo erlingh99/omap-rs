@@ -87,7 +87,7 @@ impl LineSymbolBorder {
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
         let mut bs = BytesStart::new("border").with_attributes([
-            ("color", self.color.priority(color_set).to_string().as_str()),
+            ("color", self.color.to_index(color_set).to_string().as_str()),
             ("width", self.width.to_file_value()?.to_string().as_str()),
             ("shift", self.shift.to_file_value()?.to_string().as_str()),
         ]);
@@ -297,7 +297,7 @@ impl LineSymbol {
         let mut push = |name: &str, value: &dyn std::fmt::Display| {
             bs.push_attribute((name, value.to_string().as_str()));
         };
-        push("color", &self.color.priority(color_set));
+        push("color", &self.color.to_index(color_set));
         push("line_width", &self.line_width.to_file_value()?);
         push("minimum_length", &self.minimum_length.to_file_value()?);
         push("join_style", &(self.join_style as u8));

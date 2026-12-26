@@ -2,100 +2,51 @@ use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon};
 use crate::{
     Code,
     colors::ColorId,
+    references::References,
     symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet},
 };
 
-/// The trait behind [`Shape`]. It is public so it can bound [`Shape`], and
-/// in a private module so only this crate implements it.
-pub(crate) mod sealed {
-    use crate::{references::References, symbols::SymbolId};
-
-    /// What makes a type a [`super::Shape`].
-    pub trait RawShape: Copy + PartialEq + std::fmt::Debug + 'static {
-        /// The handle a public component holds.
-        type Public: Copy + Into<SymbolId> + PartialEq + std::fmt::Debug;
-        /// The symbol a private component is.
-        type Private: References + Clone + PartialEq + std::fmt::Debug;
-    }
-}
-
-/// What a combined symbol may be made of: [`LineShape`] or [`AreaShape`].
-pub trait Shape: sealed::RawShape {}
-
-impl<T: sealed::RawShape> Shape for T {}
-
-/// The shape of a [`CombinedLineSymbol`]: a [`LinePathSymbolId`] public, a
-/// [`LineSymbol`] private. Only lines, so a line object can use it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LineShape;
-
-/// The shape of a [`CombinedAreaSymbol`]: a [`PathSymbolId`] public, an
-/// [`AreaOrLineSymbol`] private.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AreaShape;
-
-impl sealed::RawShape for LineShape {
-    type Public = LinePathSymbolId;
-    type Private = LineSymbol;
-}
-
-impl sealed::RawShape for AreaShape {
-    type Public = PathSymbolId;
-    type Private = AreaOrLineSymbol;
-}
-
 /// A component of a combined symbol: a reference to a symbol in the set, or
 /// a symbol of its own.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(bound(
-        serialize = "S::Public: serde::Serialize, S::Private: serde::Serialize",
-        deserialize = "S::Public: serde::Deserialize<'de>, S::Private: serde::Deserialize<'de>"
-    ))
-)]
-pub enum Component<S: Shape> {
+///
+/// `Id` is the handle a public component holds, and `Private` the symbol a
+/// private one is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Component<Id, Private> {
     /// A reference to another symbol in the symbol set.
     ///
-    /// `None` is a component whose symbol is gone, which the format writes as
-    /// `-1`. It keeps its place among the components, as in Mapper.
-    Public(Option<S::Public>),
+    /// `None` is a component whose symbol is gone. It keeps its place among the
+    /// components, as in Mapper.
+    Public(Option<Id>),
     /// A symbol of this combined symbol's own.
-    Private(S::Private),
+    Private(Private),
 }
 
 /// A symbol built from other symbols, public or private.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(bound(
-        serialize = "S::Public: serde::Serialize, S::Private: serde::Serialize",
-        deserialize = "S::Public: serde::Deserialize<'de>, S::Private: serde::Deserialize<'de>"
-    ))
-)]
-pub struct CombinedSymbol<S: Shape> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CombinedSymbol<Id, Private> {
     /// Common symbol properties.
     pub common: SymbolCommon,
     /// The components.
     /// Public components are added through [`SymbolSet::add_area_component`]
     /// and [`SymbolSet::add_line_component`], which reject any component that
     /// would make the definition cyclic.
-    pub(crate) components: Vec<Component<S>>,
+    pub(crate) components: Vec<Component<Id, Private>>,
 }
 
 /// A combined area symbol: any path symbol public, an area or line private.
-pub type CombinedAreaSymbol = CombinedSymbol<AreaShape>;
+pub type CombinedAreaSymbol = CombinedSymbol<PathSymbolId, AreaOrLineSymbol>;
 
 /// A combined line symbol: a line or combined line public, a line private.
 ///
-/// The format has one type for both kinds of combined symbol. One with no
+/// Mapper has one type for both kinds of combined symbol. One with no
 /// components, or only removed ones, reads back as a [`CombinedAreaSymbol`],
 /// and its line objects as areas, unless another combined line symbol names it.
-pub type CombinedLineSymbol = CombinedSymbol<LineShape>;
+pub type CombinedLineSymbol = CombinedSymbol<LinePathSymbolId, LineSymbol>;
 
-impl<S: Shape> CombinedSymbol<S> {
+impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
     /// Create a new empty combined symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         Self {
@@ -109,17 +60,17 @@ impl<S: Shape> CombinedSymbol<S> {
     }
 
     /// The components, in order.
-    pub fn components(&self) -> impl Iterator<Item = &Component<S>> {
+    pub fn components(&self) -> impl Iterator<Item = &Component<Id, Private>> {
         self.components.iter()
     }
 
-    pub(crate) fn components_mut(&mut self) -> impl Iterator<Item = &mut Component<S>> {
+    pub(crate) fn components_mut(&mut self) -> impl Iterator<Item = &mut Component<Id, Private>> {
         self.components.iter_mut()
     }
 
     /// The symbols the public components name, skipping components whose
     /// symbol is gone.
-    pub fn public_components(&self) -> impl Iterator<Item = S::Public> {
+    pub fn public_components(&self) -> impl Iterator<Item = Id> {
         self.components
             .iter()
             .filter_map(|component| match component {
@@ -129,7 +80,7 @@ impl<S: Shape> CombinedSymbol<S> {
     }
 
     /// The private components, in order.
-    pub fn private_components(&self) -> impl Iterator<Item = &S::Private> {
+    pub fn private_components(&self) -> impl Iterator<Item = &Private> {
         self.components
             .iter()
             .filter_map(|component| match component {
@@ -139,17 +90,17 @@ impl<S: Shape> CombinedSymbol<S> {
     }
 
     /// Removes and returns the component at `index`, keeping the order.
-    pub fn remove_component(&mut self, index: usize) -> Option<Component<S>> {
+    pub fn remove_component(&mut self, index: usize) -> Option<Component<Id, Private>> {
         (index < self.components.len()).then(|| self.components.remove(index))
     }
 
     /// Removes and returns the component at `index`, moving the last one into
     /// its place.
-    pub fn swap_remove_component(&mut self, index: usize) -> Option<Component<S>> {
+    pub fn swap_remove_component(&mut self, index: usize) -> Option<Component<Id, Private>> {
         (index < self.components.len()).then(|| self.components.swap_remove(index))
     }
 
-    pub(crate) fn push_component(&mut self, component: Component<S>) {
+    pub(crate) fn push_component(&mut self, component: Component<Id, Private>) {
         self.components.push(component);
     }
 

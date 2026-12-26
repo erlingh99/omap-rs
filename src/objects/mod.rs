@@ -1,39 +1,3 @@
-/// The accessors of an object's `extras` field.
-macro_rules! extras_accessors {
-    () => {
-        /// The tags associated with the object.
-        pub fn tags(&self) -> &$crate::objects::Tags {
-            &self.extras.get().tags
-        }
-
-        /// Mutably access the tags, allocating the map on first use.
-        pub fn tags_mut(&mut self) -> &mut $crate::objects::Tags {
-            &mut self.extras.get_mut().tags
-        }
-
-        /// Whether this object is hidden, whatever its symbol. An object is
-        /// also not drawn if its symbol is hidden, which this does not tell.
-        pub fn is_hidden(&self) -> bool {
-            self.extras.get().is_hidden
-        }
-
-        /// Hides this object, or shows it again.
-        pub fn set_hidden(&mut self, is_hidden: bool) {
-            self.extras.set_hidden(is_hidden);
-        }
-
-        /// The name of the layer the object was on in the file it was imported
-        /// from, such as a DXF file. OCAD keeps it.
-        pub fn layer(&self) -> Option<&str> {
-            self.extras.get().layer.as_deref()
-        }
-
-        /// Sets the layer the object was imported from.
-        pub fn set_layer(&mut self, layer: Option<String>) {
-            self.extras.set_layer(layer);
-        }
-    };
-}
 mod area_object;
 mod line_object;
 mod point_object;
@@ -47,7 +11,7 @@ use geo_types::{Coord, LineString};
 use indexmap::IndexMap;
 pub use linestring2bezier::{BezierSegment, BezierString};
 
-pub use area_object::{AreaObject, BezierPolygon, FlattenedPolygon, PatternRotation};
+pub use area_object::{AreaObject, BezierPolygon, PatternRotation};
 pub use line_object::{BezierPaths, LineObject};
 pub use point_object::PointObject;
 pub use rectangle_object::RectangleObject;
@@ -119,8 +83,9 @@ impl VertexMarks {
 ///
 /// A nonempty path has marks for the start of every segment, followed by those
 /// of the final segment's end. Consequently, a nonempty path with `n` segments
-/// always has `n + 1` marks. An empty path has no vertices and no marks. For a closed path, the first and final entries describe the same
-/// seam vertex and have the same value.
+/// always has `n + 1` marks. An empty path has no vertices and no marks. For a
+/// closed path, the first and final entries describe the same seam vertex and
+/// have the same value.
 ///
 /// A closed path has its ends in the same place, but a path with its ends in
 /// the same place is not always closed: a line can end where it started. See
@@ -136,20 +101,6 @@ pub struct BezierPath {
     /// for `is_closed`, as a map has a path or more per object.
     pub(crate) vertex_marks: Box<[VertexMarks]>,
     pub(crate) is_closed: bool,
-    /// Flags of the last point that say nothing if no path follows. Kept to
-    /// write a file as it was read.
-    #[cfg_attr(feature = "serde", serde(default = "default_end_marks"))]
-    #[cfg_attr(
-        not(any(feature = "serde", feature = "xml")),
-        expect(dead_code, reason = "only a file has it")
-    )]
-    pub(crate) end_marks: u8,
-}
-
-/// [`BezierPath::end_marks`] of a path that is not from a file: the flag Mapper
-/// marks the end of a path with.
-fn default_end_marks() -> u8 {
-    16
 }
 
 /// Two paths are equal if their coordinates and dash points are, and both or
@@ -185,14 +136,8 @@ impl BezierPath {
     ///
     /// Returns [`Error::InvalidBezierPath`] when an invariant is not upheld.
     pub fn new(geometry: BezierString, vertex_marks: Vec<VertexMarks>) -> Result<Self> {
-        let path = Self {
-            is_closed: ends_meet(&geometry),
-            geometry,
-            vertex_marks: vertex_marks.into(),
-            end_marks: default_end_marks(),
-        };
-        path.validate()?;
-        Ok(path)
+        let is_closed = ends_meet(&geometry);
+        Self::from_parts(geometry, vertex_marks, is_closed)
     }
 
     /// Build a path from what [`Self::into_parts`] returned. Unlike with
@@ -211,7 +156,6 @@ impl BezierPath {
             is_closed,
             geometry,
             vertex_marks: vertex_marks.into(),
-            end_marks: default_end_marks(),
         };
         path.validate()?;
         Ok(path)
@@ -223,7 +167,6 @@ impl BezierPath {
             geometry: BezierString::empty(),
             vertex_marks: Box::default(),
             is_closed: false,
-            end_marks: default_end_marks(),
         }
     }
 
@@ -282,13 +225,10 @@ impl BezierPath {
         };
         *vertex = marks;
 
-        if self.is_closed && self.vertex_marks.len() > 1 {
-            let last = self.vertex_marks.len() - 1;
-            if index == 0 {
-                self.vertex_marks[last] = marks;
-            } else if index == last {
-                self.vertex_marks[0] = marks;
-            }
+        let last = self.vertex_marks.len() - 1;
+        if self.is_closed && (index == 0 || index == last) {
+            self.vertex_marks[0] = marks;
+            self.vertex_marks[last] = marks;
         }
         true
     }
@@ -320,14 +260,12 @@ impl BezierPath {
         if self.is_empty() || self.is_closed {
             return;
         }
-        let mut marks = std::mem::take(&mut self.vertex_marks).into_vec();
-        if ends_meet(&self.geometry) {
-            join_seam(&mut marks);
-        } else {
+        if !ends_meet(&self.geometry) {
             self.geometry.close();
-            marks.push(marks.first().copied().unwrap_or_default());
+            let marks = self.vertex_marks.iter().copied();
+            self.vertex_marks = marks.chain([VertexMarks::NONE]).collect();
         }
-        self.vertex_marks = marks.into();
+        join_seam(&mut self.vertex_marks);
         self.is_closed = true;
     }
 
@@ -352,38 +290,34 @@ impl BezierPath {
         self.vertex_marks.reverse();
     }
 
-    /// Flatten the path while retaining the marks of its vertices.
-    ///
-    /// Approximation vertices inserted inside a Bézier segment are not marked.
+    /// The path with its curves replaced by straight segments, at most
+    /// `allowed_error` from them. The vertices this adds have no marks.
     ///
     /// # Errors
     ///
     /// Returns an error when the tolerance is too small or the path has become
     /// invalid after mutable segment access.
-    pub fn flatten(&self, allowed_error: crate::NonNegativeF64) -> Result<FlattenedPath> {
+    pub fn flatten(&self, allowed_error: crate::NonNegativeF64) -> Result<Self> {
         self.validate()?;
-        let (geometry, segment_end_indices) = self
+        let (line_string, segment_ends) = self
             .geometry
             .to_line_string_with_segment_ends(allowed_error.get())?;
-        let mut vertex_marks = vec![VertexMarks::NONE; geometry.0.len()];
-
-        if let Some(first) = vertex_marks.first_mut() {
-            *first = self.vertex_marks.first().copied().unwrap_or_default();
+        let mut marks = vec![VertexMarks::NONE; line_string.0.len()];
+        let vertices = std::iter::once(0).chain(segment_ends);
+        for (index, vertex) in vertices.zip(&self.vertex_marks) {
+            marks[index] = *vertex;
         }
-        for (index, marks) in segment_end_indices
-            .into_iter()
-            .zip(self.vertex_marks.iter().copied().skip(1))
-        {
-            vertex_marks[index] = marks;
-        }
+        Self::from_parts(straight_segments(&line_string), marks, self.is_closed)
+    }
 
-        let path = FlattenedPath {
-            geometry,
-            vertex_marks,
-            is_closed: self.is_closed,
-        };
-        path.validate()?;
-        Ok(path)
+    /// The coordinates of the path, with its curves replaced by straight
+    /// segments, at most `allowed_error` from them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the tolerance is too small.
+    pub fn to_line_string(&self, allowed_error: crate::NonNegativeF64) -> Result<LineString> {
+        Ok(self.geometry.to_line_string(allowed_error.get())?)
     }
 
     /// Consume the path and return its geometry, the marks of its vertices and
@@ -408,32 +342,16 @@ impl BezierPath {
     ///
     /// Returns [`Error::InvalidBezierPath`] when an invariant is not upheld.
     pub fn validate(&self) -> Result<()> {
-        if self.geometry.is_empty() {
-            return if self.vertex_marks.is_empty() {
-                Ok(())
-            } else {
-                Err(Error::InvalidBezierPath)
-            };
-        }
-
-        if self.num_vertices() != self.num_segments() + 1 {
-            return Err(Error::InvalidBezierPath);
-        }
-
-        let mut segments = self.geometry.segments();
-        let Some(first) = segments.next() else {
-            return Err(Error::InvalidBezierPath);
+        let num_vertices = match self.num_segments() {
+            0 => 0,
+            segments => segments + 1,
         };
-        let mut previous_end = first.end();
-        for segment in segments {
-            if segment.start() != previous_end {
-                return Err(Error::InvalidBezierPath);
-            }
-            previous_end = segment.end();
-        }
-
-        if self.is_closed
-            && (!ends_meet(&self.geometry) || self.vertex_marks.first() != self.vertex_marks.last())
+        let is_connected = |ends: &[BezierSegment]| ends[0].end() == ends[1].start();
+        let is_seam_valid =
+            || ends_meet(&self.geometry) && self.vertex_marks.first() == self.vertex_marks.last();
+        if self.num_vertices() != num_vertices
+            || !self.geometry.0.windows(2).all(is_connected)
+            || (self.is_closed && !is_seam_valid())
         {
             return Err(Error::InvalidBezierPath);
         }
@@ -444,156 +362,33 @@ impl BezierPath {
 /// Every endpoint and Bézier handle is transformed; topology and the marks
 /// of the vertices are kept.
 impl Transformable for BezierPath {
-    fn try_transform<E>(
-        mut self,
-        transform: impl Fn(Coord) -> Result<Coord, E>,
-    ) -> Result<Self, E> {
-        self.geometry = self.geometry.try_transform(transform)?;
-        Ok(self)
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.geometry.try_transform(transform)
     }
 }
 
 /// The path is closed if the ends of the line string are in the same place.
 impl From<LineString> for BezierPath {
-    fn from(geometry: LineString) -> Self {
-        let vertex_marks = vec![VertexMarks::NONE; geometry.0.len()];
-        FlattenedPath {
-            is_closed: geometry.0.len() > 1 && geometry.is_closed(),
+    fn from(line_string: LineString) -> Self {
+        let geometry = straight_segments(&line_string);
+        Self {
+            is_closed: ends_meet(&geometry),
+            vertex_marks: match geometry.num_segments() {
+                0 => Box::default(),
+                segments => vec![VertexMarks::NONE; segments + 1].into(),
+            },
             geometry,
-            vertex_marks,
         }
-        .into()
     }
 }
 
-/// An owned flattened path with [`VertexMarks`] for every coordinate.
-///
-/// Coordinates are implicit straight-segment starts except for the last,
-/// which is the final segment end. Thus a flattened path with `n` segments
-/// has `n + 1` of them. A path without coordinates has none.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct FlattenedPath {
-    geometry: LineString,
-    vertex_marks: Vec<VertexMarks>,
-    is_closed: bool,
-}
-
-impl FlattenedPath {
-    /// Construct flattened geometry and validate its metadata. It is closed if
-    /// its ends are in the same place.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidFlattenedPath`] unless there are marks for every
-    /// coordinate and those of a closed path's seam agree.
-    pub fn new(geometry: LineString, vertex_marks: Vec<VertexMarks>) -> Result<Self> {
-        let path = Self {
-            is_closed: geometry.0.len() > 1 && geometry.is_closed(),
-            geometry,
-            vertex_marks,
-        };
-        path.validate()?;
-        Ok(path)
-    }
-
-    /// Construct flattened geometry from what [`Self::into_parts`] returned.
-    /// Unlike with [`Self::new`], a path whose ends are in the same place can be
-    /// open.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidFlattenedPath`] when an invariant is not upheld.
-    pub fn from_parts(
-        geometry: LineString,
-        vertex_marks: Vec<VertexMarks>,
-        is_closed: bool,
-    ) -> Result<Self> {
-        let path = Self {
-            geometry,
-            vertex_marks,
-            is_closed,
-        };
-        path.validate()?;
-        Ok(path)
-    }
-
-    /// Whether the path is closed, as for [`BezierPath::is_closed`].
-    pub fn is_closed(&self) -> bool {
-        self.is_closed
-    }
-
-    /// Get the flattened coordinates.
-    pub fn geometry(&self) -> &LineString {
-        &self.geometry
-    }
-
-    /// The marks of every coordinate.
-    pub fn vertex_marks(&self) -> &[VertexMarks] {
-        &self.vertex_marks
-    }
-
-    /// Return the number of implicit straight segments.
-    pub fn num_segments(&self) -> usize {
-        self.geometry.0.len().saturating_sub(1)
-    }
-
-    /// Return the number of flattened vertices.
-    pub fn num_vertices(&self) -> usize {
-        self.vertex_marks.len()
-    }
-
-    /// Consume the path and return its coordinates, their marks and whether
-    /// it is closed. See [`Self::from_parts`].
-    pub fn into_parts(self) -> (LineString, Vec<VertexMarks>, bool) {
-        (self.geometry, self.vertex_marks, self.is_closed)
-    }
-
-    /// Validate the number of coordinates and marks.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidFlattenedPath`] when an invariant is not upheld.
-    pub fn validate(&self) -> Result<()> {
-        if self.geometry.0.len() != self.num_vertices()
-            || (self.is_closed
-                && (!self.geometry.is_closed()
-                    || self.vertex_marks.first() != self.vertex_marks.last()))
-        {
-            return Err(Error::InvalidFlattenedPath);
-        }
-        Ok(())
-    }
-}
-
-impl From<FlattenedPath> for BezierPath {
-    fn from(path: FlattenedPath) -> Self {
-        let FlattenedPath {
-            geometry,
-            vertex_marks,
-            is_closed,
-        } = path;
-        if geometry.0.len() < 2 {
-            return Self::empty();
-        }
-        let segments = geometry
-            .0
-            .windows(2)
-            .map(|pair| BezierSegment::new(pair[0], None, pair[1]))
-            .collect();
-        let path = Self {
-            geometry: BezierString::new(segments),
-            vertex_marks: vertex_marks.into(),
-            is_closed,
-            end_marks: default_end_marks(),
-        };
-        debug_assert_eq!(
-            path.num_vertices(),
-            path.num_segments() + 1,
-            "flattened coordinates must have marks for every segment start and the final end"
-        );
-        path
-    }
+fn straight_segments(line_string: &LineString) -> BezierString {
+    let segments = line_string.0.windows(2);
+    BezierString::new(
+        segments
+            .map(|ends| BezierSegment::new(ends[0], None, ends[1]))
+            .collect(),
+    )
 }
 
 /// A path being read from a file, vertex by vertex.
@@ -646,66 +441,64 @@ fn join_seam(marks: &mut [VertexMarks]) {
 }
 
 /// What few objects have.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
-pub(crate) struct Extras {
-    pub(crate) tags: Tags,
-    pub(crate) is_hidden: bool,
-    pub(crate) layer: Option<String>,
+pub struct Extras {
+    /// The tags of the object.
+    pub tags: Tags,
+    /// Whether this object is hidden, whatever its symbol. An object is also not
+    /// drawn if its symbol is hidden, which this does not tell.
+    pub is_hidden: bool,
+    /// The name of the layer the object was on in the file it was imported from,
+    /// such as a DXF file. OCAD keeps it.
+    pub layer: Option<String>,
 }
 
-/// The [`Extras`] of an object. Boxed, as most objects have none.
+/// The [`Extras`] of an object. Boxed, as most objects have none: changing them
+/// allocates them, reading does not.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub(crate) struct ObjectExtras(Option<Box<Extras>>);
+pub struct ObjectExtras(Option<Box<Extras>>);
 
-impl ObjectExtras {
-    pub(crate) fn get(&self) -> &Extras {
+impl std::ops::Deref for ObjectExtras {
+    type Target = Extras;
+
+    fn deref(&self) -> &Extras {
         static NONE: std::sync::LazyLock<Extras> = std::sync::LazyLock::new(Extras::default);
         self.0.as_deref().unwrap_or(&NONE)
     }
+}
 
-    /// Allocates the extras on first use.
-    pub(crate) fn get_mut(&mut self) -> &mut Extras {
+impl std::ops::DerefMut for ObjectExtras {
+    fn deref_mut(&mut self) -> &mut Extras {
         self.0.get_or_insert_with(Box::default)
     }
+}
 
-    fn set_layer(&mut self, layer: Option<String>) {
-        if self.get().layer != layer {
-            self.get_mut().layer = layer;
-        }
-    }
-
-    fn set_hidden(&mut self, is_hidden: bool) {
-        if self.get().is_hidden != is_hidden {
-            self.get_mut().is_hidden = is_hidden;
-        }
-    }
-
-    #[cfg_attr(
-        not(feature = "serde"),
-        expect(dead_code, reason = "only skips a field")
-    )]
-    fn is_empty(&self) -> bool {
-        *self.get() == Extras::default()
+impl ObjectExtras {
+    /// Whether the object has nothing of them.
+    pub fn is_empty(&self) -> bool {
+        **self == Extras::default()
     }
 }
 
 /// No extras are equal to ones with nothing in them.
 impl PartialEq for ObjectExtras {
     fn eq(&self, other: &Self) -> bool {
-        self.get() == other.get()
+        **self == **other
     }
 }
+
+impl Eq for ObjectExtras {}
 
 #[cfg(test)]
 mod tests {
     use geo_types::{Coord, LineString};
     use linestring2bezier::{BezierSegment, BezierString};
 
-    use super::{BezierPath, FlattenedPath, PointObject, VertexMarks};
+    use super::{BezierPath, PointObject, VertexMarks};
     use crate::{Error, NonNegativeF64, Result, Transformable as _};
 
     fn assert_vertex_flag_count(path: &BezierPath) {
@@ -722,14 +515,14 @@ mod tests {
     fn extras_that_are_removed_are_equal_to_none() {
         let object = PointObject::new(None, geo_types::Point::new(0., 0.));
         let mut changed = object.clone();
-        let _old = changed.tags_mut().insert("key".to_owned(), String::new());
+        let _old = changed.extras.tags.insert("key".to_owned(), String::new());
         assert_ne!(changed, object);
-        changed.tags_mut().clear();
+        changed.extras.tags.clear();
         assert_eq!(changed, object);
 
-        changed.set_hidden(true);
+        changed.extras.is_hidden = true;
         assert_ne!(changed, object);
-        changed.set_hidden(false);
+        changed.extras.is_hidden = false;
         assert_eq!(changed, object);
     }
 
@@ -777,21 +570,6 @@ mod tests {
             )
             .is_ok()
         );
-
-        assert!(matches!(
-            FlattenedPath::new(
-                LineString::from(vec![(0.0, 0.0), (1.0, 0.0)]),
-                vec![VertexMarks::NONE]
-            ),
-            Err(Error::InvalidFlattenedPath)
-        ));
-        assert!(matches!(
-            FlattenedPath::new(
-                LineString::from(vec![(0.0, 0.0), (1.0, 0.0)]),
-                vec![VertexMarks::NONE, VertexMarks::NONE, VertexMarks::NONE]
-            ),
-            Err(Error::InvalidFlattenedPath)
-        ));
         Ok(())
     }
 
@@ -805,10 +583,6 @@ mod tests {
         assert!(open.set_vertex_marks(0, VertexMarks::BOTH));
 
         for path in [closed, open] {
-            let flat = path.flatten(NonNegativeF64::one())?;
-            let (geometry, flags, is_closed) = flat.clone().into_parts();
-            assert_eq!(FlattenedPath::from_parts(geometry, flags, is_closed)?, flat);
-
             let (geometry, flags, is_closed) = path.clone().into_parts();
             assert_eq!(BezierPath::from_parts(geometry, flags, is_closed)?, path);
         }
@@ -819,28 +593,44 @@ mod tests {
     }
 
     #[test]
-    fn every_conversion_and_structural_operation_preserves_vertex_flag_count() -> Result<()> {
-        let mut path = BezierPath::from(LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (2.0, 1.0)]));
-        assert_vertex_flag_count(&path);
+    fn flattening_replaces_curves_and_keeps_marks_and_openness() -> Result<()> {
+        let corner = |x, y| Coord { x, y };
+        let handles = Some((corner(0., 1.), corner(1., 1.)));
+        let geometry = BezierString::new(vec![
+            BezierSegment::new(corner(0., 0.), handles, corner(1., 0.)),
+            BezierSegment::new(corner(1., 0.), None, corner(0., 0.)),
+        ]);
+        let marks = vec![VertexMarks::CORNER, VertexMarks::BOTH, VertexMarks::NONE];
+        let path = BezierPath::from_parts(geometry, marks, false)?;
 
-        path.close();
-        assert_vertex_flag_count(&path);
-
-        path.reverse();
-        assert_vertex_flag_count(&path);
-
-        path = path.transform(|coord| Coord {
-            x: coord.x + 1.0,
-            y: coord.y - 1.0,
-        });
-        assert_vertex_flag_count(&path);
-
-        let flattened = path.flatten(NonNegativeF64::clamped_from(0.1))?;
-        assert_eq!(flattened.num_vertices(), flattened.num_segments() + 1);
-        assert_eq!(flattened.vertex_marks().len(), flattened.geometry().0.len());
-
-        let rebuilt = BezierPath::from(flattened);
-        assert_vertex_flag_count(&rebuilt);
+        let flat = path.flatten(NonNegativeF64::clamped_from(0.05))?;
+        assert!(!flat.is_closed());
+        assert!(flat.num_segments() > 2);
+        assert!(
+            flat.segments()
+                .all(|(segment, _)| !segment.is_bezier_curve())
+        );
+        assert_eq!(
+            flat.geometry().to_line_string(1.)?,
+            path.to_line_string(NonNegativeF64::clamped_from(0.05))?
+        );
+        let marked: Vec<_> = flat
+            .segments()
+            .filter(|(_, marks)| marks.is_marked())
+            .map(|(segment, marks)| (segment.start(), marks))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                (corner(0., 0.), VertexMarks::CORNER),
+                (corner(1., 0.), VertexMarks::BOTH)
+            ]
+        );
+        assert!(
+            BezierPath::empty()
+                .flatten(NonNegativeF64::one())?
+                .is_empty()
+        );
         Ok(())
     }
 
@@ -851,9 +641,9 @@ mod tests {
             Some((Coord { x: 0.0, y: 1.0 }, Coord { x: 1.0, y: 1.0 })),
             Coord { x: 1.0, y: 0.0 },
         )]);
-        let path = BezierPath::new(geometry, vec![VertexMarks::BOTH, VertexMarks::NONE])?;
+        let mut path = BezierPath::new(geometry, vec![VertexMarks::BOTH, VertexMarks::NONE])?;
 
-        let path = path.try_transform(|coord| {
+        path.try_transform(|coord| {
             Ok::<_, Error>(Coord {
                 x: coord.x + 2.0,
                 y: coord.y - 3.0,

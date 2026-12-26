@@ -5,9 +5,10 @@ use quick_xml::{Reader, Writer};
 
 use super::UnresolvedComponent;
 use crate::colors::ColorSet;
+use crate::references::References;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaShape, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol,
-    CombinedSymbol, Component, LineSymbol, Shape, SymbolCommon, SymbolSet,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol,
+    Component, LineSymbol, PathSymbolId, SymbolCommon, SymbolId, SymbolSet,
 };
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::colors::FileColors;
@@ -46,7 +47,7 @@ impl PrivatePart for LineSymbol {
     }
 }
 
-impl<S: Shape> CombinedSymbol<S> {
+impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -54,7 +55,7 @@ impl<S: Shape> CombinedSymbol<S> {
         color_set: &ColorSet,
     ) -> Result<()>
     where
-        S::Private: PrivatePart,
+        Private: PrivatePart,
     {
         let mut cs = BytesStart::new("combined_symbol");
         cs.push_attribute(("parts", self.num_components().to_string().as_str()));
@@ -91,7 +92,7 @@ impl CombinedAreaSymbol {
         attributes: SymbolCommon,
     ) -> Result<(Self, Vec<UnresolvedComponent>)> {
         let mut common = attributes;
-        let mut components: Vec<Component<AreaShape>> = Vec::new();
+        let mut components: Vec<Component<PathSymbolId, AreaOrLineSymbol>> = Vec::new();
         let mut unresolved: Vec<UnresolvedComponent> = Vec::new();
 
         let mut buf = Vec::new();

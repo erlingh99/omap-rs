@@ -159,6 +159,29 @@ impl Node {
             }
             "rgb" if self.attribute("method") != "custom" => self.computed.extend(["r", "g", "b"]),
             "passpoint" => self.computed.push("error"),
+            // A path ends at the last point, whether its flags say so or not. A
+            // curve cannot start there.
+            "coords" => {
+                let (before, last) = self.text.rsplit_once(';').map_or(("", ""), |(coords, _)| {
+                    coords.rsplit_once(';').unwrap_or(("", coords))
+                });
+                let last: Vec<_> = last.split_whitespace().collect();
+                if let [x, y, flags] = last[..] {
+                    let flags = flags.parse::<u8>().expect("is a number") & !(16 | 1);
+                    self.text = format!("{before};{x} {y} {flags};");
+                } else if let [x, y] = last[..] {
+                    self.text = format!("{before};{x} {y} 0;");
+                }
+            }
+            // A code is compared by its numbers.
+            "symbol" => {
+                if let Some(code) = self.attributes.get_mut("code") {
+                    *code = code.trim_end_matches(".0").to_owned();
+                    if code.is_empty() {
+                        *code = "0".to_owned();
+                    }
+                }
+            }
             "parts" => {
                 self.attributes.remove("current");
             }
@@ -278,7 +301,7 @@ const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
 const ISOM_10000: &[u8] = include_bytes!("../src/default_maps/isom_10000.omap");
 const ISSPROM_4000: &[u8] = include_bytes!("../src/default_maps/issprom_4000.omap");
 const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.omap");
-const UNUSUAL_VALUES: &[u8] = include_bytes!("unusual_values.xml");
+const UNUSUAL_VALUES: &[u8] = include_bytes!("unusual_values.omap");
 
 #[test]
 fn isom_15000() {

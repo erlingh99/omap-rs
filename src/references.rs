@@ -3,7 +3,7 @@
 //! Every value that can name a color or a symbol says which ones through
 //! [`References::references`], and drops the ones that no longer resolve
 //! through [`References::prune`]. Everything else is derived from those two:
-//! [`References::dangles`], [`crate::Omap::prune_dangling_references`] and the
+//! [`References::dangling`], [`crate::Omap::prune_dangling_references`] and the
 //! `colors()` methods of the symbols, which [`crate::Omap::validate`] checks.
 //!
 //! A value's references are its own fields and those of any symbol embedded in
@@ -11,19 +11,20 @@
 //! components). A public combined-symbol component is one symbol reference:
 //! the colors of that symbol are its own, not the combined symbol's.
 //!
-//! Pruning follows the format, as Mapper does when a color or symbol is deleted:
+//! Pruning does what Mapper does when a color or symbol is deleted:
 //! a dangling color becomes [`SymbolColor::NoColor`], a dangling symbol becomes
-//! `None` (written as `-1`), and a dangling mixed-color component is removed.
+//! `None`, and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
 
 use std::collections::HashSet;
 
 use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor};
-use crate::objects::MapObject;
+use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, BorderStyle, CombinedSymbol, Component, Element, FillPattern,
-    LineSymbol, PointSymbol, RectangleSymbol, Shape, SwitchedOffSymbols, Symbol, SymbolId,
-    SymbolKey, SymbolSet, TextSymbol,
+    AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
+    Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol, LineSymbolBorder,
+    PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId, SwitchedOffSymbols, Symbol,
+    SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color or symbol a value refers to.
@@ -72,15 +73,19 @@ pub trait References {
     /// Drop every reference `live` does not hold.
     ///
     /// Must reach exactly the references [`References::references`] visits:
-    /// after a prune, [`References::dangles`] is false.
+    /// after a prune, [`References::dangling`] is `None`.
     fn prune(&mut self, live: &Live);
 
-    /// Whether this value refers to anything `live` does not hold, which is
-    /// whether [`References::prune`] would change it.
-    fn dangles(&self, live: &Live) -> bool {
-        let mut dangles = false;
-        self.references(&mut |reference| dangles |= !live.holds(reference));
-        dangles
+    /// The first reference `live` does not hold. If there is none,
+    /// [`References::prune`] changes nothing.
+    fn dangling(&self, live: &Live) -> Option<Reference> {
+        let mut dangling = None;
+        self.references(&mut |reference| {
+            if dangling.is_none() && !live.holds(reference) {
+                dangling = Some(reference);
+            }
+        });
+        dangling
     }
 }
 
@@ -188,186 +193,125 @@ impl References for MixedColor {
     }
 }
 
-impl References for PointSymbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        self.inner_color.references(visit);
-        self.outer_color.references(visit);
-        self.elements.references(visit);
-    }
+/// Implements [`References`] for structs by the fields that hold references.
+macro_rules! references_of_fields {
+    ($($type:ty { $($field:ident),+ })+) => {$(
+        impl References for $type {
+            fn references(&self, visit: &mut impl FnMut(Reference)) {
+                $(self.$field.references(visit);)+
+            }
 
-    fn prune(&mut self, live: &Live) {
-        self.inner_color.prune(live);
-        self.outer_color.prune(live);
-        self.elements.prune(live);
-    }
-}
-
-impl References for Element {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::Point { symbol, .. } => symbol.references(visit),
-            Self::Line { symbol, .. } => symbol.references(visit),
-            Self::Area { symbol, .. } => symbol.references(visit),
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::Point { symbol, .. } => symbol.prune(live),
-            Self::Line { symbol, .. } => symbol.prune(live),
-            Self::Area { symbol, .. } => symbol.prune(live),
-        }
-    }
-}
-
-impl References for LineSymbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        self.color.references(visit);
-        self.border.references(visit);
-        self.start_symbol.references(visit);
-        self.mid_symbol.references(visit);
-        self.second_mid_symbol.references(visit);
-        self.end_symbol.references(visit);
-        self.dash_symbol.references(visit);
-        self.switched_off.references(visit);
-    }
-
-    fn prune(&mut self, live: &Live) {
-        self.color.prune(live);
-        self.border.prune(live);
-        self.start_symbol.prune(live);
-        self.end_symbol.prune(live);
-        self.mid_symbol.prune(live);
-        self.second_mid_symbol.prune(live);
-        self.dash_symbol.prune(live);
-        self.switched_off.prune(live);
-    }
-}
-
-impl References for SwitchedOffSymbols {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        self.start.references(visit);
-        self.second_mid.references(visit);
-        self.end.references(visit);
-        self.dash.references(visit);
-    }
-
-    fn prune(&mut self, live: &Live) {
-        self.start.prune(live);
-        self.second_mid.prune(live);
-        self.end.prune(live);
-        self.dash.prune(live);
-    }
-}
-
-impl References for BorderStyle {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::SymmetricBorder { both } => both.color.references(visit),
-            Self::AsymmetricBorder { left, right } => {
-                left.color.references(visit);
-                right.color.references(visit);
+            fn prune(&mut self, live: &Live) {
+                $(self.$field.prune(live);)+
             }
         }
-    }
+    )+};
+}
 
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::SymmetricBorder { both } => both.color.prune(live),
-            Self::AsymmetricBorder { left, right } => {
-                left.color.prune(live);
-                right.color.prune(live);
+references_of_fields! {
+    PointSymbol { inner_color, outer_color, elements }
+    LineSymbol {
+        color, border, start_symbol, mid_symbol, second_mid_symbol, end_symbol, dash_symbol,
+        switched_off
+    }
+    SwitchedOffSymbols { start, second_mid, end, dash }
+    LineSymbolBorder { color }
+    AreaSymbol { color, patterns }
+    TextSymbol { color, line_below, framing, framing_symbol }
+    LineBelow { color }
+    Framing { color }
+    RectangleSymbol { color }
+    PointObject { symbol }
+    LineObject { symbol }
+    AreaObject { symbol }
+    TextObject { symbol }
+    RectangleObject { symbol }
+}
+
+/// Implements [`References`] for enums by what each variant holds of them.
+macro_rules! references_of_variants {
+    ($($type:ty { $($variant:ident $fields:tt => $($held:ident),+;)+ })+) => {$(
+        impl References for $type {
+            fn references(&self, visit: &mut impl FnMut(Reference)) {
+                match self {
+                    $(Self::$variant $fields => { $($held.references(visit);)+ })+
+                }
+            }
+
+            fn prune(&mut self, live: &Live) {
+                match self {
+                    $(Self::$variant $fields => { $($held.prune(live);)+ })+
+                }
             }
         }
+    )+};
+}
+
+references_of_variants! {
+    Element {
+        Point { symbol, .. } => symbol;
+        Line { symbol, .. } => symbol;
+        Area { symbol, .. } => symbol;
+    }
+    BorderStyle {
+        SymmetricBorder { both } => both;
+        AsymmetricBorder { left, right } => left, right;
+    }
+    FillPattern {
+        LinePattern { line_color, .. } => line_color;
+        PointPattern { point, .. } => point;
+    }
+    AreaOrLineSymbol {
+        Area(symbol) => symbol;
+        Line(symbol) => symbol;
+    }
+    Symbol {
+        Line(symbol) => symbol;
+        Area(symbol) => symbol;
+        Point(symbol) => symbol;
+        Text(symbol) => symbol;
+        Rectangle(symbol) => symbol;
+        CombinedArea(symbol) => symbol;
+        CombinedLine(symbol) => symbol;
+    }
+    MapObject {
+        Point(object) => object;
+        Line(object) => object;
+        Area(object) => object;
+        Text(object) => object;
+        Rectangle(object) => object;
     }
 }
 
-impl References for AreaSymbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        self.color.references(visit);
-        self.patterns.references(visit);
-    }
+/// Implements [`References`] for a handle that can be left out. One that is gone
+/// becomes `None`.
+macro_rules! references_of_ids {
+    ($($id:ty),+) => {$(
+        impl References for Option<$id> {
+            fn references(&self, visit: &mut impl FnMut(Reference)) {
+                if let Some(id) = self {
+                    visit(Reference::Symbol((*id).into()));
+                }
+            }
 
-    fn prune(&mut self, live: &Live) {
-        self.color.prune(live);
-        self.patterns.prune(live);
-    }
+            fn prune(&mut self, live: &Live) {
+                let _gone = self.take_if(|id| !live.holds_symbol(*id));
+            }
+        }
+    )+};
 }
 
-impl References for FillPattern {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::LinePattern { line_color, .. } => line_color.references(visit),
-            Self::PointPattern { point, .. } => point.references(visit),
-        }
-    }
+references_of_ids!(
+    PointSymbolId,
+    LinePathSymbolId,
+    AreaPathSymbolId,
+    TextSymbolId,
+    RectangleSymbolId
+);
 
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::LinePattern { line_color, .. } => line_color.prune(live),
-            Self::PointPattern { point, .. } => point.prune(live),
-        }
-    }
-}
-
-impl References for TextSymbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        self.color.references(visit);
-        if let Some(below) = &self.line_below {
-            below.color.references(visit);
-        }
-        if let Some(framing) = &self.framing {
-            framing.color.references(visit);
-        }
-        if let Some(id) = self.framing_symbol {
-            visit(Reference::Symbol(id.into()));
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        self.color.prune(live);
-        if let Some(below) = &mut self.line_below {
-            below.color.prune(live);
-        }
-        if let Some(framing) = &mut self.framing {
-            framing.color.prune(live);
-        }
-        if self.framing_symbol.is_some_and(|id| !live.holds_symbol(id)) {
-            self.framing_symbol = None;
-        }
-    }
-}
-
-impl References for RectangleSymbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        self.color.references(visit);
-    }
-
-    fn prune(&mut self, live: &Live) {
-        self.color.prune(live);
-    }
-}
-
-impl References for AreaOrLineSymbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::Area(symbol) => symbol.references(visit),
-            Self::Line(symbol) => symbol.references(visit),
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::Area(symbol) => symbol.prune(live),
-            Self::Line(symbol) => symbol.prune(live),
-        }
-    }
-}
-
-/// A public component is a symbol reference: a gone one becomes `None` and
-/// keeps its place, as Mapper does. A private component is walked like any
-/// embedded symbol.
-impl<S: Shape> References for CombinedSymbol<S> {
+/// A public component whose symbol is gone becomes `None` and keeps its place,
+/// as in Mapper. A private one is walked like any embedded symbol.
+impl<Id: Copy + Into<SymbolId>, S: References> References for CombinedSymbol<Id, S> {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         for component in self.components() {
             match component {
@@ -382,57 +326,9 @@ impl<S: Shape> References for CombinedSymbol<S> {
         for component in self.components_mut() {
             match component {
                 Component::Public(id) => {
-                    if id.is_some_and(|id| !live.holds_symbol(id)) {
-                        *id = None;
-                    }
+                    let _gone = id.take_if(|id| !live.holds_symbol(*id));
                 }
                 Component::Private(symbol) => symbol.prune(live),
-            }
-        }
-    }
-}
-
-impl References for Symbol {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::Line(symbol) => symbol.references(visit),
-            Self::Area(symbol) => symbol.references(visit),
-            Self::Point(symbol) => symbol.references(visit),
-            Self::Text(symbol) => symbol.references(visit),
-            Self::Rectangle(symbol) => symbol.references(visit),
-            Self::CombinedArea(symbol) => symbol.references(visit),
-            Self::CombinedLine(symbol) => symbol.references(visit),
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        match self {
-            Self::Line(symbol) => symbol.prune(live),
-            Self::Area(symbol) => symbol.prune(live),
-            Self::Point(symbol) => symbol.prune(live),
-            Self::Text(symbol) => symbol.prune(live),
-            Self::Rectangle(symbol) => symbol.prune(live),
-            Self::CombinedArea(symbol) => symbol.prune(live),
-            Self::CombinedLine(symbol) => symbol.prune(live),
-        }
-    }
-}
-
-impl References for MapObject {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        if let Some(id) = self.symbol() {
-            visit(Reference::Symbol(id));
-        }
-    }
-
-    fn prune(&mut self, live: &Live) {
-        if self.symbol().is_some_and(|id| !live.holds_symbol(id)) {
-            match self {
-                Self::Point(object) => object.symbol = None,
-                Self::Line(object) => object.symbol = None,
-                Self::Area(object) => object.symbol = None,
-                Self::Text(object) => object.symbol = None,
-                Self::Rectangle(object) => object.symbol = None,
             }
         }
     }
@@ -441,225 +337,73 @@ impl References for MapObject {
 #[expect(clippy::unwrap_used, reason = "tests build known-good values")]
 #[cfg(test)]
 mod tests {
-    use geo_types::{LineString, Point};
+    use geo_types::LineString;
 
-    use super::{Live, References};
+    use super::{Live, References as _};
     use crate::{
-        Code, NonNegativeF64, UnitF64,
+        Code, UnitF64,
         colors::{
-            Cmyk, Color, ColorComponent, ColorId, ColorSet, MixedColor, SpotColor, SpotColorId,
+            Cmyk, ColorComponent, ColorId, ColorSet, MixedColor, SpotColor, SpotColorId,
             SymbolColor,
         },
-        objects::{LineObject, MapObject, PointObject},
+        objects::LineObject,
         symbols::{
-            AreaOrLineSymbol, AreaSymbol, BorderStyle, ClippingOption, CombinedAreaSymbol,
-            Component, Element, FillPattern, Framing, FramingMode, Irregularity, LineBelow,
-            LineSymbol, LineSymbolBorder, PathSymbolId, PointSymbol, PointSymbolId,
-            RectangleSymbol, SwitchedOffSymbols, Symbol, SymbolSet, TextSymbol,
+            AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, Component, LineSymbol, SymbolSet,
         },
     };
 
-    /// Handles to a color and two symbols that have all been removed again.
-    struct Gone {
-        color: ColorId,
-        spot: SpotColorId,
-        point: PointSymbolId,
-        path: PathSymbolId,
-        live: Live,
-    }
-
-    fn gone() -> Gone {
+    #[test]
+    fn only_references_that_are_gone_are_pruned() {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).unwrap();
-        let color = colors.push(SpotColor::new("black", "black", cmyk));
-        let spot = SpotColorId(color.0);
-        let _removed = colors.remove(color);
+        let [kept, gone] =
+            ["kept", "gone"].map(|name| colors.push(SpotColor::new(name, name, cmyk)));
+        let _removed = colors.remove(gone);
+        let mut symbols = SymbolSet::new("test");
+        let [line, gone_line] = ["kept", "gone"]
+            .map(|name| symbols.add_line_symbol(LineSymbol::new(Code::default(), name)));
+        let _removed = symbols.remove(gone_line.into());
+        let live = Live::of(&colors, &symbols);
 
-        let mut symbol_set = SymbolSet::new("test");
-        let point = symbol_set.add_point_symbol(PointSymbol::new(Code::default(), "point"));
-        let line = symbol_set.add_line_symbol(LineSymbol::new(Code::default(), "line"));
-        let path = PathSymbolId::from(line);
-        let _removed = symbol_set.remove(point.into());
-        let _removed = symbol_set.remove(line.into());
+        let share = |color: ColorId| ColorComponent {
+            factor: UnitF64::one(),
+            color: SpotColorId(color.0),
+        };
+        let mut mixed = MixedColor::new("mixed", vec![share(gone), share(kept)]);
+        assert!(mixed.dangling(&live).is_some());
+        mixed.prune(&live);
+        assert_eq!(mixed.components, [share(kept)]);
 
-        Gone {
-            color,
-            spot,
-            point,
-            path,
-            live: Live::of(&colors, &symbol_set),
+        let combined = |public: [_; 2], colors: [_; 2]| {
+            let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
+            for id in public {
+                symbol.push_component(Component::Public(id));
+            }
+            for color in colors {
+                let area = AreaSymbol::new(Code::default(), "private").with_color(color);
+                symbol.push_component(Component::Private(AreaOrLineSymbol::Area(area)));
+            }
+            symbol
+        };
+        let color = SymbolColor::Color;
+        let mut symbol = combined(
+            [Some(gone_line.into()), Some(line.into())],
+            [color(gone), color(kept)],
+        );
+        symbol.prune(&live);
+        assert!(symbol.dangling(&live).is_none());
+        let expected = combined(
+            [None, Some(line.into())],
+            [SymbolColor::NoColor, color(kept)],
+        );
+        assert_eq!(symbol, expected);
+
+        for (id, expected) in [(line, Some(line.into())), (gone_line, None)] {
+            let path = LineString::from(vec![(0., 0.), (1., 1.)]);
+            let mut object = LineObject::new(Some(id.into()), path);
+            object.prune(&live);
+            assert_eq!(object.symbol, expected);
         }
-    }
-
-    fn color(gone: &Gone) -> SymbolColor {
-        SymbolColor::Color(gone.color)
-    }
-
-    /// A point symbol with every reference set: 4 colors.
-    fn point(gone: &Gone) -> PointSymbol {
-        let mut inner = PointSymbol::new(Code::default(), "inner");
-        inner.inner_color = color(gone);
-        let mut line = LineSymbol::new(Code::default(), "element");
-        line.color = color(gone);
-
-        let mut point = PointSymbol::new(Code::default(), "point");
-        point.inner_color = color(gone);
-        point.outer_color = color(gone);
-        point.elements = vec![
-            Element::Point {
-                symbol: Box::new(inner),
-                object: Box::new(PointObject::new(None, Point::new(0., 0.))),
-            },
-            Element::Line {
-                symbol: Box::new(line),
-                object: Box::new(LineObject::new(
-                    None,
-                    LineString::from(vec![(0., 0.), (1., 1.)]),
-                )),
-            },
-        ];
-        point
-    }
-
-    /// A line symbol with every reference set: 3 colors and 9 points.
-    fn line(gone: &Gone) -> LineSymbol {
-        let border = || LineSymbolBorder {
-            color: color(gone),
-            width: NonNegativeF64::default(),
-            shift: NonNegativeF64::default(),
-            dashed: None,
-        };
-        let mut line = LineSymbol::new(Code::default(), "line");
-        line.color = color(gone);
-        line.border = Some(Box::new(BorderStyle::AsymmetricBorder {
-            left: border(),
-            right: border(),
-        }));
-        line.start_symbol = Some(Box::new(point(gone)));
-        line.end_symbol = Some(Box::new(point(gone)));
-        line.mid_symbol = Some(Box::new(point(gone)));
-        line.dash_symbol = Some(Box::new(point(gone)));
-        line.second_mid_symbol = Some(Box::new(point(gone)));
-        line.switched_off = Some(Box::new(SwitchedOffSymbols {
-            start: Some(point(gone)),
-            second_mid: Some(point(gone)),
-            end: Some(point(gone)),
-            dash: Some(point(gone)),
-        }));
-        line
-    }
-
-    /// An area symbol with every reference set: 2 colors and a point.
-    fn area(gone: &Gone) -> AreaSymbol {
-        let mut area = AreaSymbol::new(Code::default(), "area");
-        area.color = color(gone);
-        area.patterns = vec![
-            FillPattern::LinePattern {
-                clip_options: ClippingOption::default(),
-                offset_along_line: NonNegativeF64::default(),
-                angle: 0.,
-                line_spacing: NonNegativeF64::default(),
-                line_offset: NonNegativeF64::default(),
-                line_color: color(gone),
-                line_width: NonNegativeF64::default(),
-                rotatable: false,
-            },
-            FillPattern::PointPattern {
-                clip_options: ClippingOption::default(),
-                angle: 0.,
-                line_spacing: NonNegativeF64::default(),
-                line_offset: NonNegativeF64::default(),
-                offset_along_line: NonNegativeF64::default(),
-                point_distance: NonNegativeF64::default(),
-                point: point(gone),
-                irregularity: Irregularity::default(),
-                rotatable: false,
-            },
-        ];
-        area
-    }
-
-    /// A text symbol with every reference set: 3 colors and a symbol.
-    fn text(gone: &Gone) -> TextSymbol {
-        let mut text = TextSymbol::new(Code::default(), "text");
-        text.color = color(gone);
-        text.line_below = Some(LineBelow {
-            color: color(gone),
-            width: NonNegativeF64::default(),
-            distance: NonNegativeF64::default(),
-        });
-        text.framing = Some(Framing {
-            mode: FramingMode::Line,
-            color: color(gone),
-            ..Framing::default()
-        });
-        text.framing_symbol = Some(gone.point);
-        text
-    }
-
-    /// A public component, then a private area and a private line.
-    fn combined(gone: &Gone) -> CombinedAreaSymbol {
-        let mut combined = CombinedAreaSymbol::new(Code::default(), "combined");
-        combined.push_component(Component::Public(Some(gone.path)));
-        combined.push_component(Component::Private(AreaOrLineSymbol::Area(area(gone))));
-        combined.push_component(Component::Private(AreaOrLineSymbol::Line(line(gone))));
-        combined
-    }
-
-    fn count(value: &impl References) -> usize {
-        let mut count = 0;
-        value.references(&mut |_| count += 1);
-        count
-    }
-
-    /// `references` visits every field set, and `prune` drops every one it
-    /// visits, so the two cannot drift apart unnoticed.
-    fn assert_prunes_all(mut value: impl References, live: &Live, references: usize) {
-        assert_eq!(count(&value), references, "references visits every field");
-        assert!(value.dangles(live), "every reference is gone");
-        value.prune(live);
-        assert!(!value.dangles(live), "prune reaches what references visits");
-        assert_eq!(
-            count(&value),
-            0,
-            "every reference was gone, so none is left"
-        );
-    }
-
-    #[test]
-    fn prune_reaches_every_reference_of_every_value() {
-        let gone = gone();
-        let live = &gone.live;
-        let point_refs = 4;
-        let line_refs = 3 + 9 * point_refs;
-        let area_refs = 2 + point_refs;
-
-        assert_prunes_all(Symbol::Point(Box::new(point(&gone))), live, point_refs);
-        assert_prunes_all(Symbol::Line(Box::new(line(&gone))), live, line_refs);
-        assert_prunes_all(Symbol::Area(Box::new(area(&gone))), live, area_refs);
-        assert_prunes_all(Symbol::Text(Box::new(text(&gone))), live, 4);
-        let mut rectangle = RectangleSymbol::new(Code::default(), "rectangle");
-        rectangle.color = color(&gone);
-        assert_prunes_all(Symbol::Rectangle(Box::new(rectangle)), live, 1);
-        assert_prunes_all(
-            Symbol::CombinedArea(Box::new(combined(&gone))),
-            live,
-            1 + area_refs + line_refs,
-        );
-        let component = ColorComponent {
-            factor: UnitF64::try_from(1.).unwrap(),
-            color: gone.spot,
-        };
-        assert_prunes_all(
-            Color::Mixed(MixedColor::new("mix", vec![component])),
-            live,
-            1,
-        );
-        assert_prunes_all(
-            MapObject::Point(PointObject::new(Some(gone.point), Point::new(0., 0.))),
-            live,
-            1,
-        );
     }
 
     #[test]
