@@ -4,7 +4,7 @@ use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
 use crate::objects::MapObject;
-use crate::parts::{MapPart, MapParts};
+use crate::parts::MapPart;
 use crate::symbols::SymbolSet;
 use crate::xml::Result;
 use crate::xml::objects::geometry_is_empty;
@@ -62,38 +62,36 @@ impl MapPart {
     }
 }
 
-impl MapParts {
-    pub(in crate::xml) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        symbols: &SymbolSet,
-    ) -> Result<()> {
-        Tag::new("parts")
-            .attr("count", self.0.len())
-            .attr("current", 0)
-            .content(writer, |writer| {
+pub(in crate::xml) fn write_parts<W: std::io::Write>(
+    parts: &[MapPart],
+    writer: &mut Writer<W>,
+    symbols: &SymbolSet,
+) -> Result<()> {
+    Tag::new("parts")
+        .attr("count", parts.len())
+        .attr("current", 0)
+        .content(writer, |writer| {
+            new_line(writer)?;
+            for part in parts {
+                part.write(writer, symbols)?;
                 new_line(writer)?;
-                for part in &self.0 {
-                    part.write(writer, symbols)?;
-                    new_line(writer)?;
-                }
-                Ok(())
-            })
-    }
-
-    pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut XmlReader<R>,
-        symbols: &SymbolSet,
-    ) -> Result<Self> {
-        let mut parts = Vec::new();
-        reader.children("parts", |reader, name, element| {
-            if name == "part" {
-                parts.push(MapPart::parse(reader, element, symbols)?);
             }
             Ok(())
-        })?;
-        Ok(Self(parts))
-    }
+        })
+}
+
+pub(in crate::xml) fn read_parts<R: std::io::BufRead>(
+    reader: &mut XmlReader<R>,
+    symbols: &SymbolSet,
+) -> Result<Vec<MapPart>> {
+    let mut parts = Vec::new();
+    reader.children("parts", |reader, name, element| {
+        if name == "part" {
+            parts.push(MapPart::parse(reader, element, symbols)?);
+        }
+        Ok(())
+    })?;
+    Ok(parts)
 }
 
 #[cfg(test)]

@@ -55,9 +55,6 @@ pub enum Error {
     /// A `&str` UTF-8 conversion error.
     #[error(transparent)]
     StrUtf8Error(#[from] std::str::Utf8Error),
-    /// Map parts could not be merged (indices out of range or identical).
-    #[error("Could not merge map parts. Check that the indices are different and in range")]
-    MapPartMergeError,
     /// Failed to parse an integer.
     #[error(transparent)]
     ParseIntError(#[from] std::num::ParseIntError),

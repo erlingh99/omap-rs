@@ -2,7 +2,7 @@ use crate::Transformable as _;
 use crate::colors::ColorSet;
 use crate::geo_referencing::{GeoRef, MapTransform};
 use crate::objects::MapObject;
-use crate::parts::{MapPart, MapParts};
+use crate::parts::MapPart;
 use crate::references::{Live, Reference, References as _};
 use crate::symbols::SymbolSet;
 use crate::templates::Templates;
@@ -27,7 +27,7 @@ pub struct Omap {
     /// The set of map symbols.
     pub symbol_set: SymbolSet,
     /// The map parts (layers) containing objects.
-    pub parts: MapParts,
+    pub parts: Vec<MapPart>,
     /// Background templates attached to the map.
     pub templates: Templates,
     /// View settings (zoom, grid, visibility).
@@ -42,7 +42,7 @@ impl Omap {
             geo_referencing: GeoRef::new(scale_denominator),
             color_set: ColorSet::new(),
             symbol_set: SymbolSet::new("Custom"),
-            parts: MapParts::new_with_default_part(),
+            parts: vec![MapPart::new("Map")],
             templates: Default::default(),
             view: Default::default(),
         }
