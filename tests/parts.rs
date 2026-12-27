@@ -3,6 +3,7 @@
 
 #![cfg(feature = "xml")]
 
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use geo_types::Point;
@@ -385,6 +386,18 @@ fn interleaved() -> (Omap, MapPartId, MapPartId, Vec<ObjectId>) {
 }
 
 #[test]
+fn nothing_moves_if_one_of_the_objects_is_gone() {
+    let (mut map, first, second, ids) = interleaved();
+    let _removed = map.objects.remove(ids[0]).expect("is in the map");
+    let moved = HashSet::from([ids[0], ids[3]]);
+    assert!(matches!(
+        map.move_objects(&moved, first),
+        Err(Error::NotFound)
+    ));
+    assert_eq!(xs_in(&map, second), [4.]);
+}
+
+#[test]
 fn objects_that_change_part_go_last_there() {
     let (mut map, first, second, ids) = interleaved();
     map.move_object(ids[0], first).expect("both are in the map");
@@ -392,6 +405,12 @@ fn objects_that_change_part_go_last_there() {
     map.move_object(ids[1], first).expect("both are in the map");
     assert_eq!(xs_in(&map, first), [2., 3., 1.], "it was there already");
     assert_eq!(xs_in(&map, second), [4.]);
+
+    let (mut map, first, _, ids) = interleaved();
+    let moved = HashSet::from([ids[3], ids[1], ids[0]]);
+    map.move_objects(&moved, first).expect("all are in the map");
+    assert_eq!(xs_in(&map, first), [2., 3., 1., 4.]);
+    assert!(ids.iter().all(|&id| map.objects.part_of(id) == Some(first)));
 
     let (mut map, first, second, _) = interleaved();
     map.merge_parts(first, second).expect("both are in the map");

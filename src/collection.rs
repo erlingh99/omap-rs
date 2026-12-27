@@ -474,9 +474,11 @@ impl<Id: Handle> Collection<Id> {
         Ok(())
     }
 
-    /// Sorts the items by `key`. The sort is stable.
-    pub fn sort_by_key<S: Ord>(&mut self, key: impl Fn(&Id::Item) -> S) {
-        self.items_mut().sort_by(|_, a, _, b| key(a).cmp(&key(b)));
+    /// Sorts the items by `key`, which is called once for each. The sort is stable.
+    pub fn sort_by_key<S: Ord>(&mut self, key: impl Fn(Entry<'_, Id, Id::Item>) -> S) {
+        let origin = self.origin;
+        self.items_mut()
+            .sort_by_cached_key(|item, value| key(entry(origin, (item, value))));
     }
 
     /// Every item with its handle.
@@ -807,7 +809,7 @@ mod tests {
         let mut collection = collection_of(&["c", "a", "d", "b"]);
         let ids = ids(&collection);
 
-        collection.sort_by_key(Clone::clone);
+        collection.sort_by_key(|item| item.value().clone());
 
         assert_eq!(order(&collection), ["a", "b", "c", "d"]);
         assert_eq!(value(&collection, ids[0]), Some("c"));
@@ -954,7 +956,7 @@ mod tests {
         let doomed = id_at(&collection, 2);
         let _removed = collection.remove(doomed);
         let added = collection.push("e".to_owned());
-        collection.sort_by_key(Clone::clone);
+        collection.sort_by_key(|item| item.value().clone());
 
         let before: Vec<(TestId, String, usize)> = collection
             .iter()

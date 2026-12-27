@@ -9,6 +9,7 @@ use crate::templates::Templates;
 use crate::view::View;
 use crate::{Error, Result, ValidationError};
 use geo_types::Coord;
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 /// All objects are in map coordinates i.e given in mm of paper
@@ -112,6 +113,26 @@ impl Omap {
             return Err(Error::NotFound);
         }
         self.objects.move_to(id, part)
+    }
+
+    /// Moves the objects of `ids` to `part`, after the objects there and in the
+    /// order they are in now. Those in `part` already stay where they are. The
+    /// objects keep their handles.
+    ///
+    /// Use this to move many objects: [`Self::move_object`] goes through every
+    /// object after the one it moves.
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if `part` or any of `ids` is
+    /// not in this map.
+    pub fn move_objects(&mut self, ids: &HashSet<ObjectId>, part: MapPartId) -> Result<()> {
+        if !self.parts.contains(part) || ids.iter().any(|&id| !self.objects.contains(id)) {
+            return Err(Error::NotFound);
+        }
+        self.objects
+            .move_where(part, |placed| ids.contains(&placed.id()));
+        Ok(())
     }
 
     /// Removes the part and its objects, and returns them. If it was current,

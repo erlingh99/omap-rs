@@ -90,7 +90,7 @@ pub(super) fn read_colors(
     // The spot colors go below all others.
     colors
         .colors
-        .sort_by_key(|color| matches!(color, Color::Spot(_)));
+        .sort_by_key(|color| matches!(*color, Color::Spot(_)));
     (colors, numbers)
 }
 

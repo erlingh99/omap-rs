@@ -27,7 +27,8 @@ resolves_to! {
 /// The map's objects. Each object is in one of the map's parts.
 ///
 /// Add objects with [`crate::Omap::add_object`] and move them with
-/// [`crate::Omap::move_object`], which check that the part is in the map.
+/// [`crate::Omap::move_object`] or [`crate::Omap::move_objects`], which check that
+/// the part is in the map.
 ///
 /// Objects are drawn and written in the order they were added in. An object
 /// that moves to another part goes last there, and keeps its handle.
@@ -229,11 +230,22 @@ impl MapObjects {
 
     /// Moves every object of `from` to `into`, after those there.
     pub(crate) fn move_all(&mut self, from: MapPartId, into: MapPartId) {
-        if !self.objects.values().any(|placed| placed.part == from) {
+        self.move_where(into, |placed| placed.part == from);
+    }
+
+    /// Moves every object that `matches` and is in another part to `into`, after
+    /// those there.
+    pub(crate) fn move_where(
+        &mut self,
+        into: MapPartId,
+        matches: impl Fn(Entry<'_, ObjectId, Placed>) -> bool,
+    ) {
+        let moves = |placed: Entry<'_, ObjectId, Placed>| placed.part != into && matches(placed);
+        if !self.objects.iter().any(moves) {
             return;
         }
-        self.objects.sort_by_key(|placed| placed.part == from);
-        for placed in self.objects.filter_mut(|placed| placed.part == from) {
+        self.objects.sort_by_key(moves);
+        for placed in self.objects.filter_mut(moves) {
             placed.part = into;
         }
     }
