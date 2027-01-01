@@ -1,6 +1,6 @@
 //! What Mapper has no place for is reported when a map is written for it.
 
-use omap::colors::{BlendMode, MixedColor};
+use omap::colors::{BlendMode, Cmyk, Color};
 use omap::geo_types::{Coord, LineString};
 use omap::objects::{
     BezierPath, HorizontalAlign, LineObject, MapObject, RectangleObject, TextGeometry, TextObject,
@@ -281,7 +281,7 @@ fn what_is_lost_inside_point_symbols_is_reported() {
 #[test]
 fn a_multiplied_color_covers_those_below_it() {
     let mut map = empty_map();
-    let mut color = MixedColor::new("Blue", Vec::new());
+    let mut color = Color::new("Blue", Cmyk::default());
     color.blend_mode = BlendMode::Multiply;
     let _id = map.color_set.add(color);
     let (read, warnings) = through("omap", &map);

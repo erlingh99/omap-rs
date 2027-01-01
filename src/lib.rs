@@ -8,7 +8,7 @@
 
 /// The collection behind every set in a map.
 mod collection;
-/// Color definitions: color set, spot colors, mixed colors, CMYK, RGB.
+/// Color definitions: color set, spot colors, CMYK, RGB.
 pub mod colors;
 pub mod format;
 /// Coordinate-reference-system and projection helpers.
@@ -170,10 +170,10 @@ impl From<format::Error> for Error {
 /// symbol handle copied from another map and not remapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ValidationError {
-    /// A mixed color mixes in a spot color from another map.
+    /// A color is made of a spot color from another map.
     #[error("color at index {color_index} mixes in a color from another map")]
     ForeignColorComponent {
-        /// The index (priority) of the mixed color in its color set.
+        /// The index (priority) of the color in its color set.
         color_index: usize,
     },
     /// A symbol uses a color from another map.

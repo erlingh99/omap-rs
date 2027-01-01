@@ -1,8 +1,9 @@
 {"map":{"version":1,"symbol_set":"Custom","contour_interval":2.5,"notes":"Two\nlines"}}
 {"geo_referencing":{"auxiliary_scale_factor":1.0,"convergence_deg":0.0,"crs_type":"Local","declination_deg":0.0,"geographic_ref_point_deg":{"x":0.0,"y":0.0},"grid_scale_factor":1.0,"map_ref_point":{"x":0.0,"y":0.0},"projected_ref_point":{"x":0.0,"y":0.0},"scale_denominator":15000}}
 {"template_defaults":{"dpi":0.0,"meters_per_pixel":0.0,"scale":0,"use_meters_per_pixel":true}}
-{"color":{"id":4271657445,"is":{"Spot":{"blend_mode":"Normal","knockout":false,"name":"Brown","opacity":1.0,"screen_angle_deg":0.0,"screen_frequency":0.0,"spotcolor_name":"BROWN","values":{"RgbFromCmyk":{"cmyk":{"c":0.0,"k":0.2,"m":0.5,"y":1.0}}}}}}}
-{"color":{"id":4271657446,"is":{"Mixed":{"blend_mode":"Normal","components":[{"color":{"@color":4271657445},"factor":0.5}],"knockout":false,"name":"Light brown","opacity":1.0,"values":{"Both":{"cmyk":"SpotColors","rgb":"SpotColors"}}}}}}
+{"spot_color":{"id":4271657444,"is":{"cmyk":{"c":0.0,"k":0.2,"m":0.5,"y":1.0},"name":"BROWN","screen_angle_deg":0.0,"screen_frequency":0.0}}}
+{"color":{"id":4271657445,"is":{"blend_mode":"Normal","definition":{"cmyk":null,"components":[{"color":{"@spot_color":4271657444},"factor":1.0}]},"knockout":false,"name":"Brown","opacity":1.0}}}
+{"color":{"id":4271657446,"is":{"blend_mode":"Normal","definition":{"cmyk":{"c":0.0,"k":0.0,"m":0.2,"y":0.5},"components":[{"color":{"@spot_color":4271657444},"factor":0.5}]},"knockout":false,"name":"Light brown","opacity":1.0}}}
 {"symbol":{"id":4271657447,"is":{"Line":{"color":{"Color":{"@color":4271657445}},"common":{"code":{"major":107},"name":"Erosion gully"},"dash_style":{"break_length":1.0,"dash_length":4.0,"dashes_in_group":1,"in_group_break_length":0.5,"outer_dashes":"Full"},"segment_length":4.0}}}}
 {"symbol":{"id":4271657448,"is":{"Point":{"common":{"code":{"major":109},"name":"Small knoll"},"is_rotatable":true}}}}
 {"symbol":{"id":4271657449,"is":{"Area":{"color":{"Color":{"@color":4271657446}},"common":{"code":{"major":104},"name":"Earth bank"},"is_rotatable":true}}}}

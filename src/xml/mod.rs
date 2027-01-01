@@ -92,7 +92,7 @@ pub fn read(reader: impl Read) -> Result<Reading> {
         match name {
             "notes" => notes = reader.text()?,
             "georeferencing" => georef = Some(GeoRef::parse(reader, element)?),
-            "colors" => colors = Some(ColorSet::parse(reader)?),
+            "colors" => colors = Some(ColorSet::parse(reader, &mut warnings)?),
             "symbols" => {
                 let (_, colors) = colors.as_ref().ok_or(Error::MissingElement("colors"))?;
                 symbols = Some(SymbolSet::parse(reader, element, colors, &mut warnings)?);
@@ -109,8 +109,8 @@ pub fn read(reader: impl Read) -> Result<Reading> {
     })?;
 
     let (parts, objects) = parts.ok_or(Error::MissingElement("parts"))?;
-    let (color_set, file_colors) = colors.ok_or(Error::MissingElement("colors"))?;
-    for index in file_colors.unknown() {
+    let (mut color_set, file_colors) = colors.ok_or(Error::MissingElement("colors"))?;
+    for index in file_colors.finish(&mut color_set) {
         warnings.add(Warning::UnknownColor(index));
     }
     let map = Omap {

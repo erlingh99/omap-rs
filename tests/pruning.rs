@@ -6,7 +6,7 @@
 
 use omap::{
     Omap,
-    colors::{Color, ColorId},
+    colors::{ColorId, SpotColorId},
     symbols::{Symbol, SymbolId},
 };
 
@@ -38,20 +38,17 @@ fn maps() -> impl Iterator<Item = (&'static str, Omap)> {
     })
 }
 
-/// Whether a mixed color or a symbol in `map` uses `color`.
+/// Whether a symbol in `map` uses `color`.
 fn uses_color(map: &Omap, color: ColorId) -> bool {
-    let mixed = map.color_set.values().any(|value| match value {
-        Color::Mixed(mixed) => mixed
-            .components
-            .iter()
-            .any(|component| ColorId::from(component.color) == color),
-        Color::Spot(_) => false,
-    });
-    mixed
-        || map
-            .symbol_set
-            .values()
-            .any(|symbol| symbol.colors(&map.symbol_set).contains(&color))
+    map.symbol_set
+        .values()
+        .any(|symbol| symbol.colors(&map.symbol_set).contains(&color))
+}
+
+/// Whether a color in `map` is made of `spot`.
+fn uses_spot_color(map: &Omap, spot: SpotColorId) -> bool {
+    let mut components = map.color_set.values().flat_map(|color| color.components());
+    components.any(|component| component.color == spot)
 }
 
 /// Whether an object or a combined symbol in `map` uses `symbol`.
@@ -127,6 +124,18 @@ fn pruning_after_removing_a_color_changes_only_its_users() {
             let used = uses_color(&map, color);
             assert_agree(name, &map, used, |map| {
                 let _removed = map.color_set.remove(color);
+            });
+        }
+    }
+}
+
+#[test]
+fn pruning_after_removing_a_spot_color_changes_only_its_users() {
+    for (name, map) in maps() {
+        for spot in map.color_set.spot_colors.iter().map(|entry| entry.id()) {
+            let used = uses_spot_color(&map, spot);
+            assert_agree(name, &map, used, |map| {
+                let _removed = map.color_set.spot_colors.remove(spot);
             });
         }
     }

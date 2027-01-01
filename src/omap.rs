@@ -256,7 +256,7 @@ impl Omap {
     ///
     /// - a missing color becomes [`crate::colors::SymbolColor::NoColor`];
     /// - a missing symbol becomes `None`;
-    /// - a missing mixed-color component is removed;
+    /// - a missing component of a color is removed;
     /// - an object in a missing part is removed.
     ///
     /// Only values that change are copied. After this, [`Self::validate`] reports
@@ -291,7 +291,7 @@ impl Omap {
         }
         for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
             match symbol.first_foreign(&live) {
-                Some(Reference::Color(..)) => {
+                Some(Reference::Color(_) | Reference::SpotColor(_)) => {
                     return Err(ValidationError::ForeignSymbolColor { symbol_index });
                 }
                 Some(Reference::Symbol(..)) => {
@@ -417,10 +417,10 @@ mod tests {
     use geo_types::{Coord, Point};
 
     use super::Omap;
-    use crate::colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor};
+    use crate::colors::{Cmyk, Color, SpotColor, SymbolColor};
     use crate::objects::PointObject;
     use crate::symbols::{LineSymbol, PointSymbol, Symbol, TextSymbol};
-    use crate::{Code, Error, UnitF64, ValidationError};
+    use crate::{Code, Error, ValidationError};
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
         map.objects
@@ -487,8 +487,9 @@ mod tests {
     #[test]
     fn symbols_and_colors_of_another_map_are_found() {
         let mut other = empty();
-        let spot = SpotColor::new("Black", "K", Cmyk::default());
-        let spot = other.color_set.add(spot);
+        let spot = SpotColor::new("Black", Cmyk::default());
+        let spot = other.color_set.spot_colors.add(spot);
+        let black = other.color_set.add(Color::new("Black", spot));
         let frame = other.symbol_set.add(dot());
         let with_symbol = |symbol: Symbol| {
             let mut map = empty();
@@ -497,7 +498,7 @@ mod tests {
         };
 
         let line = LineSymbol::new(Code::default(), "line");
-        let map = with_symbol(line.with_color(SymbolColor::Color(spot.into())).into());
+        let map = with_symbol(line.with_color(SymbolColor::Color(black)).into());
         let error = ValidationError::ForeignSymbolColor { symbol_index: 0 };
         assert_eq!(map.validate(), Err(error));
 
@@ -507,11 +508,7 @@ mod tests {
         assert_eq!(with_symbol(text.into()).validate(), Err(error));
 
         let mut map = empty();
-        let component = ColorComponent {
-            factor: UnitF64::one(),
-            color: spot,
-        };
-        map.color_set.add(MixedColor::new("Grey", vec![component]));
+        map.color_set.add(Color::new("Grey", spot));
         let error = ValidationError::ForeignColorComponent { color_index: 0 };
         assert_eq!(map.validate(), Err(error));
     }
@@ -521,26 +518,22 @@ mod tests {
     #[test]
     fn references_to_removed_values_are_valid_and_pruned() {
         let mut map = empty();
-        let spot = SpotColor::new("spot", "spot", Cmyk::default());
-        let spot = map.color_set.add(spot);
-        let component = ColorComponent {
-            factor: UnitF64::one(),
-            color: spot,
-        };
-        let mixed = map.color_set.add(MixedColor::new("mixed", vec![component]));
+        let spot = SpotColor::new("spot", Cmyk::default());
+        let spot = map.color_set.spot_colors.add(spot);
+        let mixed = map.color_set.add(Color::new("mixed", spot));
         let frame = map.symbol_set.add(dot());
         let mut text = TextSymbol::new(Code::default(), "text");
         text.framing_symbol = Some(frame);
         let text = map.symbol_set.add(text);
 
-        let _removed = map.color_set.remove(spot);
+        let _removed = map.color_set.spot_colors.remove(spot);
         let _removed = map.symbol_set.remove(frame);
         map.symbol_set.add(dot());
         assert_eq!(map.validate(), Ok(()));
         map.prune_dangling_references();
 
         let mixed = map.color_set.get(mixed).expect("is kept");
-        assert_eq!(mixed.components, []);
+        assert_eq!(mixed.components(), []);
         let text = map.symbol_set.get(text).expect("is kept");
         assert_eq!(text.framing_symbol, None);
     }

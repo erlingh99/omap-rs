@@ -16,6 +16,7 @@
 //! ```json
 //! {"map":{"version":1,"symbol_set":"ISOM 2017-2","contour_interval":5.0}}
 //! {"geo_referencing":{"scale_denominator":15000,"...":"..."}}
+//! {"spot_color":{"id":12,"is":{"name":"BROWN","...":"..."}}}
 //! {"color":{"id":21,"is":{"...":"..."}}}
 //! {"symbol":{"id":35,"is":{"...":"..."}}}
 //! {"part":{"id":7,"name":"Map"}}
@@ -25,7 +26,7 @@
 //! - `map` comes first and has the version of the format. `geo_referencing` is
 //!   required. `template_defaults` can be left out.
 //! - `contour_interval` is in metres, and left out if it is not known.
-//! - Colors, symbols, parts and objects refer to each other by `id`, which stays
+//! - Spot colors, colors, symbols, parts and objects refer to each other by `id`, which stays
 //!   the same when the map is read and written again. That of an object is two
 //!   numbers. Objects are in the order of them.
 //! - The objects are the lines `point`, `line`, `area`, `text` and `rectangle`.
@@ -36,8 +37,8 @@
 //!   each other, and an empty path is `M` alone. `marks` has the vertices that are
 //!   corners and dash points, and those a gap starts at, counted from 0 through the
 //!   whole `path`.
-//! - Inside a color or symbol, `{"@color": 21}` and `{"@symbol": 35}` refer to
-//!   others, and `{"@path": ...}` has a path as above. These encodings apply
+//! - Inside a color or symbol, `{"@spot_color": 12}`, `{"@color": 21}` and
+//!   `{"@symbol": 35}` refer to others, and `{"@path": ...}` has a path as above. These encodings apply
 //!   only to reference and path fields of the color and symbol records.
 //! - A field of an object or symbol that is the default of its type, such as false or
 //!   0, is left out.
@@ -108,6 +109,7 @@ enum Record {
     Map(Header),
     GeoReferencing(Value),
     TemplateDefaults(Value),
+    SpotColor(Item),
     Color(Item),
     Symbol(Item),
     Part(Part),
@@ -130,7 +132,7 @@ struct Header {
     notes: String,
 }
 
-/// A color or symbol.
+/// A spot color, color or symbol.
 #[derive(Serialize, Deserialize)]
 struct Item {
     id: NonZeroU32,
@@ -185,6 +187,12 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
         checked_value(&map.templates.defaults).map_err(Error::Value)?,
     ))?;
 
+    for spot in &map.color_set.spot_colors {
+        put(Record::SpotColor(Item {
+            id: Collection::number(spot.id()),
+            is: checked_value(spot.value()).map_err(Error::Value)?,
+        }))?;
+    }
     for color in &map.color_set {
         put(Record::Color(Item {
             id: Collection::number(color.id()),
@@ -257,6 +265,12 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
             }
             Record::TemplateDefaults(value) => {
                 templates.defaults = serde_json::from_value(value).map_err(unreadable)?;
+            }
+            Record::SpotColor(Item { id, is }) => {
+                let spot = serde_json::from_value(is).map_err(unreadable)?;
+                if !color_set.spot_colors.colors.push_numbered(id, spot) {
+                    return Err(same_id);
+                }
             }
             Record::Color(Item { id, is }) => {
                 let color = refs.read_color(is).map_err(unreadable)?;

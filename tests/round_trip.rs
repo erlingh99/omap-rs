@@ -8,6 +8,7 @@
 //! - values computed from others in the file, by a rounding error, see
 //!   [`Node::computed`];
 //! - a combined symbol in another, which is replaced by its parts;
+//! - the RGB and order of colors, see [`Node::sort_out_colors`];
 //! - what says nothing or is written in several ways, see [`Node::normalize`];
 //! - `<undo>`, `<redo>` and `<print>`, which the crate ignores.
 //!
@@ -117,12 +118,134 @@ impl Node {
                 Event::Eof => {
                     let mut document = open.pop().expect("the document");
                     document.normalize();
+                    document.sort_out_colors();
                     return document;
                 }
                 _ => (),
             }
             buf.clear();
         }
+    }
+
+    /// The first node with this name in this one.
+    fn find(&mut self, name: &str) -> Option<&mut Self> {
+        if self.name == name {
+            return Some(self);
+        }
+        self.children.iter_mut().find_map(|child| child.find(name))
+    }
+
+    /// Calls `change` with the value of every attribute that names a color.
+    fn color_references(&mut self, change: &mut impl FnMut(&mut String)) {
+        for (name, value) in &mut self.attributes {
+            if name.ends_with("color") {
+                change(value);
+            }
+        }
+        for child in &mut self.children {
+            child.color_references(change);
+        }
+    }
+
+    /// Changes the colors as reading does:
+    ///
+    /// - RGB comes from CMYK;
+    /// - a spot color has only a name, CMYK and screen, and comes last. If a symbol uses
+    ///   it, there is also a color made of it.
+    fn sort_out_colors(&mut self) {
+        let Some(colors) = self.find("colors") else {
+            return;
+        };
+        let mut colors = std::mem::take(&mut colors.children);
+        let symbols = self.find("symbols").expect("has symbols");
+        let mut used = BTreeSet::new();
+        symbols.color_references(&mut |index| {
+            let _is_new = used.insert(index.clone());
+        });
+
+        // Symbols name a color by its place, and colors by their priority.
+        let priority = |color: &Self| color.attribute("priority").to_owned();
+        let places: BTreeMap<String, String> = (0..)
+            .map(|place: usize| place.to_string())
+            .zip(colors.iter().map(priority))
+            .collect();
+        let used: BTreeSet<&String> = used.iter().filter_map(|place| places.get(place)).collect();
+        // Spot colors go below the others. The color made of a used one stays.
+        let below = |priority: &str| format!("1{priority:0>6}");
+        let mut made_of_one = Vec::new();
+        for color in &mut colors {
+            color.color_references(&mut |priority| *priority = below(priority));
+            if color.find("namedcolor").is_none() {
+                continue;
+            }
+            let (priority, spot) = (priority(color), below(&priority(color)));
+            if used.contains(&priority) {
+                let mut color = color.clone();
+                let method = color.find("cmyk").expect("has CMYK");
+                let _old = method
+                    .attributes
+                    .insert("method".to_owned(), "spotcolor".to_owned());
+                let named = color.find("namedcolor").expect("was found");
+                *named = Self {
+                    name: "component".to_owned(),
+                    attributes: [("factor", "1"), ("spotcolor", &spot)]
+                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .into(),
+                    ..Self::default()
+                };
+                made_of_one.push(color);
+            }
+            let _old = color.attributes.insert("priority".to_owned(), spot);
+        }
+        colors.extend(made_of_one);
+        for color in &mut colors {
+            color.drop_rgb();
+        }
+
+        colors.sort_by_key(|color| priority(color).parse::<usize>().expect("is a number"));
+        let new: BTreeMap<String, String> = colors
+            .iter()
+            .map(priority)
+            .zip((0..).map(|place: usize| place.to_string()))
+            .collect();
+        for color in &mut colors {
+            color.color_references(&mut |priority| *priority = new[priority].clone());
+            let place = new[color.attribute("priority")].clone();
+            let _old = color.attributes.insert("priority".to_owned(), place);
+        }
+        let symbols = self.find("symbols").expect("has symbols");
+        symbols.color_references(&mut |place| {
+            if let Some(priority) = places.get(place) {
+                *place = new[priority].clone();
+            }
+        });
+        let count = colors.len().to_string();
+        let node = self.find("colors").expect("was found");
+        let _old = node.attributes.insert("count".to_owned(), count);
+        node.children = colors;
+    }
+
+    /// Changes this color as [`Self::sort_out_colors`] says.
+    fn drop_rgb(&mut self) {
+        let method = self.find("cmyk");
+        let is_calculated = method.is_some_and(|cmyk| cmyk.attribute("method") == "spotcolor");
+        if is_calculated && self.find("component").is_some() {
+            self.attributes
+                .retain(|name, _| !["c", "m", "y", "k"].contains(&name.as_str()));
+        }
+        self.computed.extend(["c", "m", "y", "k"]);
+        if let Some(name) = self.find("namedcolor").map(|spot| spot.text.clone()) {
+            self.attributes.extend([
+                ("name".to_owned(), name),
+                ("opacity".to_owned(), "1".to_owned()),
+            ]);
+            let spots = self.find("spotcolors").expect("has the spot color");
+            spots.attributes.clear();
+        }
+        self.children.retain(|child| {
+            child.name == "spotcolors"
+                && (!child.children.is_empty() || child.attribute("knockout") == "true")
+        });
     }
 
     /// Replaces a combined symbol in another by its parts, as reading does.
@@ -452,19 +575,20 @@ fn what_is_left_out_of_a_file_is_warned_about() {
         let read = omap::xml::read(file.as_bytes()).expect("reads");
         read.warnings
     };
-    assert!(matches!(
-        warnings(file)[..],
-        [Warning::Symbol {
-            issue: Issue::CombinedInCombined,
-            ..
-        }]
-    ));
+    let issues = warnings(file).into_iter().map(|warning| match warning {
+        Warning::Symbol { issue, .. } | Warning::Map(issue) => issue,
+        other => panic!("{other}"),
+    });
+    let expected = [Issue::RgbOfColors, Issue::CombinedInCombined];
+    let issues: Vec<_> = issues.collect();
+    assert_eq!(issues, expected);
 
     let unknown = file.replacen("<line_symbol color=\"", "<line_symbol color=\"99", 1);
     let (before, objects) = unknown.split_once("<objects ").expect("has objects");
     let point = r#"><object type="1"><coords count="1">0 0;</coords></object>"#;
     let damaged = format!("{before}<objects {}", objects.replacen('>', point, 1));
     let [
+        _,
         _,
         Warning::Object {
             issue, count: 1, ..

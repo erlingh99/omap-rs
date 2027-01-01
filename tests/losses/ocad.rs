@@ -1,5 +1,5 @@
 use geo_types::{Coord, LineString, Point, Polygon, coord};
-use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
+use omap::colors::{Cmyk, Color, SymbolColor};
 use omap::objects::{
     AreaObject, BezierPath, BezierPolygon, BezierSegment, BezierString, HorizontalAlign,
     LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject, VertexMarks,
@@ -22,17 +22,12 @@ use omap::{Code, Omap, UnitF64, ocd};
 use crate::handles::by_place;
 use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
 
-/// An empty map with one color. It is not of any ink, as those are read as
-/// colors of their own, and handles would change.
+/// An empty map with one color.
 fn map() -> (Omap, SymbolColor) {
     let mut map = empty_map();
-    let mut black = MixedColor::new("Black", Vec::new());
     let cmyk = Cmyk::new(0., 0., 0., 1.).expect("is CMYK");
-    black.values = MixedColorValues::RgbFromCmyk {
-        cmyk: Source::Given(cmyk),
-    };
-    let black = map.color_set.add(black);
-    (map, SymbolColor::Color(black.into()))
+    let black = map.color_set.add(Color::new("Black", cmyk));
+    (map, SymbolColor::Color(black))
 }
 
 /// Asserts that `symbol` comes through OCAD whole, but for the icon that every
@@ -757,8 +752,8 @@ fn icons_show_what_symbols_draw() {
     const RED: u8 = 100;
     let mut map = map().0;
     let cmyk = Cmyk::new(0., 1., 1., 0.).expect("is CMYK");
-    let red = map.color_set.add(SpotColor::new("Red", "Red", cmyk));
-    let red = SymbolColor::Color(red.into());
+    let red = map.color_set.add(Color::new("Red", cmyk));
+    let red = SymbolColor::Color(red);
 
     let area = icon(AreaSymbol::new(code(), "area").with_color(red), &map);
     assert!(area.iter().flatten().all(|&pixel| pixel == RED));

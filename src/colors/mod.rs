@@ -4,9 +4,9 @@ mod ids;
 
 use std::str::FromStr;
 
-pub use color::{BlendMode, Color, ColorComponent, MixedColor, SpotColor, SymbolColor};
-pub use color_set::ColorSet;
-pub use ids::{ColorId, ColorKind, MixedColorId, SpotColorId};
+pub use color::{BlendMode, Color, ColorComponent, ColorDefinition, SpotColor, SymbolColor};
+pub use color_set::{ColorSet, SpotColorSet};
+pub use ids::{ColorId, SpotColorId};
 
 use crate::utils::UnitF64;
 use crate::{Error, Result};
@@ -166,66 +166,6 @@ impl Default for Rgb {
             b: UnitF64::one(),
         }
     }
-}
-
-/// A color's CMYK and RGB values. Either both are given, or one is converted
-/// from the other. CMYK is used for print and RGB on screen, so given values
-/// can differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum ColorValues<C, R> {
-    /// Both values are given.
-    Both {
-        /// The CMYK value, used for print.
-        cmyk: C,
-        /// The RGB value, used on screen.
-        rgb: R,
-    },
-    /// The RGB value is converted from the CMYK value.
-    RgbFromCmyk {
-        /// The CMYK value, used for print and converted for screen.
-        cmyk: C,
-    },
-    /// The CMYK value is converted from the RGB value.
-    CmykFromRgb {
-        /// The RGB value, used on screen and converted for print.
-        rgb: R,
-    },
-}
-
-/// The CMYK and RGB values of a [`SpotColor`].
-pub type SpotColorValues = ColorValues<Cmyk, Rgb>;
-
-/// The CMYK and RGB values of a [`MixedColor`]. Each may also be computed
-/// from its components.
-pub type MixedColorValues = ColorValues<Source<Cmyk>, Source<Rgb>>;
-
-impl SpotColorValues {
-    /// The CMYK value, converted from RGB if it is not given.
-    pub fn cmyk(self) -> Cmyk {
-        match self {
-            Self::Both { cmyk, .. } | Self::RgbFromCmyk { cmyk } => cmyk,
-            Self::CmykFromRgb { rgb } => rgb.into(),
-        }
-    }
-
-    /// The RGB value, converted from CMYK if it is not given.
-    pub fn rgb(self) -> Rgb {
-        match self {
-            Self::Both { rgb, .. } | Self::CmykFromRgb { rgb } => rgb,
-            Self::RgbFromCmyk { cmyk } => cmyk.into(),
-        }
-    }
-}
-
-/// Where a [`MixedColor`] value comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Source<T> {
-    /// Computed from the components.
-    SpotColors,
-    /// Given.
-    Given(T),
 }
 
 /// An RGB color value with each component in the range `[0, 1]`.

@@ -59,8 +59,8 @@ fn string(entry: &[u8], bytes: &[u8]) -> Option<String> {
                 ("b", _) if is_color && value == "Normal" => return None,
                 // The frequency of a screen that is not set, and the default.
                 ("f", Ok(-10. | 1500.)) if is_separation => return None,
-                // OCAD has whole percents, computed from those of the separations.
-                ("c" | "m" | "y" | "k", Ok(ink)) if is_color => ink.round().to_string(),
+                // OCAD has whole percents.
+                ("c" | "m" | "y" | "k", Ok(part)) if is_color => part.round().to_string(),
                 (_, Ok(number)) => format!("{number:.4}"),
                 _ => value.to_owned(),
             };

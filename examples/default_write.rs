@@ -22,7 +22,6 @@ use geo_types::{Coord, LineString};
 use omap::geo_referencing::CrsType;
 use omap::{
     Code, Omap, Standard,
-    colors::Color,
     objects::LineObject,
     symbols::{Component, Symbol},
 };
@@ -53,12 +52,10 @@ fn main() -> omap::Result<()> {
     let mut map = Omap::from_standard(Standard::Isom15000);
 
     for color in map.color_set.values() {
-        match color {
-            Color::Spot(spot) => {
-                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
-            }
-            Color::Mixed(mixed) => println!("{}", mixed.name),
-        }
+        println!("{}", color.name);
+    }
+    for spot in map.color_set.spot_colors.values() {
+        println!("{} is a spot color", spot.name);
     }
 
     let erosion_gully = map

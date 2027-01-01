@@ -258,21 +258,21 @@ fn reference_fields_require_their_file_kind() {
     let cases = [
         (
             r#"{"color":{"id":4271657446,"#,
-            r#"{"@color":4271657445}"#,
-            r#"{"@symbol":4271657445}"#,
-            5,
+            r#"{"@spot_color":4271657444}"#,
+            r#"{"@color":4271657444}"#,
+            6,
         ),
         (
             r#"{"symbol":{"id":4271657451,"#,
             r#"{"@symbol":4271657447}"#,
             r#"{"@color":4271657447}"#,
-            10,
+            11,
         ),
         (
             r#"{"symbol":{"id":4271657447,"#,
             r#"{"@color":4271657445}"#,
             r#"{"origin":1,"item":4271657445}"#,
-            6,
+            7,
         ),
     ];
     for (prefix, reference, replacement, line) in cases {

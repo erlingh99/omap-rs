@@ -19,7 +19,7 @@ macro_rules! issues {
 }
 
 issues! {
-    RgbOfColors: "OCAD does not store RGB values, so they are calculated from CMYK",
+    RgbOfColors: "RGB values are always calculated, so that of a color was dropped",
     UnknownBlendMode: "unknown blend mode, read as normal",
     MultipliedColors: "Mapper cannot multiply colors, so they were written as normal colors",
     OutsideFile: "damaged file: an entry points outside the file and was skipped",

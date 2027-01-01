@@ -29,7 +29,8 @@ fn the_example_reads_without_warnings_into_a_valid_map() {
         "{:?}",
         reading.map.validate()
     );
-    assert_eq!(reading.map.color_set.len(), 39);
+    assert_eq!(reading.map.color_set.len(), 32);
+    assert_eq!(reading.map.color_set.spot_colors.len(), 7);
     assert_eq!(reading.map.symbol_set.len(), 171);
     assert_eq!(reading.map.objects.values().count(), 12);
     assert_eq!(reading.map.templates.behind.len(), 1);
@@ -147,11 +148,9 @@ mod against_the_omap {
     #[test]
     fn the_colors_are_the_same_in_the_same_order() {
         let names = |map: &Omap| -> Vec<String> {
-            map.color_set
-                .values()
-                // The export names a spot color by its separation alone.
-                .map(|color| color.name().trim_start_matches("DEFINITION ").to_owned())
-                .collect()
+            let colors = map.color_set.values().map(|color| color.name.clone());
+            let spots = map.color_set.spot_colors.values();
+            colors.chain(spots.map(|spot| spot.name.clone())).collect()
         };
         for ocd in exports() {
             assert_eq!(names(&ocd), names(&exported_from()));

@@ -5,25 +5,30 @@
 use std::num::NonZeroU32;
 
 use geo_types::{LineString, Point};
-use omap::colors::{Cmyk, Color, ColorComponent, ColorId, MixedColor, SpotColor, SymbolColor};
+use omap::colors::{Cmyk, Color, ColorId, SpotColor, SpotColorId, SymbolColor};
 use omap::objects::{LineObject, PointObject};
 use omap::symbols::{CombinedLineSymbol, Component, LineSymbol, PointSymbol, Symbol, SymbolId};
-use omap::{Code, Omap, Standard, UnitF64};
+use omap::{Code, Omap, Standard};
 
 fn empty() -> Omap {
     Omap::new(NonZeroU32::new(15_000).expect("nonzero"))
 }
 
-fn spot(name: &str) -> SpotColor {
-    SpotColor::new(name, name, Cmyk::default())
+fn color(name: &str) -> Color {
+    Color::new(name, Cmyk::default())
+}
+
+fn add_spot(map: &mut Omap, name: &str) -> SpotColorId {
+    let spot = SpotColor::new(name, Cmyk::default());
+    map.color_set.spot_colors.add(spot)
 }
 
 fn color_names(map: &Omap) -> Vec<&str> {
     map.color_set.values().map(|color| color.name()).collect()
 }
 
-fn line(name: &str, color: impl Into<ColorId>) -> LineSymbol {
-    LineSymbol::new(Code::new(1, 0, 0), name).with_color(SymbolColor::Color(color.into()))
+fn line(name: &str, color: ColorId) -> LineSymbol {
+    LineSymbol::new(Code::new(1, 0, 0), name).with_color(SymbolColor::Color(color))
 }
 
 #[test]
@@ -84,67 +89,57 @@ fn what_the_map_already_has_is_not_added_again() {
 #[test]
 fn a_new_color_goes_above_the_colors_below_it_in_the_other_map() {
     let mut from = empty();
-    let _top = from.color_set.add(spot("top"));
-    let new = from.color_set.add(spot("new"));
-    let _bottom = from.color_set.add(spot("bottom"));
-    let mixed = from.color_set.insert(
-        1,
-        MixedColor::new(
-            "mixed",
-            vec![ColorComponent {
-                factor: UnitF64::one(),
-                color: new,
-            }],
-        ),
-    );
-    let symbol = from.symbol_set.add(line("line", mixed.expect("in range")));
+    let _top = from.color_set.add(color("top"));
+    let spot = add_spot(&mut from, "spot");
+    let new = from.color_set.add(Color::new("new", spot));
+    let _unused = add_spot(&mut from, "unused");
+    let _bottom = from.color_set.add(color("bottom"));
+    let symbol = from.symbol_set.add(line("line", new));
     let mut map = empty();
     for name in ["top", "own", "bottom"] {
-        let _id = map.color_set.add(spot(name));
+        let _id = map.color_set.add(color(name));
     }
 
     let symbol = map.import_symbols(&from, [symbol])[0].expect("it is there");
 
-    assert_eq!(color_names(&map), ["top", "own", "mixed", "new", "bottom"]);
+    assert_eq!(color_names(&map), ["top", "own", "new", "bottom"]);
+    let spots = map.color_set.spot_colors.values();
+    assert!(spots.map(|spot| &*spot.name).eq(["spot"]));
     let colors: Vec<_> = map.symbol_set.get(symbol).expect("was imported").colors();
-    assert_eq!(colors, [map.color_set.at(2).expect("mixed").id()]);
+    assert_eq!(colors, [map.color_set.at(2).expect("new").id()]);
     map.validate()
-        .expect("the mixed color uses this map's spot");
+        .expect("the color uses this map's spot color");
 }
 
-/// The spot color is new, and the mixed color below it is not.
+/// The spot color is there, so the color made of it can be found too.
 #[test]
-fn a_new_spot_color_goes_above_a_mixed_color_the_map_has() {
-    let grey = |black| {
-        MixedColor::new(
-            "grey",
-            vec![ColorComponent {
-                factor: UnitF64::one(),
-                color: black,
-            }],
-        )
+fn a_color_made_of_a_spot_color_that_the_map_has_is_used_as_it_is() {
+    let with_grey = || {
+        let mut map = empty();
+        let black = add_spot(&mut map, "black");
+        let grey = map.color_set.add(Color::new("grey", black));
+        (map, grey)
     };
-    let mut from = empty();
-    let new = from.color_set.add(spot("new"));
-    let black = from.color_set.add(spot("black"));
-    let _grey = from.color_set.insert(1, grey(black)).expect("in range");
-    let symbol = from.symbol_set.add(line("line", new));
-    let mut map = empty();
-    let _top = map.color_set.add(spot("top"));
-    let black = map.color_set.add(spot("black"));
-    let _grey = map.color_set.insert(1, grey(black)).expect("in range");
+    let (mut from, grey) = with_grey();
+    let symbol = from.symbol_set.add(line("line", grey));
+    let (mut map, grey) = with_grey();
 
-    let _here = map.import_symbols(&from, [symbol])[0].expect("it is there");
+    let symbol = map.import_symbols(&from, [symbol])[0].expect("it is there");
 
-    assert_eq!(color_names(&map), ["top", "new", "grey", "black"]);
+    let colors = map.symbol_set.get(symbol).expect("was imported").colors();
+    assert_eq!(colors, [grey]);
+    assert_eq!(
+        (map.color_set.len(), map.color_set.spot_colors.len()),
+        (1, 1)
+    );
 }
 
 /// Two colors, or two symbols, that are equal but not the same.
 #[test]
 fn equal_colors_and_symbols_are_not_mixed_up() {
     let mut from = empty();
-    let _first = from.color_set.add(spot("twin"));
-    let second = from.color_set.add(spot("twin"));
+    let _first = from.color_set.add(color("twin"));
+    let second = from.color_set.add(color("twin"));
     let _first = from.symbol_set.add(line("line", second));
     let symbol = from.symbol_set.add(line("line", second));
 
@@ -162,12 +157,7 @@ fn equal_colors_and_symbols_are_not_mixed_up() {
 fn objects_come_with_their_symbols() {
     let mut from = Omap::from_standard(Standard::Isom15000);
     let mut combined = CombinedLineSymbol::new(Code::new(2, 0, 0), "combined");
-    let black = from
-        .color_set
-        .iter_of::<SpotColor>()
-        .next()
-        .expect("ISOM has a spot color")
-        .id();
+    let black = from.color_set.at(0).expect("ISOM has colors").id();
     let part = from.symbol_set.add(line("part", black));
     combined.components.push(Component::Public(Some(part)));
     let combined = from.symbol_set.add(combined);
@@ -212,14 +202,11 @@ fn a_symbol_of_the_other_map_that_is_gone_is_not_imported() {
 }
 
 #[test]
-fn a_symbol_or_color_of_any_kind_can_be_added() {
+fn a_symbol_of_any_kind_can_be_added() {
     let mut map = empty();
     let symbol = Symbol::from(PointSymbol::new(Code::default(), "point"));
 
     let id: SymbolId = map.symbol_set.add(symbol.clone());
 
     assert_eq!(map.symbol_set.get(id), Some(&symbol));
-    let color = Color::from(spot("any"));
-    let id: ColorId = map.color_set.add(color.clone());
-    assert_eq!(map.color_set.get(id), Some(&color));
 }

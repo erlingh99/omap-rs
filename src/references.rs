@@ -14,7 +14,7 @@
 //!
 //! Pruning does what Mapper does when a color or symbol is deleted:
 //! a dangling color becomes [`SymbolColor::NoColor`], a dangling symbol becomes
-//! `None`, and a dangling mixed-color component is removed.
+//! `None`, and a dangling component of a color is removed.
 //! A reference that still resolves is left exactly as it is.
 //!
 //! A reference that does not resolve is either to a removed value, or one that
@@ -23,7 +23,7 @@
 //! [`crate::Omap::validate`] reports. Pruning drops both.
 
 use crate::collection::sealed::RawHandle;
-use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
+use crate::colors::{Color, ColorId, ColorSet, SpotColorId, SymbolColor};
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
@@ -32,21 +32,16 @@ use crate::symbols::{
     RectangleSymbolId, Symbol, SymbolId, SymbolSet, TextSymbol, TextSymbolId,
 };
 
-/// A color or symbol a value refers to, and whether the handle there can name
-/// one of its kind.
+/// A color, spot color or symbol a value refers to. For a symbol also whether the
+/// handle there can name one of its kind.
 #[derive(Debug, Clone, Copy)]
 pub enum Reference {
-    Color(ColorId, fn(&Color) -> bool),
+    Color(ColorId),
+    SpotColor(SpotColorId),
     Symbol(SymbolId, fn(&Symbol) -> bool),
 }
 
 impl Reference {
-    fn color<I: RawHandle<Item = Color>>(id: I) -> Self {
-        Self::Color(ColorId::from_key(id.key()), |color| {
-            I::narrow(color).is_some()
-        })
-    }
-
     fn symbol<I: RawHandle<Item = Symbol>>(id: I) -> Self {
         Self::Symbol(SymbolId::from_key(id.key()), |symbol| {
             I::narrow(symbol).is_some()
@@ -73,7 +68,8 @@ impl Live {
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id, can_name) => self.colors.get(id).is_some_and(can_name),
+            Reference::Color(id) => self.colors.contains(id),
+            Reference::SpotColor(id) => self.colors.spot_colors.contains(id),
             Reference::Symbol(id, can_name) => self.symbols.get(id).is_some_and(can_name),
         }
     }
@@ -82,7 +78,8 @@ impl Live {
     /// another map.
     fn issued(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id, _) => self.colors.issued(id),
+            Reference::Color(id) => self.colors.issued(id),
+            Reference::SpotColor(id) => self.colors.spot_colors.issued(id),
             Reference::Symbol(id, _) => self.symbols.issued(id),
         }
     }
@@ -90,14 +87,19 @@ impl Live {
 
 /// What each reference becomes in [`References::rewrite`]. `None` drops it.
 pub trait Rewrite {
-    fn color<I: RawHandle<Item = Color>>(&self, id: I) -> Option<I>;
+    fn color(&self, id: ColorId) -> Option<ColorId>;
+    fn spot_color(&self, id: SpotColorId) -> Option<SpotColorId>;
     fn symbol<I: RawHandle<Item = Symbol>>(&self, id: I) -> Option<I>;
 }
 
 /// Keeps the references that resolve.
 impl Rewrite for Live {
-    fn color<I: RawHandle<Item = Color>>(&self, id: I) -> Option<I> {
+    fn color(&self, id: ColorId) -> Option<ColorId> {
         self.colors.contains(id).then_some(id)
+    }
+
+    fn spot_color(&self, id: SpotColorId) -> Option<SpotColorId> {
+        self.colors.spot_colors.contains(id).then_some(id)
     }
 
     fn symbol<I: RawHandle<Item = Symbol>>(&self, id: I) -> Option<I> {
@@ -148,7 +150,7 @@ pub trait References {
 pub(crate) fn own_colors(value: &impl References) -> Vec<ColorId> {
     let mut colors = Vec::new();
     value.references(&mut |reference| {
-        if let Reference::Color(id, _) = reference {
+        if let Reference::Color(id) = reference {
             colors.push(id);
         }
     });
@@ -182,7 +184,7 @@ pub(crate) fn colors_through(symbol: &impl References, symbol_set: &SymbolSet) -
 impl References for SymbolColor {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         if let Some(id) = self.id() {
-            visit(Reference::color(id));
+            visit(Reference::Color(id));
         }
     }
 
@@ -231,34 +233,18 @@ impl<T: References> References for Box<T> {
     }
 }
 
+/// A share of a removed spot color means nothing, so it is removed, as
+/// Mapper does. A color can be left made of none.
 impl References for Color {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
-        match self {
-            Self::Spot(_) => (),
-            Self::Mixed(color) => color.references(visit),
+        for component in self.components() {
+            visit(Reference::SpotColor(component.color));
         }
     }
 
     fn rewrite(&mut self, to: &impl Rewrite) {
-        match self {
-            Self::Spot(_) => (),
-            Self::Mixed(color) => color.rewrite(to),
-        }
-    }
-}
-
-/// A share of a removed spot color means nothing, so it is removed, as
-/// Mapper does. A mixed color can be left with no components.
-impl References for MixedColor {
-    fn references(&self, visit: &mut impl FnMut(Reference)) {
-        for component in &self.components {
-            visit(Reference::color(component.color));
-        }
-    }
-
-    fn rewrite(&mut self, to: &impl Rewrite) {
-        self.components.retain_mut(|component| {
-            let color = to.color(component.color);
+        self.definition.components.retain_mut(|component| {
+            let color = to.spot_color(component.color);
             component.color = color.unwrap_or(component.color);
             color.is_some()
         });
@@ -417,8 +403,7 @@ mod tests {
     use crate::{
         Code, UnitF64,
         colors::{
-            Cmyk, ColorComponent, ColorId, ColorSet, MixedColor, SpotColor, SpotColorId,
-            SymbolColor,
+            Cmyk, Color, ColorComponent, ColorId, ColorSet, SpotColor, SpotColorId, SymbolColor,
         },
         objects::LineObject,
         symbols::{
@@ -430,8 +415,11 @@ mod tests {
     fn only_references_that_are_gone_are_pruned() {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
-        let [kept, gone] =
-            ["kept", "gone"].map(|name| colors.add(SpotColor::new(name, name, cmyk)));
+        let spots = &mut colors.spot_colors;
+        let [kept_spot, gone_spot] =
+            ["kept", "gone"].map(|name| spots.add(SpotColor::new(name, cmyk)));
+        let _removed = spots.remove(gone_spot);
+        let [kept, gone] = ["kept", "gone"].map(|name| colors.add(Color::new(name, cmyk)));
         let _removed = colors.remove(gone);
         let mut symbols = SymbolSet::new("test");
         let [line, gone_line] =
@@ -443,10 +431,10 @@ mod tests {
             factor: UnitF64::one(),
             color,
         };
-        let mut mixed = MixedColor::new("mixed", vec![share(gone), share(kept)]);
+        let mut mixed = Color::new("mixed", vec![share(gone_spot), share(kept_spot)]);
         assert!(mixed.dangles(&live));
         mixed.prune(&live);
-        assert_eq!(mixed.components, [share(kept)]);
+        assert_eq!(mixed.components(), [share(kept_spot)]);
 
         let combined = |public: [_; 2], colors: [_; 2]| {
             let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
@@ -461,7 +449,7 @@ mod tests {
             }
             symbol
         };
-        let color = |id: SpotColorId| SymbolColor::Color(id.into());
+        let color = |id: ColorId| SymbolColor::Color(id);
         let mut symbol = combined(
             [Some(gone_line.into()), Some(line.into())],
             [color(gone), color(kept)],
@@ -486,7 +474,7 @@ mod tests {
     fn colors_include_those_of_every_part() {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
-        let mut color = |name: &str| ColorId::from(colors.add(SpotColor::new(name, name, cmyk)));
+        let mut color = |name: &str| colors.add(Color::new(name, cmyk));
         let (own, inner, public) = (color("own"), color("inner"), color("public"));
         let last = color("last");
 

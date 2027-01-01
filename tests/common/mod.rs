@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use omap::{
     Code, NonNegativeF64, Omap, UnitF64,
-    colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor},
+    colors::{Cmyk, Color, ColorComponent, ColorDefinition, SpotColor, SymbolColor},
     geo_types::{Coord, LineString, Point},
     objects::{LineObject, PointObject, RectangleObject},
     symbols::{
@@ -21,34 +21,34 @@ pub fn erosion_gully() -> Code {
     Code::new(107, 0, 0)
 }
 
-/// A map with both kinds of color, every kind of symbol, public and private
+/// A map with a spot color and colors made of it, every kind of symbol, public and private
 /// components, and objects with and without a symbol. Its symbols are not in
 /// code order.
 pub fn sample_map() -> TestResult<Omap> {
     let mut map = Omap::new(NonZeroU32::new(15_000).ok_or("the scale is zero")?);
 
-    let brown = map.color_set.add(SpotColor::new(
-        "Brown",
-        "BROWN",
-        Cmyk::new(0., 0.5, 1., 0.2)?,
-    ));
-    let light_brown = map.color_set.add(MixedColor::new(
+    let spot = SpotColor::new("BROWN", Cmyk::new(0., 0.5, 1., 0.2)?);
+    let spot = map.color_set.spot_colors.add(spot);
+    let brown = map.color_set.add(Color::new("Brown", spot));
+    let light_brown = map.color_set.add(Color::new(
         "Light brown",
-        vec![ColorComponent {
-            factor: UnitF64::clamped_from(0.5),
-            color: brown,
-        }],
+        ColorDefinition {
+            cmyk: Some(Cmyk::new(0., 0.2, 0.5, 0.)?),
+            components: vec![ColorComponent {
+                factor: UnitF64::clamped_from(0.5),
+                color: spot,
+            }],
+        },
     ));
 
     let symbols = &mut map.symbol_set;
     let line = symbols.add(
-        LineSymbol::new(erosion_gully(), "Erosion gully")
-            .with_color(SymbolColor::Color(brown.into())),
+        LineSymbol::new(erosion_gully(), "Erosion gully").with_color(SymbolColor::Color(brown)),
     );
     let point = symbols.add(PointSymbol::new(Code::new(109, 0, 0), "Small knoll"));
     let area = symbols.add(
         AreaSymbol::new(Code::new(104, 0, 0), "Earth bank")
-            .with_color(SymbolColor::Color(light_brown.into())),
+            .with_color(SymbolColor::Color(light_brown)),
     );
     symbols.add(TextSymbol::new(Code::new(102, 1, 0), "Contour value"));
 
@@ -56,8 +56,8 @@ pub fn sample_map() -> TestResult<Omap> {
         CombinedLineSymbol::new(Code::new(501, 0, 0), "Road")
             .with_component(Component::Public(Some(line))),
     );
-    let bank_line = LineSymbol::new(Code::new(301, 1, 0), "Bank line")
-        .with_color(SymbolColor::Color(brown.into()));
+    let bank_line =
+        LineSymbol::new(Code::new(301, 1, 0), "Bank line").with_color(SymbolColor::Color(brown));
     symbols.add(
         CombinedAreaSymbol::new(Code::new(301, 0, 0), "Lake")
             .with_component(Component::Public(Some(area.into())))
@@ -65,7 +65,7 @@ pub fn sample_map() -> TestResult<Omap> {
     );
 
     let mut frame = RectangleSymbol::new(Code::new(999, 0, 0), "Frame");
-    frame.color = SymbolColor::Color(brown.into());
+    frame.color = SymbolColor::Color(brown);
     let frame = symbols.add(frame);
 
     map.add_object(PointObject::new(Some(point), Point::new(1., 2.)));

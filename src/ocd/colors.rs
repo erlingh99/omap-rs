@@ -3,21 +3,18 @@
 //!
 //! The file names a color by its number, not by its position. The order of
 //! the color records is the drawing order, top first, which becomes the
-//! colors' priority. Separations become spot colors, placed after every
-//! color and sorted by number, as Mapper does; colors become mixed colors of
-//! those spot colors.
+//! colors' priority. Separations become spot colors, sorted by number. A color always
+//! has CMYK, and can have separations as well.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::colors::{
-    BlendMode, Cmyk, Color, ColorComponent, ColorId, ColorSet, MixedColor, MixedColorValues,
-    Source, SpotColor, SpotColorId, SpotColorValues, SymbolColor,
+    BlendMode, Cmyk, Color, ColorComponent, ColorDefinition, ColorId, ColorSet, SpotColor,
+    SpotColorId, SymbolColor,
 };
 use crate::ocd::strings::{self, ParameterString, kind};
 use crate::ocd::{Error, Result};
-use crate::references::own_colors;
-use crate::symbols::SymbolSet;
 use crate::warning::{Issue, Warning, Warnings};
 use crate::{NonNegativeF64, UnitF64};
 
@@ -27,10 +24,6 @@ const REGISTRATION_BLACK: &str = "Registration black";
 /// The names of the blend modes.
 const NORMAL: &str = "Normal";
 const MULTIPLY: &str = "Multiply";
-
-/// How far CMYK may differ from the one its spot colors make and still be
-/// taken as made by them: half a percent.
-const CMYK_TOLERANCE: f64 = 0.005;
 
 /// The file's color numbers, and the colors they name.
 #[derive(Debug, Default)]
@@ -63,45 +56,28 @@ pub(super) fn read_colors(
     let mut colors = ColorSet::new();
     let mut spots = SpotIds::new();
     for (_, color) in separations {
-        let name = color.spotcolor_name.clone();
-        let id = colors.add(color);
+        let name = color.name.clone();
+        let id = colors.spot_colors.add(color);
         spots.entry(name).or_insert(id);
     }
     let mut numbers = ColorNumbers::default();
-    let separation_count = colors.len();
+    let separation_count = colors.spot_colors.len();
     for string in strings.iter().filter(|string| string.kind == kind::COLOR) {
-        let Some((number, mut color, cmyk)) = read_color(string, &spots, warnings) else {
+        let Some((number, color)) = read_color(string, &spots, warnings) else {
             continue;
         };
-        let read = if is_registration_black(&color, cmyk, separation_count) {
+        let read = if is_registration_black(&color, separation_count) {
             SymbolColor::RegistrationBlack
         } else {
-            if !color.components.is_empty() && cmyk_close(cmyk, color.cmyk_from_spotcolors(&colors))
-            {
-                color.values = MixedColorValues::Both {
-                    cmyk: Source::SpotColors,
-                    rgb: Source::SpotColors,
-                };
-            }
-            SymbolColor::Color(colors.add(color).into())
+            SymbolColor::Color(colors.add(color))
         };
         numbers.0.insert(number, read);
     }
-    // The spot colors go below all others.
-    colors
-        .colors
-        .sort_by_key(|color| matches!(color, Color::Spot(_)));
     (colors, numbers)
 }
 
 /// The separations by name.
 type SpotIds = HashMap<String, SpotColorId>;
-
-fn cmyk_close(a: Cmyk, b: Cmyk) -> bool {
-    [(a.c, b.c), (a.m, b.m), (a.y, b.y), (a.k, b.k)]
-        .into_iter()
-        .all(|(a, b)| (a.get() - b.get()).abs() <= CMYK_TOLERANCE)
-}
 
 /// A percentage field as a fraction, if it is a percentage.
 fn percent(value: &str) -> Option<UnitF64> {
@@ -149,7 +125,7 @@ fn read_separation(string: &ParameterString) -> Option<(i32, SpotColor)> {
             _ => (),
         }
     }
-    let mut color = SpotColor::new(name, name, cmyk);
+    let mut color = SpotColor::new(name, cmyk);
     color.screen_angle_deg = screen_angle_deg;
     color.screen_frequency = NonNegativeF64::clamped_from(screen_frequency);
     Some((number?, color))
@@ -161,25 +137,26 @@ fn number_at_least_zero(value: &str) -> Option<f64> {
 
 /// Whether a color is the registration color: so named with full black, or a
 /// full share of every separation with full CMYK, as Mapper decides.
-fn is_registration_black(color: &MixedColor, cmyk: Cmyk, separation_count: usize) -> bool {
+fn is_registration_black(color: &Color, separation_count: usize) -> bool {
+    let cmyk = color.definition.cmyk.unwrap_or_default();
     let full = |channel: UnitF64| channel.get() >= 1.;
     // Mapper writes it with full CMYK, so full black is enough.
     (full(cmyk.k) && color.name == REGISTRATION_BLACK)
-        || (!color.components.is_empty()
-            && color.components.len() == separation_count
+        || (!color.components().is_empty()
+            && color.components().len() == separation_count
             && full(cmyk.c)
             && full(cmyk.m)
             && full(cmyk.y)
             && full(cmyk.k)
-            && color.components.iter().all(|share| full(share.factor)))
+            && color.components().iter().all(|share| full(share.factor)))
 }
 
-/// A color, its number and the CMYK the file gives it.
+/// A color and its number.
 fn read_color(
     string: &ParameterString,
     spots: &SpotIds,
     warnings: &mut Warnings,
-) -> Option<(i32, MixedColor, Cmyk)> {
+) -> Option<(i32, Color)> {
     let mut number = None;
     let mut cmyk = Cmyk::default();
     let mut opacity = UnitF64::one();
@@ -215,22 +192,22 @@ fn read_color(
             _ => (),
         }
     }
-    let mut color = MixedColor::new(string.first(), components);
+    let definition = ColorDefinition {
+        cmyk: Some(cmyk),
+        components,
+    };
+    let mut color = Color::new(string.first(), definition);
     color.opacity = opacity;
     color.blend_mode = blend_mode;
     color.knockout = !overprint;
-    color.values = MixedColorValues::RgbFromCmyk {
-        cmyk: Source::Given(cmyk),
-    };
-    Some((number?, color, cmyk))
+    Some((number?, color))
 }
 
 /// The number registration black is written under, whether or not it is
 /// used; the colors of the set are numbered from 1.
 const REGISTRATION_NUMBER: u16 = 0;
 
-/// How a map's colors are written: which are colors, which only
-/// separations, and the numbers symbols name them by.
+/// How a map's colors are written: the numbers symbols name them by.
 pub(super) struct ColorWriter {
     numbers: HashMap<ColorId, u16>,
     registration_used: Cell<bool>,
@@ -238,23 +215,10 @@ pub(super) struct ColorWriter {
 
 impl ColorWriter {
     /// Number the colors of `colors`.
-    ///
-    /// Every color is written as a color, except the spot colors after the
-    /// last mixed color that no symbol uses: as Mapper writes them, and as
-    /// reading leaves the separations of a file, they are only separations.
-    pub(super) fn new(colors: &ColorSet, symbols: &SymbolSet) -> Result<Self> {
-        let used: HashSet<ColorId> = symbols.values().flat_map(own_colors).collect();
-        let first_trailing_spot = colors
-            .values()
-            .rposition(|color| matches!(color, Color::Mixed(_)))
-            .map_or(0, |last_mixed| last_mixed + 1);
+    pub(super) fn new(colors: &ColorSet) -> Result<Self> {
         let mut numbers = HashMap::new();
         let mut next = REGISTRATION_NUMBER + 1;
-        for (position, entry) in colors.iter().enumerate() {
-            let only_separation = position >= first_trailing_spot && !used.contains(&entry.id());
-            if only_separation {
-                continue;
-            }
+        for entry in colors {
             numbers.insert(entry.id(), next);
             next = next.checked_add(1).ok_or(Error::TooMany("colors"))?;
         }
@@ -292,13 +256,7 @@ impl ColorWriter {
     /// The color and separation records, once the symbols have asked for
     /// every number they need.
     pub(super) fn strings(&self, colors: &ColorSet) -> Vec<ParameterString> {
-        let separations: Vec<&SpotColor> = colors
-            .values()
-            .filter_map(|color| match color {
-                Color::Spot(spot) => Some(spot),
-                Color::Mixed(_) => None,
-            })
-            .collect();
+        let separations = &colors.spot_colors;
         let mut strings = Vec::new();
         if self.registration_used.get() {
             let full = Cmyk {
@@ -310,8 +268,8 @@ impl ColorWriter {
             let mut string = color_string(REGISTRATION_BLACK, REGISTRATION_NUMBER, full);
             string.push('o', 1);
             string.push('t', 100);
-            for separation in &separations {
-                string.push('s', &separation.spotcolor_name);
+            for separation in separations {
+                string.push('s', &separation.name);
                 string.push('p', 100);
             }
             strings.push(string);
@@ -323,51 +281,24 @@ impl ColorWriter {
             let cmyk = entry.cmyk(colors);
             let mut string = color_string(entry.name(), number, cmyk);
             push_drawing(&mut string, entry.value());
-            match entry.value() {
-                Color::Spot(spot) => {
-                    string.push('s', &spot.spotcolor_name);
-                    string.push('p', 100);
-                }
-                Color::Mixed(mixed) => {
-                    for component in &mixed.components {
-                        if let Some(spot) = colors.get(component.color) {
-                            string.push('s', &spot.spotcolor_name);
-                            string.push('p', as_percent(component.factor.get()));
-                        }
-                    }
+            for component in entry.components() {
+                if let Some(spot) = separations.get(component.color) {
+                    string.push('s', &spot.name);
+                    string.push('p', as_percent(component.factor.get()));
                 }
             }
             strings.push(string);
         }
-        for (number, separation) in separations.into_iter().enumerate() {
-            let cmyk = separation.cmyk();
-            let mut string = ParameterString::new(kind::SPOT_COLOR, &separation.spotcolor_name);
+        for (number, separation) in separations.iter().enumerate() {
+            let mut string = ParameterString::new(kind::SPOT_COLOR, &separation.name);
             string.push('n', number);
             string.push('v', 1);
-            push_cmyk(&mut string, cmyk);
+            push_cmyk(&mut string, separation.cmyk);
             string.push('f', tenths(separation.screen_frequency.get() * 10.));
             string.push('a', tenths(separation.screen_angle_deg));
             strings.push(string);
         }
         strings
-    }
-}
-
-/// Report colors whose RGB is given beside their CMYK, as only the CMYK is
-/// written.
-pub(super) fn warn_about_rgb(colors: &ColorSet, warnings: &mut Warnings) {
-    let has_own_rgb = |color: &Color| match color {
-        Color::Spot(spot) => matches!(spot.values, SpotColorValues::Both { .. }),
-        Color::Mixed(mixed) => matches!(
-            mixed.values,
-            MixedColorValues::Both {
-                rgb: Source::Given(_),
-                ..
-            }
-        ),
-    };
-    if colors.values().any(has_own_rgb) {
-        warnings.map(Issue::RgbOfColors);
     }
 }
 
@@ -415,36 +346,20 @@ fn tenths(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::colors::{ColorSet, SymbolColor};
+    use crate::colors::{Cmyk, Color, ColorSet};
     use crate::ocd::Result;
-
-    #[test]
-    fn a_spot_color_a_symbol_cannot_use_is_only_a_separation() -> Result<()> {
-        use crate::colors::{Cmyk, MixedColor, SpotColor};
-        let mut colors = ColorSet::new();
-        let middle = colors.add(SpotColor::new("Middle", "Middle", Cmyk::default()));
-        let mixed = colors.add(MixedColor::new("Mixed", Vec::new()));
-        let trailing = colors.add(SpotColor::new("Trailing", "Trailing", Cmyk::default()));
-        let writer = super::ColorWriter::new(&colors, &crate::symbols::SymbolSet::new(""))?;
-        assert_eq!(writer.number(SymbolColor::Color(middle.into())), Some(1));
-        assert_eq!(writer.number(SymbolColor::Color(mixed.into())), Some(2));
-        assert_eq!(writer.number(SymbolColor::Color(trailing.into())), None);
-        assert_eq!(writer.number(SymbolColor::NoColor), None);
-        Ok(())
-    }
 
     #[test]
     fn a_color_keeps_its_opacity_and_blend_mode() -> Result<()> {
         use crate::UnitF64;
-        use crate::colors::{BlendMode, MixedColor};
+        use crate::colors::BlendMode;
         let mut colors = ColorSet::new();
-        let mut color = MixedColor::new("Glass", Vec::new());
+        let mut color = Color::new("Glass", Cmyk::default());
         color.opacity = UnitF64::clamped_from(0.4);
         color.blend_mode = BlendMode::Multiply;
         let _id = colors.add(color);
 
-        let strings =
-            super::ColorWriter::new(&colors, &crate::symbols::SymbolSet::new(""))?.strings(&colors);
+        let strings = super::ColorWriter::new(&colors)?.strings(&colors);
         let (read, _) = super::read_colors(&strings, &mut crate::warning::Warnings::default());
 
         let color = read.values().next();

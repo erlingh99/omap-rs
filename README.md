@@ -96,7 +96,6 @@ This needs the `geo_ref`- and `xml`-features.
 use geo_types::{Coord, LineString};
 use omap::{
     Code, Omap, Standard,
-    colors::Color,
     geo_referencing::CrsType,
     objects::LineObject,
     symbols::LinePathSymbolId,
@@ -121,14 +120,12 @@ fn main() -> omap::Result<()> {
 
     // Iterate through the colors, in priority order
     for color in map.color_set.values() {
-        match color {
-            // Colors are split between `SpotColor` which defines new colors
-            Color::Spot(spot) => {
-                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
-            }
-            // Or `MixedColor` which are made up of weighted `SpotColor`-components
-            Color::Mixed(mixed) => println!("{}", mixed.name),
-        }
+        // A color has a CMYK value, shares of spot colors, or both
+        println!("{} is made of {} spot colors", color.name, color.components().len());
+    }
+    // Spot colors are in a table of their own. Symbols cannot use them directly
+    for spot in map.color_set.spot_colors.values() {
+        println!("{}", spot.name);
     }
 
     // The symbol set owns the symbols and hands out `SymbolId` handles. A handle

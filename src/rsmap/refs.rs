@@ -32,6 +32,13 @@ struct ColorRef {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SpotColorRef {
+    #[serde(rename = "@spot_color")]
+    id: NonZeroU32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SymbolRef {
     #[serde(rename = "@symbol")]
     id: NonZeroU32,
@@ -47,6 +54,7 @@ struct PathRef {
 #[derive(Clone, Copy)]
 pub(super) struct Refs {
     colors: NonZeroU32,
+    spot_colors: NonZeroU32,
     symbols: NonZeroU32,
 }
 
@@ -54,6 +62,7 @@ impl Refs {
     pub(super) fn of(colors: &ColorSet, symbols: &SymbolSet) -> Self {
         Self {
             colors: colors.colors.origin(),
+            spot_colors: colors.spot_colors.colors.origin(),
             symbols: symbols.symbols.origin(),
         }
     }
@@ -91,9 +100,9 @@ enum Fields {
 
 impl Fields {
     fn color(self, value: &mut Value) -> Result<(), Error> {
-        field(value, "Mixed", |mixed| {
-            for component in items_at(mixed, "components") {
-                field(component, "color", |value| self.color_id(value))?;
+        field(value, "definition", |definition| {
+            for component in items_at(definition, "components") {
+                field(component, "color", |value| self.spot_color_id(value))?;
             }
             Ok(())
         })
@@ -215,6 +224,20 @@ impl Fields {
             Self::Write(refs) => {
                 let id = number(value.take(), refs.colors)?;
                 serde_json::to_value(ColorRef { id })?
+            }
+        };
+        Ok(())
+    }
+
+    fn spot_color_id(self, value: &mut Value) -> Result<(), Error> {
+        *value = match self {
+            Self::Read(refs) => {
+                let SpotColorRef { id } = serde_json::from_value(value.take())?;
+                serde_json::to_value(Key::from_numbers(refs.spot_colors, id))?
+            }
+            Self::Write(refs) => {
+                let id = number(value.take(), refs.spot_colors)?;
+                serde_json::to_value(SpotColorRef { id })?
             }
         };
         Ok(())

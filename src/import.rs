@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    Handle, Omap,
+    Collection, Handle, Omap,
     collection::sealed::RawHandle,
-    colors::{Color, ColorId, ColorKind},
+    colors::{ColorId, SpotColorId},
     objects::ObjectId,
     references::{References as _, Rewrite, own_colors},
     symbols::{Symbol, SymbolId},
@@ -15,14 +15,17 @@ use crate::{
 #[derive(Default)]
 struct Imported {
     colors: HashMap<ColorId, ColorId>,
+    spot_colors: HashMap<SpotColorId, SpotColorId>,
     symbols: HashMap<SymbolId, SymbolId>,
 }
 
 impl Rewrite for Imported {
-    fn color<I: RawHandle<Item = Color>>(&self, id: I) -> Option<I> {
-        Some(I::from_key(
-            self.colors.get(&ColorId::from_key(id.key()))?.key(),
-        ))
+    fn color(&self, id: ColorId) -> Option<ColorId> {
+        self.colors.get(&id).copied()
+    }
+
+    fn spot_color(&self, id: SpotColorId) -> Option<SpotColorId> {
+        self.spot_colors.get(&id).copied()
     }
 
     fn symbol<I: RawHandle<Item = Symbol>>(&self, id: I) -> Option<I> {
@@ -131,7 +134,7 @@ impl Omap {
             }
         }
         let mut imported = Imported::default();
-        self.import_colors(from, colors, &mut imported);
+        self.import_colors(from, &colors, &mut imported);
 
         // In the order of `from`, but each after its components.
         for symbol in &from.symbol_set {
@@ -167,76 +170,49 @@ impl Omap {
         let _new = imported.symbols.insert(id, here);
     }
 
-    /// Makes sure this map has `colors` of `from`, and the spot colors they
-    /// mix. Colors that both maps have are noted even if not in `colors`, as
+    /// Makes sure this map has `colors` of `from`, and the spot colors they are
+    /// made of. Colors that both maps have are noted even if not in `colors`, as
     /// new colors are placed by them.
-    fn import_colors(
-        &mut self,
-        from: &Self,
-        mut colors: HashSet<ColorId>,
-        imported: &mut Imported,
-    ) {
-        let mixed_in: Vec<ColorId> = colors
-            .iter()
-            .filter_map(|&id| from.color_set.get(id))
-            .flat_map(own_colors)
+    fn import_colors(&mut self, from: &Self, colors: &HashSet<ColorId>, imported: &mut Imported) {
+        let spots = &from.color_set.spot_colors;
+        imported.spot_colors =
+            equal_items(&spots.colors, &self.color_set.spot_colors.colors, |spot| {
+                Some(spot.clone())
+            });
+        let components = colors.iter().filter_map(|&id| from.color_set.get(id));
+        let needed: HashSet<SpotColorId> = components
+            .flat_map(|color| color.components())
+            .map(|component| component.color)
             .collect();
-        colors.extend(mixed_in);
-
-        // Spot colors first, as a mixed color is made of what they became.
-        let kinds = [ColorKind::Spot, ColorKind::Mixed];
-        for kind in kinds {
-            self.find_colors(from, kind, imported);
-        }
-        for kind in kinds {
-            // From the lowest, so each is placed by the ones below it.
-            for entry in from.color_set.iter().rev() {
-                let id = entry.id();
-                if entry.kind() != kind
-                    || !colors.contains(&id)
-                    || imported.colors.contains_key(&id)
-                {
-                    continue;
-                }
-                let mut color = entry.value().clone();
-                color.rewrite(imported);
-                let position = self.position_above_lower(from, id, imported);
-                let Ok(here) = self.color_set.insert(position, color) else {
-                    unreachable!("the position of a color, or the end, is in range")
-                };
-                let _new = imported.colors.insert(id, here);
+        for spot in spots {
+            if needed.contains(&spot.id()) && !imported.spot_colors.contains_key(&spot.id()) {
+                let here = self.color_set.spot_colors.add(spot.value().clone());
+                let _new = imported.spot_colors.insert(spot.id(), here);
             }
         }
-    }
 
-    /// Notes the colors of this kind that both maps have.
-    fn find_colors(&self, from: &Self, kind: ColorKind, imported: &mut Imported) {
-        // Equal colors are matched one to one while there are enough of them, so
-        // that importing twice finds what was added the first time.
-        let mut taken = HashSet::new();
-        for entry in from.color_set.iter().filter(|color| color.kind() == kind) {
-            let is_missing =
-                |id: &ColorId| from.color_set.contains(*id) && !imported.colors.contains_key(id);
-            if own_colors(entry.value()).iter().any(is_missing) {
+        imported.colors = equal_items(&from.color_set.colors, &self.color_set.colors, |color| {
+            let is_missing = |id| spots.contains(id) && !imported.spot_colors.contains_key(&id);
+            if color.components().iter().any(|part| is_missing(part.color)) {
+                return None;
+            }
+            let mut color = color.clone();
+            color.rewrite(imported);
+            Some(color)
+        });
+        // From the lowest, so each is placed by the ones below it.
+        for entry in from.color_set.iter().rev() {
+            let id = entry.id();
+            if !colors.contains(&id) || imported.colors.contains_key(&id) {
                 continue;
             }
             let mut color = entry.value().clone();
             color.rewrite(imported);
-            let equal: Vec<ColorId> = self
-                .color_set
-                .iter()
-                .filter(|existing| *existing.value() == color)
-                .map(|existing| existing.id())
-                .collect();
-            let here = equal
-                .iter()
-                .find(|&&id| id == entry.id())
-                .or_else(|| equal.iter().find(|id| !taken.contains(*id)))
-                .or_else(|| equal.first());
-            if let Some(&here) = here {
-                let _is_new = taken.insert(here);
-                let _new = imported.colors.insert(entry.id(), here);
-            }
+            let position = self.position_above_lower(from, id, imported);
+            let Ok(here) = self.color_set.insert(position, color) else {
+                unreachable!("the position of a color, or the end, is in range")
+            };
+            let _new = imported.colors.insert(id, here);
         }
     }
 
@@ -250,6 +226,43 @@ impl Omap {
             .min()
             .unwrap_or(self.color_set.len())
     }
+}
+
+/// The items of `from` that `here` has too, with the handle there. `as_here` gives an
+/// item as it would be in `here`.
+///
+/// Equal items are matched one to one while there are enough of them, so that
+/// importing twice finds what was added the first time.
+fn equal_items<Id: Handle + Eq + std::hash::Hash>(
+    from: &Collection<Id>,
+    here: &Collection<Id>,
+    as_here: impl Fn(&Id::Item) -> Option<Id::Item>,
+) -> HashMap<Id, Id>
+where
+    Id::Item: PartialEq,
+{
+    let mut found = HashMap::new();
+    let mut taken = HashSet::new();
+    for entry in from.iter() {
+        let Some(item) = as_here(entry.value()) else {
+            continue;
+        };
+        let equal: Vec<Id> = here
+            .iter()
+            .filter(|existing| *existing.value() == item)
+            .map(|existing| existing.id())
+            .collect();
+        let same = equal
+            .iter()
+            .find(|&&id| id == entry.id())
+            .or_else(|| equal.iter().find(|id| !taken.contains(*id)))
+            .or_else(|| equal.first());
+        if let Some(&same) = same {
+            let _is_new = taken.insert(same);
+            let _new = found.insert(entry.id(), same);
+        }
+    }
+    found
 }
 
 /// Whether the two are the same symbol. As in Mapper, whether they are hidden

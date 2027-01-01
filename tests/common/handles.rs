@@ -16,7 +16,12 @@ pub fn by_place(map: &Omap, value: &impl Debug) -> String {
         .symbol_set
         .iter()
         .map(|symbol| format!("{:?}", symbol.id()));
-    let places = colors.enumerate().chain(symbols.enumerate());
+    let spots = map.color_set.spot_colors.iter();
+    let spots = spots.map(|color| format!("{:?}", color.id()));
+    let places = colors
+        .enumerate()
+        .chain(symbols.enumerate())
+        .chain(spots.enumerate());
     let places: HashMap<String, usize> = places
         .map(|(place, id)| (key_after(&id).0.to_owned(), place))
         .collect();
