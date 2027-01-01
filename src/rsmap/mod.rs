@@ -29,7 +29,7 @@
 //! - Spot colors, colors, symbols, parts and objects refer to each other by `id`, which stays
 //!   the same when the map is read and written again. That of an object is two
 //!   numbers. Objects are in the order of them.
-//! - The objects are the lines `point`, `line`, `area`, `text` and `rectangle`.
+//! - The objects are the lines `point`, `line`, `area` and `text`.
 //!   Coordinates are in mm of paper, as `[x, y]`.
 //! - A `path` is SVG path data in mm, with `y` up: `M` starts it, `l` and `c` go to
 //!   the next vertex by offsets from the last, `L` and `C` by coordinates, and `z` is
@@ -74,7 +74,7 @@ use crate::{
     warning::{Issue, Warnings},
 };
 use format::{Reading, Warning};
-use objects::{Area, Line, Point, Rectangle, Text};
+use objects::{Area, Line, Point, Text};
 use refs::{Refs, checked_value};
 
 /// The version written, and the highest one read.
@@ -118,7 +118,6 @@ enum Record {
     Line(Line),
     Area(Area),
     Text(Text),
-    Rectangle(Rectangle),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -301,7 +300,6 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
             Record::Line(line) => found.push(objects::line(line).map_err(unreadable)?),
             Record::Area(line) => found.push(objects::area(line).map_err(unreadable)?),
             Record::Text(line) => found.push(objects::text(line).map_err(unreadable)?),
-            Record::Rectangle(line) => found.push(objects::rectangle(line).map_err(unreadable)?),
         }
     }
 

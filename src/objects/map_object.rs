@@ -1,8 +1,8 @@
-use super::{AreaObject, LineObject, PointObject, RectangleObject, Tags, TextObject};
+use super::{AreaObject, LineObject, PointObject, Tags, TextObject};
 use crate::{Result, Transformable, symbols::SymbolId};
 use geo_types::Coord;
 
-/// A map object that can be a point, line, area, text or rectangle.
+/// A map object that can be a point, line, area or text.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MapObject {
@@ -14,8 +14,6 @@ pub enum MapObject {
     Area(AreaObject),
     /// A text object.
     Text(TextObject),
-    /// A rectangle.
-    Rectangle(RectangleObject),
 }
 
 impl MapObject {
@@ -26,7 +24,6 @@ impl MapObject {
             Self::Line(object) => object.symbol.map(Into::into),
             Self::Area(object) => object.symbol.map(Into::into),
             Self::Text(object) => object.symbol.map(Into::into),
-            Self::Rectangle(object) => object.symbol.map(Into::into),
         }
     }
 
@@ -37,7 +34,6 @@ impl MapObject {
             Self::Line(object) => &object.tags,
             Self::Area(object) => &object.tags,
             Self::Text(object) => &object.tags,
-            Self::Rectangle(object) => &object.tags,
         }
     }
 
@@ -48,7 +44,6 @@ impl MapObject {
             Self::Line(object) => &mut object.tags,
             Self::Area(object) => &mut object.tags,
             Self::Text(object) => &mut object.tags,
-            Self::Rectangle(object) => &mut object.tags,
         }
     }
 }
@@ -60,7 +55,6 @@ impl Transformable for MapObject {
             Self::Line(object) => object.try_transform(transform),
             Self::Area(object) => object.try_transform(transform),
             Self::Text(object) => object.try_transform(transform),
-            Self::Rectangle(object) => object.try_transform(transform),
         }
     }
 }
@@ -86,12 +80,6 @@ impl From<PointObject> for MapObject {
 impl From<TextObject> for MapObject {
     fn from(value: TextObject) -> Self {
         Self::Text(value)
-    }
-}
-
-impl From<RectangleObject> for MapObject {
-    fn from(value: RectangleObject) -> Self {
-        Self::Rectangle(value)
     }
 }
 

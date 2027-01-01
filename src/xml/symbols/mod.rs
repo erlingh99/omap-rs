@@ -14,7 +14,7 @@ use quick_xml::events::BytesStart;
 use crate::colors::ColorSet;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
-    PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolKind, SymbolSet, TextSymbol,
+    PointSymbol, Symbol, SymbolCommon, SymbolKind, SymbolSet, TextSymbol,
 };
 use crate::warning::{Issue, Warnings};
 use crate::xml::colors::FileColors;
@@ -106,7 +106,6 @@ impl Symbol {
             Self::Area(symbol) => symbol.write_body(writer, color_set),
             Self::Point(symbol) => symbol.write_body(writer, color_set),
             Self::Text(symbol) => symbol.write_body(writer, color_set),
-            Self::Rectangle(symbol) => outline(symbol).write_body(writer, color_set),
             Self::CombinedArea(symbol) => {
                 symbol.write_body(writer, symbol_set, |part, writer| match part {
                     AreaOrLineSymbol::Area(part) => part.write(writer, color_set),
@@ -283,22 +282,12 @@ impl SymbolKind {
     pub(in crate::xml) fn type_id(self) -> &'static str {
         match self {
             Self::Point => "1",
-            // Mapper has no rectangles.
-            Self::Line | Self::Rectangle => "2",
+            Self::Line => "2",
             Self::Area => "4",
             Self::Text => "8",
             Self::CombinedArea | Self::CombinedLine => "16",
         }
     }
-}
-
-/// The line symbol that draws the outline of `rectangle`.
-fn outline(rectangle: &RectangleSymbol) -> LineSymbol {
-    let mut line = LineSymbol::new(rectangle.common.code, &rectangle.common.name);
-    line.color = rectangle.color;
-    line.line_width = rectangle.line_width;
-    line.join_style = rectangle.join_style;
-    line
 }
 
 /// Whether there is a part, and each `is_line`.

@@ -12,8 +12,6 @@ pub enum ObjectKind {
     Area,
     /// A [`super::TextObject`].
     Text,
-    /// A [`super::RectangleObject`].
-    Rectangle,
 }
 
 impl MapObject {
@@ -24,7 +22,6 @@ impl MapObject {
             Self::Line(_) => ObjectKind::Line,
             Self::Area(_) => ObjectKind::Area,
             Self::Text(_) => ObjectKind::Text,
-            Self::Rectangle(_) => ObjectKind::Rectangle,
         }
     }
 }

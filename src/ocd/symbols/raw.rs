@@ -516,12 +516,6 @@ pub(crate) struct RectangleTail {
 impl RectangleTail {
     /// Grid flag: the rectangle has a grid.
     pub(crate) const GRID_ON: u16 = 0x01;
-    /// Grid flag: the cells are numbered. The documentation says from the
-    /// bottom, but OCAD Viewer starts at the top.
-    pub(crate) const NUMBERED: u16 = 0x02;
-    /// Grid flag: the numbers start at the bottom. Not documented, but OCAD
-    /// Viewer draws it so.
-    pub(crate) const FROM_BOTTOM: u16 = 0x04;
 }
 
 /// What a point symbol element draws.

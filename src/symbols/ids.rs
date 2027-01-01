@@ -1,6 +1,5 @@
 use super::{
-    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, RectangleSymbol,
-    Symbol, TextSymbol,
+    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, Symbol, TextSymbol,
 };
 use crate::collection::{handles, kinds, resolves_to};
 
@@ -16,8 +15,6 @@ pub enum SymbolKind {
     Point,
     /// A [`crate::symbols::TextSymbol`].
     Text,
-    /// A [`crate::symbols::RectangleSymbol`].
-    Rectangle,
     /// A [`crate::symbols::CombinedAreaSymbol`].
     CombinedArea,
     /// A [`crate::symbols::CombinedLineSymbol`].
@@ -48,9 +45,6 @@ handles! {
     /// A handle to a [`crate::symbols::TextSymbol`].
     TextSymbolId => [SymbolId];
 
-    /// A handle to a [`crate::symbols::RectangleSymbol`].
-    RectangleSymbolId => [SymbolId];
-
     /// A handle to a [`crate::symbols::LineSymbol`].
     LineSymbolId => [LinePathSymbolId, PathSymbolId, SymbolId];
 
@@ -74,7 +68,6 @@ resolves_to! {
         symbol @ (Symbol::Area(_) | Symbol::CombinedArea(_)) => symbol;
     PointSymbolId: Symbol => PointSymbol, Symbol::Point(symbol) => symbol;
     TextSymbolId: Symbol => TextSymbol, Symbol::Text(symbol) => symbol;
-    RectangleSymbolId: Symbol => RectangleSymbol, Symbol::Rectangle(symbol) => symbol;
     LineSymbolId: Symbol => LineSymbol, Symbol::Line(symbol) => symbol;
     AreaSymbolId: Symbol => AreaSymbol, Symbol::Area(symbol) => symbol;
     CombinedLineSymbolId: Symbol => CombinedLineSymbol, Symbol::CombinedLine(symbol) => symbol;
@@ -85,7 +78,6 @@ kinds! {
     Symbol => SymbolId;
     PointSymbol => PointSymbolId;
     TextSymbol => TextSymbolId;
-    RectangleSymbol => RectangleSymbolId;
     LineSymbol => LineSymbolId;
     AreaSymbol => AreaSymbolId;
     CombinedLineSymbol => CombinedLineSymbolId;

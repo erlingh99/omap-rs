@@ -190,7 +190,7 @@ impl SymbolTraits {
                         }
                     }
                 }
-                Symbol::Point(_) | Symbol::Text(_) | Symbol::Rectangle(_) => (),
+                Symbol::Point(_) | Symbol::Text(_) => (),
             }
         }
         let is_dashed = lines.iter().any(|line| line.is_dashed);
@@ -220,7 +220,7 @@ fn becomes_closed(object: &MapObject) -> bool {
         MapObject::Text(text) => {
             matches!(&text.geometry, TextGeometry::Path(path) if closes(path))
         }
-        MapObject::Point(_) | MapObject::Area(_) | MapObject::Rectangle(_) => false,
+        MapObject::Point(_) | MapObject::Area(_) => false,
     }
 }
 
@@ -230,7 +230,7 @@ fn has_corner_dash_point(object: &MapObject) -> bool {
     match object {
         MapObject::Line(line) => has_one(&line.geometry),
         MapObject::Area(area) => area.geometry.rings().any(has_one),
-        MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => false,
+        MapObject::Point(_) | MapObject::Text(_) => false,
     }
 }
 
@@ -271,12 +271,6 @@ fn write_object(
             header.object_type = ObjectType::Area;
             header.angle = to_tenths_of_degree(area.pattern_rotation.rotation);
             vec![write_rings(area.geometry.rings(), corner_dash_points)?]
-        }
-        MapObject::Rectangle(rectangle) => {
-            header.object_type = ObjectType::Rectangle;
-            header.angle = to_tenths_of_degree(rectangle.rotation());
-            let corners = rectangle.corners.into_iter();
-            vec![corners.map(FileCoord::from_coord).collect::<Result<_>>()?]
         }
         MapObject::Text(object) => {
             if !matches!(object.geometry, TextGeometry::Path(_)) {

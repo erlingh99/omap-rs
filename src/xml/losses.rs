@@ -61,12 +61,10 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
     warnings.into_vec()
 }
 
-/// Whether `object` is a line, or a rectangle, which is written as one, and has no
-/// symbol that can draw it.
+/// Whether `object` is a line and has no symbol that can draw it.
 fn is_line_without_symbol(object: &MapObject, symbols: &SymbolSet) -> bool {
     match object {
         MapObject::Line(line) => !line.symbol.is_some_and(|id| symbols.contains(id)),
-        MapObject::Rectangle(rect) => !rect.symbol.is_some_and(|id| symbols.contains(id)),
         MapObject::Point(_) | MapObject::Area(_) | MapObject::Text(_) => false,
     }
 }
@@ -93,13 +91,6 @@ fn symbol_issues(symbol: &Symbol) -> Vec<Issue> {
     match symbol {
         Symbol::Point(point) => point_issues(point),
         Symbol::Text(text) => text_issues(text),
-        Symbol::Rectangle(rectangle) => {
-            let mut issues = vec![Issue::RectangleSymbol];
-            if rectangle.grid.is_some() {
-                issues.push(Issue::RectangleGrid);
-            }
-            issues
-        }
         Symbol::Line(line) => line_issues(line),
         Symbol::Area(area) => area_issues(area),
         Symbol::CombinedLine(combined) => combined
@@ -212,6 +203,6 @@ fn paths(object: &MapObject) -> Vec<Cow<'_, BezierPath>> {
     match object {
         MapObject::Line(line) => vec![Cow::Borrowed(&line.geometry)],
         MapObject::Area(area) => file_rings(&area.geometry),
-        MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => Vec::new(),
+        MapObject::Point(_) | MapObject::Text(_) => Vec::new(),
     }
 }

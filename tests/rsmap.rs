@@ -104,7 +104,6 @@ fn without_symbol(object: &MapObject) -> MapObject {
         MapObject::Line(object) => object.symbol = None,
         MapObject::Area(object) => object.symbol = None,
         MapObject::Text(object) => object.symbol = None,
-        MapObject::Rectangle(object) => object.symbol = None,
     }
     object
 }

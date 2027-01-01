@@ -78,6 +78,9 @@ pub(super) struct SymbolNumbers {
     by_number: HashMap<i32, SymbolId>,
     /// How text objects of each text symbol are aligned.
     pub text_alignment: HashMap<SymbolId, (HorizontalAlign, VerticalAlign)>,
+    /// The radius that the corners of rectangles are rounded with in mm, for each line
+    /// symbol that is a rectangle symbol in the file.
+    pub corner_radius: HashMap<SymbolId, f64>,
 }
 
 impl SymbolNumbers {
@@ -108,6 +111,8 @@ struct ReadSymbol {
     refers_to: Option<i32>,
     /// For a text symbol: how its objects are aligned.
     text_alignment: Option<(HorizontalAlign, VerticalAlign)>,
+    /// For a rectangle symbol: the radius of its corners in mm.
+    corner_radius: Option<f64>,
 }
 
 impl ReadSymbol {
@@ -116,6 +121,7 @@ impl ReadSymbol {
             symbol: symbol.into(),
             refers_to: None,
             text_alignment: None,
+            corner_radius: None,
         }
     }
 }
@@ -146,6 +152,9 @@ pub(super) fn read_symbols(
         }
         if let Some(alignment) = read.text_alignment {
             numbers.text_alignment.insert(id, alignment);
+        }
+        if let Some(radius) = read.corner_radius {
+            numbers.corner_radius.insert(id, radius);
         }
     }
     for (id, number) in references {
@@ -179,7 +188,7 @@ impl Reader<'_> {
             SymbolType::Area => self.area_symbol(common, base, cursor)?,
             SymbolType::Text => self.text_symbol(common, base, cursor)?,
             SymbolType::LineText => self.line_text_symbol(common, base, cursor)?,
-            SymbolType::Rectangle => ReadSymbol::new(self.rectangle_symbol(common, cursor)?),
+            SymbolType::Rectangle => self.rectangle_symbol(common, cursor)?,
             SymbolType::Unknown(symbol_type) => {
                 self.warnings.add(Warning::UnsupportedSymbolType {
                     code: Code::from_ocad(base.number),

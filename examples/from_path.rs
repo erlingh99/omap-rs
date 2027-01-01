@@ -68,7 +68,6 @@ fn main() -> omap::Result<()> {
                         .fold(mean_pos, |sum, c| sum + *c);
                 }
                 // The example map has none.
-                MapObject::Rectangle(_) => (),
                 MapObject::Text(object) => {
                     // Text along a path has no anchor.
                     if let Some(anchor) = object.geometry.anchor_coord() {

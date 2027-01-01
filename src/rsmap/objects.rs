@@ -12,7 +12,7 @@ use crate::{
     collection::Collection,
     objects::{
         AreaObject, BezierPolygon, HorizontalAlign, LineObject, MapObject, PatternRotation, Placed,
-        PointObject, RectangleObject, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
+        PointObject, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
     },
     symbols::SymbolId,
     utils::is_default,
@@ -86,10 +86,6 @@ object_lines! {
         #[serde(default, skip_serializing_if = "is_default")]
         rotation: f64,
     }
-
-    Rectangle {
-        corners: [Xy; 4],
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -126,10 +122,6 @@ fn has_finite_numbers(object: &MapObject) -> bool {
                     TextGeometry::Path(path) => is_finite(path),
                 }
         }
-        MapObject::Rectangle(rectangle) => rectangle
-            .corners
-            .iter()
-            .all(|corner| are_finite(&xy(*corner))),
     }
 }
 
@@ -193,13 +185,6 @@ pub(super) fn to_record(id: Number, placed: &Placed) -> Result<Record> {
             h_align: text.h_align,
             v_align: text.v_align,
             rotation: text.rotation,
-        }),
-        MapObject::Rectangle(rectangle) => Record::Rectangle(Rectangle {
-            id,
-            part,
-            symbol,
-            tags,
-            corners: rectangle.corners.map(xy),
         }),
     })
 }
@@ -280,16 +265,6 @@ pub(super) fn text(line: Text) -> serde_json::Result<Found> {
     })
 }
 
-pub(super) fn rectangle(line: Rectangle) -> serde_json::Result<Found> {
-    line.found(|line| {
-        Ok(MapObject::Rectangle(RectangleObject {
-            tags: line.tags,
-            symbol: None,
-            corners: line.corners.map(coord),
-        }))
-    })
-}
-
 /// Gives `object` this symbol of the map. Returns whether it is of its kind.
 fn set_symbol(map: &Omap, object: &mut MapObject, symbol: SymbolId) -> bool {
     macro_rules! narrow {
@@ -303,7 +278,6 @@ fn set_symbol(map: &Omap, object: &mut MapObject, symbol: SymbolId) -> bool {
         MapObject::Line(object) => narrow!(object),
         MapObject::Area(object) => narrow!(object),
         MapObject::Text(object) => narrow!(object),
-        MapObject::Rectangle(object) => narrow!(object),
     }
 }
 

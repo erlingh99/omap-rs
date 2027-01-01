@@ -3,13 +3,13 @@
 use std::num::NonZeroU32;
 
 use omap::{
-    Code, NonNegativeF64, Omap, UnitF64,
+    Code, Omap, UnitF64,
     colors::{Cmyk, Color, ColorComponent, ColorDefinition, SpotColor, SymbolColor},
-    geo_types::{Coord, LineString, Point},
-    objects::{LineObject, PointObject, RectangleObject},
+    geo_types::{LineString, Point},
+    objects::{LineObject, PointObject},
     symbols::{
         AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component,
-        LineSymbol, PointSymbol, RectangleSymbol, TextSymbol,
+        LineSymbol, PointSymbol, TextSymbol,
     },
 };
 
@@ -64,18 +64,11 @@ pub fn sample_map() -> TestResult<Omap> {
             .with_component(Component::Private(AreaOrLineSymbol::Line(bank_line))),
     );
 
-    let mut frame = RectangleSymbol::new(Code::new(999, 0, 0), "Frame");
-    frame.color = SymbolColor::Color(brown);
-    let frame = symbols.add(frame);
-
     map.add_object(PointObject::new(Some(point), Point::new(1., 2.)));
     map.add_object(PointObject::new(None, Point::new(3., 4.)));
     map.add_object(LineObject::new(
         Some(line.into()),
         LineString::from(vec![(0., 0.), (5., 5.)]),
     ));
-    let size = NonNegativeF64::clamped_from(10.);
-    let corner = Coord { x: 1., y: 1. };
-    map.add_object(RectangleObject::new(Some(frame), corner, size, size, 0.));
     Ok(map)
 }

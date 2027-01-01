@@ -55,6 +55,43 @@ pub(super) fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
     BezierPolygon::new(exterior, rings.collect()).ok()
 }
 
+/// How far the handles of a curve are towards the corner it rounds, to be as
+/// near a quarter of a circle as one curve can.
+const QUARTER_CIRCLE: f64 = 0.552_284_75;
+
+/// The outline of a rectangle, with its corners rounded by `radius`.
+pub(super) fn rectangle(corners: [Coord; 4], radius: f64) -> BezierPath {
+    let length = |side: Coord| side.x.hypot(side.y);
+    let sides = [0, 1, 2, 3].map(|index| corners[(index + 1) % 4] - corners[index]);
+    let shortest = sides.map(length).into_iter().fold(f64::INFINITY, f64::min);
+    let radius = radius.min(shortest / 2.);
+    let mut outline = PathBuilder::default();
+    if radius <= 0. {
+        for corner in corners {
+            outline.line_to(corner, VertexMarks::NONE);
+        }
+    } else {
+        let [first, ..] = corners;
+        outline.line_to(
+            first + sides[0] / length(sides[0]) * radius,
+            VertexMarks::NONE,
+        );
+        for index in 0..4 {
+            let corner = corners[(index + 1) % 4];
+            let (before, after) = (sides[index], sides[(index + 1) % 4]);
+            let before = before / length(before) * radius;
+            let after = after / length(after) * radius;
+            let (from, to) = (corner - before, corner + after);
+            outline.line_to(from, VertexMarks::NONE);
+            let handles = (from + before * QUARTER_CIRCLE, to - after * QUARTER_CIRCLE);
+            outline.curve_to(handles, to, VertexMarks::NONE);
+        }
+    }
+    let mut outline = outline.finish().unwrap_or_else(BezierPath::empty);
+    outline.close();
+    outline
+}
+
 /// `at` turned by `angle` radians counter-clockwise around the origin.
 pub(super) fn rotate(at: Coord, angle: f64) -> Coord {
     let (sin, cos) = angle.sin_cos();

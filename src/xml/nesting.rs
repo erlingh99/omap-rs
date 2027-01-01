@@ -26,7 +26,7 @@ pub(in crate::xml) fn fits(symbol: &Symbol) -> bool {
             AreaOrLineSymbol::Line(line) => line_fits(line, left - 1),
             AreaOrLineSymbol::Area(area) => area_fits(area, left - 1),
         }),
-        Symbol::Text(_) | Symbol::Rectangle(_) => true,
+        Symbol::Text(_) => true,
     }
 }
 

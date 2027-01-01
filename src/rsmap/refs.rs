@@ -121,7 +121,6 @@ impl Fields {
             "Line" => self.line(value),
             "Area" => self.area(value),
             "Text" => self.text(value),
-            "Rectangle" => self.symbol_color(value, "color"),
             "CombinedLine" => self.combined(value, Self::line),
             "CombinedArea" => self.combined(value, Self::symbol),
             _ => Ok(()),

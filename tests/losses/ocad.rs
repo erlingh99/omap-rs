@@ -2,15 +2,15 @@ use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, Color, SymbolColor};
 use omap::objects::{
     AreaObject, BezierPath, BezierPolygon, BezierSegment, BezierString, HorizontalAlign,
-    LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject, VertexMarks,
-    VerticalAlign, VirtualGap, WrapBox,
+    LineObject, MapObject, PointObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
+    VirtualGap, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, DashSymbol, Element, FillPattern,
-    Framing, FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LineSymbol,
-    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PatternKind, PointSymbol,
-    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
+    Framing, FramingMode, Irregularity, JoinStyle, LineBelow, LineSymbol, LineSymbolBorder,
+    MidSymbol, MidSymbolPlacement, OuterDashes, PatternKind, PointSymbol, ShrinkTowards, Shrinking,
+    Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
@@ -772,12 +772,6 @@ fn icons_show_what_symbols_draw() {
     assert!(text.iter().flatten().any(|&pixel| pixel == RED));
     assert_eq!(text[0][0], WHITE);
 
-    let mut thick = RectangleSymbol::new(code(), "thick");
-    thick.color = red;
-    thick.line_width = mm(3.);
-    let thick = icon(thick, &map);
-    assert_eq!((thick[11][3], thick[11][11]), (RED, WHITE));
-
     let nothing = icon(AreaSymbol::new(code(), "nothing"), &map);
     assert!(nothing.iter().flatten().all(|&pixel| pixel == WHITE));
 }
@@ -976,53 +970,46 @@ fn imported_objects_keep_their_layer() {
     assert_eq!(read, layers);
 }
 
+/// Its objects are their outlines, and a grid in them is left out.
 #[test]
-fn a_rectangle_keeps_its_grid_and_corners() {
-    let (map, black) = map();
-    let numbering = |from_bottom| {
-        Some(GridNumbering {
-            from_bottom,
-            unnumbered_cells: 2,
-            unnumbered_text: "St".to_owned(),
-            // 10 points.
-            font_size: mm(10. * 25.4 / 72.),
-        })
-    };
-    let mut symbol = RectangleSymbol::new(code(), "grid");
-    symbol.color = black;
-    symbol.line_width = mm(0.2);
-    symbol.corner_radius = mm(1.);
-    // The flags of the grid are those OCAD Viewer draws so.
-    for (join_style, rotation, numbering, flags) in [
-        (JoinStyle::Round, 0., None, 1),
-        (JoinStyle::Bevel, 1., numbering(false), 3),
-        (JoinStyle::Miter, -2., numbering(true), 7),
-    ] {
-        symbol.grid = Some(RectangleGrid {
-            cell_width: mm(6.),
-            cell_height: mm(5.),
-            numbering,
-        });
-        symbol.join_style = join_style;
-        assert_kept(symbol.clone(), &map);
+fn a_rectangle_is_read_as_a_closed_line() {
+    const RECTANGLE: u8 = 7;
+    let (mut map, black) = map();
+    let line = LineSymbol::new(code(), "frame").with_color(black);
+    let line = map.symbol_set.add(line.with_line_width(mm(0.2)));
+    let corners = vec![(1., 2.), (21., 2.), (21., 12.), (1., 12.)];
+    let path = LineString::from(corners);
+    add(&mut map, LineObject::new(Some(line.into()), path));
+    let mut bytes = written(&map);
+    let symbol = symbol_at(&bytes);
+    bytes[symbol + 8] = RECTANGLE;
 
-        let mut map = map.clone();
-        let id = map.symbol_set.add(symbol.clone());
-        let corner = coord! { x: 1., y: 2. };
-        let rectangle = RectangleObject::new(Some(id), corner, mm(30.), mm(20.), rotation);
-        add(&mut map, rectangle.clone());
-        let bytes = written(&map);
-        assert_eq!(bytes[symbol_at(&bytes) + 796 + 6], flags);
+    // The radius is in hundredths of a millimetre.
+    for (radius, vertices) in [(0_u16, 5), (200, 9), (10_000, 9)] {
+        for has_grid in [false, true] {
+            // After the color and the width of the line.
+            let tail = symbol + 796 + 4;
+            bytes[tail..tail + 2].copy_from_slice(&radius.to_le_bytes());
+            bytes[tail + 2] = u8::from(has_grid);
+            let read = ocd::read(bytes.as_slice()).expect("reads");
+            let warnings: Vec<_> = read.warnings.iter().map(ToString::to_string).collect();
+            let expected: &[&str] = if has_grid {
+                &["grids in rectangles"]
+            } else {
+                &[]
+            };
+            assert_warns(&warnings, expected);
 
-        let (map, warnings) = through("ocd", &map);
-        assert_warns(&warnings, &[]);
-        let Some(MapObject::Rectangle(read)) = map.objects.values().next() else {
-            panic!("no rectangle");
-        };
-        assert!(read.symbol.is_some());
-        for (read, corner) in read.corners.iter().zip(rectangle.corners) {
-            let off = *read - corner;
-            assert!(off.x.abs() <= 0.005 + 1e-9 && off.y.abs() <= 0.005 + 1e-9);
+            let Some(MapObject::Line(line)) = read.map.objects.values().next() else {
+                panic!("no line");
+            };
+            let symbol = line.symbol.and_then(|id| read.map.symbol_set.get(id));
+            let Some(Symbol::Line(symbol)) = symbol else {
+                panic!("no line symbol");
+            };
+            assert_eq!(symbol.line_width, mm(0.2));
+            assert!(line.geometry.is_closed());
+            assert_eq!(line.geometry.num_vertices(), vertices);
         }
     }
 }

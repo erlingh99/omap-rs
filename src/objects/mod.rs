@@ -2,7 +2,6 @@ mod area_object;
 mod ids;
 mod line_object;
 mod point_object;
-mod rectangle_object;
 mod text_object;
 
 mod map_object;
@@ -17,7 +16,6 @@ use std::sync::LazyLock;
 pub use area_object::{AreaObject, BezierPolygon, PatternRotation};
 pub use line_object::LineObject;
 pub use point_object::PointObject;
-pub use rectangle_object::RectangleObject;
 pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 
 pub use ids::ObjectKind;

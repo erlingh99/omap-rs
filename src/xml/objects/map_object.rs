@@ -38,7 +38,6 @@ impl MapObject {
             Self::Line(line) => line.write(writer, Some(symbol_set.file_index(line.symbol))),
             Self::Area(area) => area.write(writer, Some(symbol_set.file_index(area.symbol))),
             Self::Text(text) => text.write(writer, symbol_set.file_index(text.symbol)),
-            Self::Rectangle(rectangle) => rectangle.write(writer, symbol_set),
         }
     }
 

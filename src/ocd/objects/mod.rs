@@ -12,12 +12,12 @@ use geo_types::{Coord, Point};
 
 use crate::NonNegativeF64;
 use crate::objects::{
-    AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject,
-    VerticalAlign, WrapBox,
+    AreaObject, LineObject, MapObject, PointObject, TextGeometry, TextObject, VerticalAlign,
+    WrapBox,
 };
 use crate::ocd::Result;
 use crate::ocd::file::{IndexEntry, OcdFile};
-use crate::ocd::geometry::{read_polygon, read_rings};
+use crate::ocd::geometry::{read_polygon, read_rings, rectangle};
 use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::SymbolNumbers;
 use crate::ocd::units::{FileCoord, radians};
@@ -267,9 +267,10 @@ impl ObjectReader<'_> {
     /// line of several paths, none if it has no geometry.
     fn map_objects(&mut self, object: FileObject) -> Vec<MapObject> {
         let symbol = self.symbol(object.header.symbol);
+        let corner_radius = symbol.and_then(|id| self.numbers.corner_radius.get(&id));
         let object_type = match symbol.and_then(|id| self.symbols.get(id)) {
             Some(Symbol::Point(_)) => ObjectType::Point,
-            Some(Symbol::Rectangle(_)) => ObjectType::Rectangle,
+            Some(Symbol::Line(_)) if corner_radius.is_some() => ObjectType::Rectangle,
             Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => ObjectType::Line,
             Some(Symbol::Area(_) | Symbol::CombinedArea(_)) => ObjectType::Area,
             Some(Symbol::Text(text)) if text.follows_path => ObjectType::LineText,
@@ -305,13 +306,14 @@ impl ObjectReader<'_> {
                 })
                 .into_iter()
                 .collect(),
-            // The corners are stored counter-clockwise from the bottom left.
             ObjectType::Rectangle => object
                 .coords
                 .first_chunk::<4>()
                 .map(|corners| {
                     let symbol = symbol.and_then(|id| self.symbols.narrow(id));
-                    RectangleObject::from_corners(symbol, corners.map(FileCoord::coord)).into()
+                    let radius = corner_radius.copied().unwrap_or_default();
+                    let outline = rectangle(corners.map(FileCoord::coord), radius);
+                    LineObject::new(symbol, outline).into()
                 })
                 .into_iter()
                 .collect(),

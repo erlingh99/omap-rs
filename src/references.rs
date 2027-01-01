@@ -24,12 +24,12 @@
 
 use crate::collection::sealed::RawHandle;
 use crate::colors::{Color, ColorId, ColorSet, SpotColorId, SymbolColor};
-use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
+use crate::objects::{AreaObject, LineObject, MapObject, PointObject, TextObject};
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
     DashSymbol, Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol,
-    LineSymbolBorder, MidSymbol, PatternKind, PointSymbol, PointSymbolId, RectangleSymbol,
-    RectangleSymbolId, Symbol, SymbolId, SymbolSet, TextSymbol, TextSymbolId,
+    LineSymbolBorder, MidSymbol, PatternKind, PointSymbol, PointSymbolId, Symbol, SymbolId,
+    SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color, spot color or symbol a value refers to. For a symbol also whether the
@@ -279,12 +279,10 @@ references_of_fields! {
     TextSymbol { color, line_below, framing, framing_symbol }
     LineBelow { color }
     Framing { color }
-    RectangleSymbol { color }
     PointObject { symbol }
     LineObject { symbol }
     AreaObject { symbol }
     TextObject { symbol }
-    RectangleObject { symbol }
 }
 
 /// Implements [`References`] for enums by what each variant holds of them.
@@ -329,7 +327,6 @@ references_of_variants! {
         Area(symbol) => symbol;
         Point(symbol) => symbol;
         Text(symbol) => symbol;
-        Rectangle(symbol) => symbol;
         CombinedArea(symbol) => symbol;
         CombinedLine(symbol) => symbol;
     }
@@ -338,7 +335,6 @@ references_of_variants! {
         Line(object) => object;
         Area(object) => object;
         Text(object) => object;
-        Rectangle(object) => object;
     }
 }
 
@@ -364,8 +360,7 @@ references_of_ids!(
     PointSymbolId,
     LinePathSymbolId,
     AreaPathSymbolId,
-    TextSymbolId,
-    RectangleSymbolId
+    TextSymbolId
 );
 
 /// A public component whose symbol is gone becomes `None` and keeps its place,
