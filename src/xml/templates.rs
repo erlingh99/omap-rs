@@ -10,9 +10,9 @@ use crate::NonNegativeF64;
 use crate::geo_referencing::GeoRef;
 use crate::templates::{
     Matrix3x3, PassPoint, Template, TemplateCommon, TemplateDefaults, TemplateEntry, TemplateKind,
-    TemplateTransform, TemplateTransformations, Templates, VectorGeoreferencing,
+    TemplateTransform, TemplateTransformations, TemplateVisibility, Templates,
+    VectorGeoreferencing,
 };
-use crate::view::TemplateVisibility;
 use crate::xml::reader::{XmlReader, attr, attr_or, coord, coord_or_zero};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::units::to_file_coords;
@@ -66,6 +66,8 @@ impl Templates {
             in_front: entries.split_off(first_in_front.min(entries.len())),
             behind: entries,
             defaults,
+            // In another section.
+            all_hidden: false,
         })
     }
 

@@ -49,6 +49,9 @@ fn full_map() -> TestResult<Omap> {
     let mut map = sample_map()?;
     map.notes = "Two\nlines".to_owned();
     map.contour_interval = Some(2.5.try_into()?);
+    map.grid.visible = true;
+    map.grid.h_spacing = 250.;
+    map.templates.all_hidden = true;
     let mut knoll = PointSymbol::new(Code::new(110, 0, 0), "Elongated knoll");
     let line = map.symbol_set.iter_of::<LineSymbol>().next();
     knoll.elements.push(Element::Line {
@@ -57,11 +60,12 @@ fn full_map() -> TestResult<Omap> {
     });
     let _knoll = map.symbol_set.add(knoll);
 
+    let first = map.parts.first().id();
     let second = map.parts.add(MapPart::new("Second"));
     let mut line = LineObject::new(None, path()?);
     let _old = line.tags.insert("from".to_owned(), "lidar".to_owned());
-    map.add_object_to(second, line)?;
-    map.add_object(LineObject::new(None, BezierPath::empty()));
+    map.add_object(second, line)?;
+    map.add_object(first, LineObject::new(None, BezierPath::empty()))?;
 
     let square = |side: f64| LineString::from(vec![(0., 0.), (side, 0.), (0., side), (0., 0.)]);
     let area = map.symbol_set.iter().find_map(Entry::narrow);
@@ -69,11 +73,11 @@ fn full_map() -> TestResult<Omap> {
     let mut area = AreaObject::new(area, polygon);
     area.pattern_rotation.rotation = 0.5;
     area.pattern_rotation.coord = c(1., -1.);
-    map.add_object(area);
+    map.add_object(first, area)?;
 
     let mut ring = path()?;
     ring.close();
-    map.add_object(LineObject::new(None, ring));
+    map.add_object(first, LineObject::new(None, ring))?;
 
     let size = NonNegativeF64::clamped_from(3.);
     let text = map.symbol_set.iter().find_map(Entry::narrow);
@@ -86,7 +90,7 @@ fn full_map() -> TestResult<Omap> {
         }),
         TextGeometry::Path(Box::new(path()?)),
     ] {
-        map.add_object(TextObject::new(text, place, "Å \"lake\"\n"));
+        map.add_object(first, TextObject::new(text, place, "Å \"lake\"\n"))?;
     }
     Ok(map)
 }
@@ -149,9 +153,7 @@ fn a_bundled_map_is_the_same_to_another_format_afterwards() -> TestResult {
         maps.push(Omap::from_standard(standard));
     }
     for map in maps {
-        let mut read = rsmap::read(written(&map)?.as_bytes())?.map;
-        // The lines leave it out.
-        read.view = map.view.clone();
+        let read = rsmap::read(written(&map)?.as_bytes())?.map;
         assert!(xml(&map)? == xml(&read)?, "{}", map.symbol_set.name);
     }
     Ok(())
@@ -259,19 +261,19 @@ fn reference_fields_require_their_file_kind() {
             r#"{"color":{"id":4271657446,"#,
             r#"{"@spot_color":4271657444}"#,
             r#"{"@color":4271657444}"#,
-            6,
+            7,
         ),
         (
             r#"{"symbol":{"id":4271657451,"#,
             r#"{"@symbol":4271657447}"#,
             r#"{"@color":4271657447}"#,
-            11,
+            12,
         ),
         (
             r#"{"symbol":{"id":4271657447,"#,
             r#"{"@color":4271657445}"#,
             r#"{"origin":1,"item":4271657445}"#,
-            7,
+            8,
         ),
     ];
     for (prefix, reference, replacement, line) in cases {
@@ -309,11 +311,11 @@ fn a_file_that_cannot_be_read_says_where() -> TestResult {
     let conflict = with_line(&lines, "{\"template_defaults\"", |line| {
         format!("<<<<<<< HEAD\n{line}")
     });
-    assert!(matches!(error(&conflict), Error::Conflict { line: 3 }));
+    assert!(matches!(error(&conflict), Error::Conflict { line: 4 }));
     let cut_short = with_line(&lines, "{\"template_defaults\"", |line| {
         line[..20].to_owned()
     });
-    assert!(matches!(error(&cut_short), Error::Line { line: 3, .. }));
+    assert!(matches!(error(&cut_short), Error::Line { line: 4, .. }));
     let same = with_line(&lines, "{\"part\"", |line| format!("{line}\n{line}"));
     assert!(matches!(error(&same), Error::SameId { .. }));
     let apart = with_line(&lines, "{\"line\"", |line| line.replace("l5 5", "l5 5z"));
@@ -324,7 +326,10 @@ fn a_file_that_cannot_be_read_says_where() -> TestResult {
 #[test]
 fn a_number_json_does_not_have_is_refused() -> TestResult {
     let mut map = full_map()?;
-    map.add_object(PointObject::new(None, Point::new(f64::NAN, 0.)));
+    map.add_object(
+        map.parts.first().id(),
+        PointObject::new(None, Point::new(f64::NAN, 0.)),
+    )?;
     let refused = rsmap::write(&map, std::io::sink());
     assert!(matches!(refused, Err(Error::NotFinite)));
 

@@ -28,7 +28,8 @@ fn empty_map() -> Omap {
 }
 
 fn add(map: &mut Omap, object: impl Into<MapObject>) {
-    map.add_object(object);
+    map.add_object(map.parts.first().id(), object)
+        .expect("the part is in the map");
 }
 
 /// `map` written to a file with `extension` and read again, and the warnings of

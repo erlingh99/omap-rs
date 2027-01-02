@@ -84,7 +84,11 @@ fn every_format_reads_what_it_wrote() {
 fn saving_and_opening_report_what_is_lost() {
     use omap::objects::{BezierPath, LineObject};
     let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
-    map.add_object(LineObject::new(None, BezierPath::empty()));
+    map.add_object(
+        map.parts.first().id(),
+        LineObject::new(None, BezierPath::empty()),
+    )
+    .expect("the part is in the map");
     let path = std::env::temp_dir().join(format!("omap-rs-warnings-{}.omap", std::process::id()));
 
     let warnings = map.save(&path).expect("saves");

@@ -71,7 +71,7 @@ fn main() -> omap::Result<()> {
     );
     ls.tags.insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.add_object(ls);
+    map.add_object(map.parts.first().id(), ls)?;
 
     println!("\nCombined Line symbols:");
     for symbol in map.symbol_set.values() {

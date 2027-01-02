@@ -64,11 +64,15 @@ pub fn sample_map() -> TestResult<Omap> {
             .with_component(Component::Private(AreaOrLineSymbol::Line(bank_line))),
     );
 
-    map.add_object(PointObject::new(Some(point), Point::new(1., 2.)));
-    map.add_object(PointObject::new(None, Point::new(3., 4.)));
-    map.add_object(LineObject::new(
-        Some(line.into()),
-        LineString::from(vec![(0., 0.), (5., 5.)]),
-    ));
+    let part = map.parts.first().id();
+    map.add_object(part, PointObject::new(Some(point), Point::new(1., 2.)))?;
+    map.add_object(part, PointObject::new(None, Point::new(3., 4.)))?;
+    map.add_object(
+        part,
+        LineObject::new(
+            Some(line.into()),
+            LineString::from(vec![(0., 0.), (5., 5.)]),
+        ),
+    )?;
     Ok(map)
 }

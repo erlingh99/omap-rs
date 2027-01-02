@@ -162,17 +162,36 @@ fn objects_come_with_their_symbols() {
     combined.components.push(Component::Public(Some(part)));
     let combined = from.symbol_set.add(combined);
     let path = LineString::from(vec![(0., 0.), (1., 1.)]);
-    let removed = from.add_object(PointObject::new(None, Point::new(0., 0.)));
+    let removed = from
+        .add_object(
+            from.parts.first().id(),
+            PointObject::new(None, Point::new(0., 0.)),
+        )
+        .expect("the part is in the map");
     let ids = [
-        from.add_object(LineObject::new(Some(combined.into()), path.clone())),
+        from.add_object(
+            from.parts.first().id(),
+            LineObject::new(Some(combined.into()), path.clone()),
+        )
+        .expect("the part is in the map"),
         removed,
-        from.add_object(PointObject::new(None, Point::new(3., 4.))),
-        from.add_object(LineObject::new(Some(combined.into()), path)),
+        from.add_object(
+            from.parts.first().id(),
+            PointObject::new(None, Point::new(3., 4.)),
+        )
+        .expect("the part is in the map"),
+        from.add_object(
+            from.parts.first().id(),
+            LineObject::new(Some(combined.into()), path),
+        )
+        .expect("the part is in the map"),
     ];
     let _object = from.objects.remove(removed);
     let mut map = empty();
 
-    let here = map.import_objects(&from, ids);
+    let here = map
+        .import_objects(&from, ids, map.parts.first().id())
+        .expect("the part is in the map");
 
     assert_eq!(here.len(), 3, "the removed object is skipped");
     let symbols: Vec<Option<SymbolId>> = here

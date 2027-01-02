@@ -10,9 +10,8 @@ use crate::UnitF64;
 use crate::ocd::strings::{ParameterString, kind, number};
 use crate::templates::{
     Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
-    TemplateTransformations, Templates, VectorGeoreferencing,
+    TemplateTransformations, TemplateVisibility, Templates, VectorGeoreferencing,
 };
-use crate::view::TemplateVisibility;
 use crate::warning::{Issue, Warnings};
 
 /// Read the background maps.

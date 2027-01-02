@@ -17,10 +17,10 @@ fn two_parts() -> (Omap, [MapPartId; 2], [ObjectId; 2]) {
     let a = map.parts.first().id();
     let b = map.parts.add(MapPart::new("Second"));
     let in_a = map
-        .add_object_to(a, point(1.))
+        .add_object(a, point(1.))
         .expect("the part is in the map");
     let in_b = map
-        .add_object_to(b, point(2.))
+        .add_object(b, point(2.))
         .expect("the part is in the map");
     (map, [a, b], [in_a, in_b])
 }
@@ -47,7 +47,7 @@ fn nothing_is_added_to_a_part_not_in_the_map() {
     let (mut map, [_, b], _) = two_parts();
     let _removed = map.remove_part(b).expect("not the last part");
 
-    let error = map.add_object_to(b, point(3.)).expect_err("b was removed");
+    let error = map.add_object(b, point(3.)).expect_err("b was removed");
 
     assert!(matches!(error, Error::NotFound));
     assert_eq!(map.objects.len(), 1, "nothing was added");
@@ -59,7 +59,7 @@ fn handles_from_another_map_name_nothing_in_this_one() {
     let (other, [other_first, _], [other_object, _]) = two_parts();
 
     let error = map
-        .add_object_to(other_first, point(3.))
+        .add_object(other_first, point(3.))
         .expect_err("the part is in the other map");
     assert!(matches!(error, Error::NotFound));
     assert!(matches!(
@@ -114,14 +114,16 @@ fn handles_resolve_after_a_serde_round_trip() {
     assert_eq!(read.objects.part_of(in_b), Some(b));
 
     let added = read
-        .add_object_to(a, point(5.))
+        .add_object(a, point(5.))
         .expect("the part is in the map");
     assert!(added != in_a && added != in_b, "no handle is issued twice");
 
     let mut later = serde_json::to_value(&map).expect("serializes");
     later["objects"][1][0]["sequence"] = 1_000_000.into();
     let mut read: Omap = serde_json::from_value(later).expect("deserializes");
-    let added = read.add_object(point(5.));
+    let added = read
+        .add_object(read.parts.first().id(), point(5.))
+        .expect("the part is in the map");
     let last = read.objects.iter().next_back().expect("has objects");
     assert_eq!(last.id(), added, "a new object goes last");
 }

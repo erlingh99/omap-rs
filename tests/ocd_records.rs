@@ -37,13 +37,13 @@ fn index(file: &[u8], header: usize, size: usize, position: usize) -> Vec<(&[u8]
     entries
 }
 
-/// A color, a separation, a template, the view, the scale or the notes. The crate
+/// A color, a separation, a template, the scale or the notes. The crate
 /// reads no other settings.
 fn string(entry: &[u8], bytes: &[u8]) -> Option<String> {
     let kind = u32_at(entry, 8);
     let is_color = kind == 9;
     let is_separation = kind == 10;
-    if !is_color && !is_separation && ![8, 1030, 1039, 1061].contains(&kind) {
+    if !is_color && !is_separation && ![8, 1039, 1061].contains(&kind) {
         return None;
     }
     let text = bytes[..u32_at(entry, 4)].split(|byte| *byte == 0).next()?;

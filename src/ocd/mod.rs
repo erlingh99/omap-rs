@@ -32,6 +32,7 @@ pub use error::{Error, Result};
 use std::io::{Read, Write};
 use std::num::NonZeroU32;
 
+use crate::grid::GridUnit;
 use crate::warning::Warnings;
 use crate::{Omap, format};
 use colors::ColorWriter;
@@ -92,11 +93,16 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     map.color_set = colors;
     map.symbol_set = symbols;
     map.symbol_set.name = SYMBOL_SET_NAME.to_owned();
+    let part = map.parts.first().id();
     for object in objects {
-        map.add_object(object);
+        map.objects.add(part, object);
     }
     map.templates = templates::read_templates(&strings, &mut warnings);
-    map.view = view::read_view(&strings, grid_spacing);
+    if let Some(spacing) = grid_spacing {
+        map.grid.unit = GridUnit::MetersOnGround;
+        map.grid.h_spacing = spacing;
+        map.grid.v_spacing = spacing;
+    }
     Ok(Reading {
         map,
         warnings: warnings.into_vec(),
@@ -134,13 +140,13 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
     let mut strings = colors.strings(&map.color_set);
     strings.push(georef::write_georef(
         &map.geo_referencing,
-        &map.view.grid,
+        &map.grid,
         &mut warnings,
     ));
     strings.extend(templates::write_templates(&map.templates, &mut warnings));
     strings.extend(layers);
     strings.extend(view::write_notes(&map.notes));
-    strings.push(view::write_view(&map.view));
+    strings.push(view::write_view());
 
     let mut layout = Layout::new();
     let mut header = FileHeader {

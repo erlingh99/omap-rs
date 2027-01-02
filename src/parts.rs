@@ -31,16 +31,13 @@ kinds! {
 
 /// The map's parts (layers), in file order.
 ///
-/// A map always has at least one part, as in Mapper, and one of them is the
-/// current part, which [`crate::Omap::add_object`] adds to. The objects are in
+/// A map always has at least one part, as in Mapper. The objects are in
 /// [`crate::Omap::objects`]. Remove and merge parts through [`crate::Omap`],
 /// so their objects are removed or moved too.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MapParts {
     pub(crate) parts: Collection<MapPartId>,
-    /// Always one of `parts`.
-    pub(crate) current: MapPartId,
 }
 
 #[expect(
@@ -52,37 +49,18 @@ impl MapParts {
     /// objects are always in its parts.
     pub(crate) fn new() -> Self {
         let mut parts = Collection::default();
-        let current = parts.push(MapPart::new("Map"));
-        Self { parts, current }
+        let _first = parts.push(MapPart::new("Map"));
+        Self { parts }
     }
 
-    /// These parts as read from a file, or one empty part if there are none. The
-    /// first is current.
-    #[cfg(feature = "rsmap")]
+    /// These parts as read from a file, or one empty part if there are none.
+    #[cfg(any(feature = "rsmap", feature = "xml"))]
     pub(crate) fn restored(parts: Collection<MapPartId>) -> Self {
-        match parts.at(0).map(Entry::id) {
-            Some(current) => Self { parts, current },
-            None => Self::new(),
+        if parts.is_empty() {
+            Self::new()
+        } else {
+            Self { parts }
         }
-    }
-
-    /// The part new objects go to. Always one of the parts.
-    pub fn current(&self) -> MapPartId {
-        self.current
-    }
-
-    /// Makes `id` the current part.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::NotFound`], and changes nothing, if `id` is not a
-    /// part here.
-    pub fn set_current(&mut self, id: MapPartId) -> Result<()> {
-        if !self.contains(id) {
-            return Err(Error::NotFound);
-        }
-        self.current = id;
-        Ok(())
     }
 
     /// The number of parts.
@@ -168,7 +146,7 @@ impl MapParts {
     }
 
     /// Which parts changed here since `base`, an earlier clone of these parts.
-    /// See [`Changes`]. Which part is current is not compared.
+    /// See [`Changes`].
     pub fn changes_since(&self, base: &Self) -> Changes<MapPartId> {
         self.parts.changes_since(&base.parts)
     }
@@ -190,55 +168,38 @@ impl MapParts {
         self.iter().find(|part| part.name == name)
     }
 
-    /// Removes a part, but not its objects. If it was current, the part
-    /// before it becomes current, or the next one if it was first.
+    /// Removes a part, but not its objects.
     ///
     /// # Errors
     ///
     /// Returns [`Error::NotFound`] if `id` is not a part here, or
     /// [`Error::LastPart`] if it is the only part.
     pub(crate) fn remove(&mut self, id: MapPartId) -> Result<MapPart> {
-        let position = self.parts.position(id).ok_or(Error::NotFound)?;
-        if self.len() == 1 {
+        if self.len() == 1 && self.contains(id) {
             return Err(Error::LastPart);
         }
-        let removed = self.parts.remove(id).ok_or(Error::NotFound)?;
-        if self.current == id {
-            let replacement = self.parts.at(position.saturating_sub(1));
-            if let Some(replacement) = replacement {
-                self.current = replacement.id();
-            }
-        }
-        Ok(removed)
+        self.parts.remove(id).ok_or(Error::NotFound)
     }
 
-    /// Removes every part but the first, which becomes current. Not their
-    /// objects.
+    /// Removes every part but the first, but not their objects.
     pub(crate) fn remove_all_but_first(&mut self) {
         self.parts.keep_first();
-        self.current = self.first().id();
     }
 }
 
-/// Refuses a map without parts, or whose current part is not one of them.
+/// Refuses a map without parts.
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for MapParts {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
         struct Repr {
             parts: Collection<MapPartId>,
-            current: MapPartId,
         }
-        let Repr { parts, current } = Repr::deserialize(deserializer)?;
+        let Repr { parts } = Repr::deserialize(deserializer)?;
         if parts.is_empty() {
             return Err(serde::de::Error::custom("a map has at least one part"));
         }
-        if !parts.contains(current) {
-            return Err(serde::de::Error::custom(
-                "the current part is not one of the parts",
-            ));
-        }
-        Ok(Self { parts, current })
+        Ok(Self { parts })
     }
 }
 

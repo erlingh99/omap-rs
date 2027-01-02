@@ -17,7 +17,11 @@ fn map() -> Omap {
         x: 500_000.,
         y: 6_000_000.,
     };
-    map.add_object(PointObject::new(None, Point::new(10., 20.)));
+    map.add_object(
+        map.parts.first().id(),
+        PointObject::new(None, Point::new(10., 20.)),
+    )
+    .expect("the part is in the map");
     map
 }
 

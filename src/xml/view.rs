@@ -1,17 +1,15 @@
-//! The `<view>` section.
+//! The `<view>` section, of which the map has the grid and what templates are visible.
 
 use std::str::FromStr;
 
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
-use crate::NonNegativeF64;
-use crate::templates::Templates;
+use crate::grid::{Grid, GridAlignment, GridDisplay, GridUnit};
+use crate::templates::{TemplateVisibility, Templates};
 use crate::utils::UnitF64;
-use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
-use crate::xml::reader::{XmlReader, attr_or, coord_or_zero};
+use crate::xml::reader::{XmlReader, attr_or};
 use crate::xml::tag::Tag;
-use crate::xml::units::to_file_coords;
 use crate::xml::{Error, Result};
 
 impl TemplateVisibility {
@@ -129,6 +127,7 @@ impl Grid {
     fn parse_attrs(element: &BytesStart<'_>) -> Self {
         let default = Self::default();
         Self {
+            visible: false,
             color: attr_or(element, "color", default.color),
             display: attr_or(element, "display", default.display),
             alignment: attr_or(element, "alignment", default.alignment),
@@ -158,110 +157,91 @@ impl Grid {
     }
 }
 
-impl View {
-    /// Reads the view, and the visibility of each of the `templates`.
-    pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut XmlReader<R>,
-        element: &BytesStart<'_>,
-        templates: &mut Templates,
-    ) -> Result<Self> {
-        let mut view = Self {
-            area_hatching_enabled: attr_or(element, "area_hatching_enabled", false),
-            baseline_view_enabled: attr_or(element, "baseline_view_enabled", false),
-            ..Self::default()
-        };
-        reader.children("view", |reader, name, element| {
-            match name {
-                "grid" => view.grid = Grid::parse_attrs(element),
-                "map_view" => {
-                    view.grid_visible = attr_or(element, "grid", false);
-                    view.overprinting_simulation_enabled =
-                        attr_or(element, "overprinting_simulation_enabled", false);
-                    view.zoom = NonNegativeF64::clamped_from(attr_or(element, "zoom", 1.));
-                    view.rotation = attr_or(element, "rotation", 0.);
-                    view.view_centre = coord_or_zero(element, "position_x", "position_y");
-                    view.parse_visibility(reader, templates)?;
-                }
-                _ => (),
+/// Reads the grid, and the visibility of each of the `templates`.
+pub(super) fn parse<R: std::io::BufRead>(
+    reader: &mut XmlReader<R>,
+    templates: &mut Templates,
+) -> Result<Grid> {
+    let mut grid = Grid::default();
+    let mut is_grid_visible = false;
+    reader.children("view", |reader, name, element| {
+        match name {
+            "grid" => grid = Grid::parse_attrs(element),
+            "map_view" => {
+                is_grid_visible = attr_or(element, "grid", false);
+                reader.children("map_view", |reader, name, element| {
+                    if name == "templates" {
+                        templates.all_hidden = attr_or(element, "hidden", false);
+                        parse_visibility(reader, templates)?;
+                    }
+                    Ok(())
+                })?;
             }
-            Ok(())
-        })?;
-        Ok(view)
-    }
+            _ => (),
+        }
+        Ok(())
+    })?;
+    grid.visible = is_grid_visible;
+    Ok(grid)
+}
 
-    /// Reads what is visible of the map and of the `templates`, in a `<map_view>`.
-    fn parse_visibility<R: std::io::BufRead>(
-        &mut self,
-        reader: &mut XmlReader<R>,
-        templates: &mut Templates,
-    ) -> Result<()> {
-        reader.children("map_view", |reader, name, element| {
-            match name {
-                "map" => self.map_visibility = TemplateVisibility::parse_attrs(element),
-                "templates" => {
-                    self.all_templates_hidden = attr_or(element, "hidden", false);
-                    reader.children("templates", |_, name, element| {
-                        let index = attr_or(element, "template", usize::MAX);
-                        if name == "ref"
-                            && let Some(entry) = templates.iter_mut().nth(index)
-                        {
-                            entry.visibility = TemplateVisibility::parse_attrs(element);
-                        }
-                        Ok(())
-                    })?;
+/// Reads the visibility of each of the `templates`.
+fn parse_visibility<R: std::io::BufRead>(
+    reader: &mut XmlReader<R>,
+    templates: &mut Templates,
+) -> Result<()> {
+    reader.children("templates", |_, name, element| {
+        let index = attr_or(element, "template", usize::MAX);
+        if name == "ref"
+            && let Some(entry) = templates.iter_mut().nth(index)
+        {
+            entry.visibility = TemplateVisibility::parse_attrs(element);
+        }
+        Ok(())
+    })
+}
+
+/// Writes the section, with the view that Mapper has of a new map.
+pub(super) fn write<W: std::io::Write>(
+    writer: &mut Writer<W>,
+    grid: &Grid,
+    all_hidden: bool,
+    visibilities: &[TemplateVisibility],
+) -> Result<()> {
+    let map_view = Tag::new("map_view")
+        .attr("zoom", 1)
+        .attr("position_x", 0)
+        .attr("position_y", 0)
+        .flag("grid", grid.visible);
+    let templates = Tag::new("templates")
+        .attr("count", visibilities.len())
+        .flag("hidden", all_hidden);
+    let map = TemplateVisibility {
+        visible: true,
+        ..TemplateVisibility::default()
+    };
+    Tag::new("view").content(writer, |writer| {
+        grid.write(writer)?;
+        map_view.content(writer, |writer| {
+            map.write(Tag::new("map"), writer)?;
+            templates.content(writer, |writer| {
+                for (index, visibility) in visibilities.iter().enumerate() {
+                    visibility.write(Tag::new("ref").attr("template", index), writer)?;
                 }
-                _ => (),
-            }
-            Ok(())
-        })
-    }
-
-    pub(in crate::xml) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        visibilities: Vec<TemplateVisibility>,
-    ) -> Result<()> {
-        let position = to_file_coords(self.view_centre)?;
-        let map_view = Tag::new("map_view")
-            .attr("zoom", self.zoom.get())
-            .attr("position_x", position.x)
-            .attr("position_y", position.y)
-            .nonzero("rotation", self.rotation)
-            .flag("grid", self.grid_visible)
-            .flag(
-                "overprinting_simulation_enabled",
-                self.overprinting_simulation_enabled,
-            );
-        let templates = Tag::new("templates")
-            .attr("count", visibilities.len())
-            .flag("hidden", self.all_templates_hidden);
-
-        Tag::new("view")
-            .flag("area_hatching_enabled", self.area_hatching_enabled)
-            .flag("baseline_view_enabled", self.baseline_view_enabled)
-            .content(writer, |writer| {
-                self.grid.write(writer)?;
-                map_view.content(writer, |writer| {
-                    self.map_visibility.write(Tag::new("map"), writer)?;
-                    templates.content(writer, |writer| {
-                        for (index, visibility) in visibilities.iter().enumerate() {
-                            visibility.write(Tag::new("ref").attr("template", index), writer)?;
-                        }
-                        Ok(())
-                    })
-                })
+                Ok(())
             })
-    }
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::view::{GridDisplay, GridUnit};
+    use crate::grid::{GridDisplay, GridUnit};
     use crate::{Omap, Standard};
 
     #[test]
     fn the_grid_of_a_standard_map_has_lines_both_ways_every_500_metres() {
-        let grid = Omap::from_standard(Standard::Isom15000).view.grid;
+        let grid = Omap::from_standard(Standard::Isom15000).grid;
         assert_eq!(grid.display, GridDisplay::AllLines);
         assert_eq!(grid.unit, GridUnit::MetersOnGround);
         assert_eq!((grid.h_spacing, grid.v_spacing), (500., 500.));

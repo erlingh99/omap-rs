@@ -119,10 +119,14 @@ fn a_combined_symbol_in_another_is_replaced_by_its_parts() {
 fn changing_a_symbol_to_another_kind_leaves_its_objects_without_one() {
     let mut map = Omap::new(omap::Standard::Isom15000.scale_denominator());
     let line = map.symbol_set.add(LineSymbol::new(Code::default(), "line"));
-    map.add_object(LineObject::new(
-        Some(line.into()),
-        LineString::from(vec![(0., 0.), (1., 1.)]),
-    ));
+    map.add_object(
+        map.parts.first().id(),
+        LineObject::new(
+            Some(line.into()),
+            LineString::from(vec![(0., 0.), (1., 1.)]),
+        ),
+    )
+    .expect("the part is in the map");
 
     *map.symbol_set
         .get_mut(SymbolId::from(line))

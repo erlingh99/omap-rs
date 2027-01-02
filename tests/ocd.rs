@@ -169,7 +169,8 @@ fn a_long_layer_name_on_many_objects_is_refused() {
         let mut point = PointObject::new(None, geo_types::Point::new(0., 0.));
         let tag = ("OCAD_import_layer".to_owned(), "layer".repeat(10_000));
         point.tags.extend([tag]);
-        map.add_object(point);
+        map.add_object(map.parts.first().id(), point)
+            .expect("the part is in the map");
     }
     let mut written = Vec::new();
     let _warnings = ocd::write(&map, &mut written).expect("writes");

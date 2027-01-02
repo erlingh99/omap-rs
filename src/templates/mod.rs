@@ -6,7 +6,26 @@ pub use template_transform::{Matrix3x3, PassPoint, TemplateTransform, TemplateTr
 
 use geo_types::Coord;
 
-use crate::{NonNegativeF64, Result, Transformable, view::TemplateVisibility};
+use crate::{NonNegativeF64, Result, Transformable, utils::UnitF64};
+
+/// How a template is shown.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TemplateVisibility {
+    /// Opacity from 0.0 (invisible) to 1.0 (opaque).
+    pub opacity: UnitF64,
+    /// Whether it is visible.
+    pub visible: bool,
+}
+
+impl Default for TemplateVisibility {
+    fn default() -> Self {
+        Self {
+            opacity: UnitF64::one(),
+            visible: false,
+        }
+    }
+}
 
 /// Default display settings for newly added templates.
 #[derive(Debug, Clone)]
@@ -53,6 +72,8 @@ pub struct Templates {
     pub in_front: Vec<TemplateEntry>,
     /// Default rendering parameters shown in the template setup dialog.
     pub defaults: TemplateDefaults,
+    /// Whether all templates are hidden, whatever their own visibility.
+    pub all_hidden: bool,
 }
 
 impl Templates {

@@ -120,7 +120,7 @@ fn main() -> omap::Result<()> {
     );
     ls.tags.insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.add_object(ls);
+    map.add_object(map.parts.first().id(), ls)?;
 
     let contour_value = map
         .symbol_set
@@ -133,7 +133,7 @@ fn main() -> omap::Result<()> {
         TextGeometry::SingleAnchor(Coord { x: 0., y: 0. }),
         "This is the middle of the map".to_owned(),
     );
-    map.add_object(ts);
+    map.add_object(map.parts.first().id(), ts)?;
 
     println!("Does the map pass validation: {:?}", map.validate());
 

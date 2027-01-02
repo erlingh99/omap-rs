@@ -910,7 +910,7 @@ fn scale_factors_and_the_grid_are_reported() {
     let mut map = map().0;
     assert_warns(&through("ocd", &map).1, &[]);
     map.geo_referencing.grid_scale_factor = 0.9996.try_into().expect("is positive");
-    map.view.grid.v_spacing *= 2.;
+    map.grid.v_spacing *= 2.;
     assert_warns(&through("ocd", &map).1, &["square grids", "scale factors"]);
 }
 

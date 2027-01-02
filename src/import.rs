@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    Collection, Handle, Omap,
+    Collection, Error, Handle, Omap, Result,
     collection::sealed::RawHandle,
     colors::{ColorId, SpotColorId},
     objects::ObjectId,
+    parts::MapPartId,
     references::{References as _, Rewrite, own_colors},
     symbols::{Symbol, SymbolId},
 };
@@ -74,9 +75,9 @@ impl Omap {
         ids.into_iter().map(|id| imported.symbol(id?)).collect()
     }
 
-    /// Copies objects from another map to the current part, with their
-    /// symbols as in [`Self::import_symbols`]. Returns their handles here, in
-    /// the order of `ids`. A handle that names nothing in `from` is skipped.
+    /// Copies objects from another map to `part`, with their symbols as in
+    /// [`Self::import_symbols`]. Returns their handles here, in the order of `ids`.
+    /// A handle that names nothing in `from` is skipped.
     ///
     /// The objects keep their coordinates on paper. To keep their place on the
     /// ground, reproject a copy of the other map first:
@@ -87,18 +88,27 @@ impl Omap {
     /// let mut other = other.clone();
     /// other.reproject(map.geo_referencing.clone())?;
     /// let ids = other.objects.iter().map(|object| object.id());
-    /// let imported = map.import_objects(&other, ids);
+    /// let part = map.parts.first().id();
+    /// let imported = map.import_objects(&other, ids, part)?;
     /// # assert_eq!(imported.len(), other.objects.len());
     /// # Ok(())
     /// # }
     /// # let empty = |scale| Omap::new(std::num::NonZeroU32::new(scale).expect("nonzero"));
     /// # import(&mut empty(15_000), &empty(10_000)).expect("both are local");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if `part` is not in this map.
     pub fn import_objects(
         &mut self,
         from: &Self,
         ids: impl IntoIterator<Item = ObjectId>,
-    ) -> Vec<ObjectId> {
+        part: MapPartId,
+    ) -> Result<Vec<ObjectId>> {
+        if !self.parts.contains(part) {
+            return Err(Error::NotFound);
+        }
         let objects: Vec<_> = ids
             .into_iter()
             .filter_map(|id| from.objects.get(id))
@@ -114,7 +124,7 @@ impl Omap {
             .map(|object| {
                 let mut object = object.clone();
                 object.rewrite(&imported);
-                self.add_object(object)
+                self.add_object(part, object)
             })
             .collect()
     }

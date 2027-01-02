@@ -2,9 +2,7 @@
 //! part, template and object (`.rsmap`).
 //!
 //! The other formats belong to a program, and leave out what it lacks. This one
-//! holds everything an [`Omap`] does but how it is looked at: [`Omap::view`] and the
-//! current part, which would change the file without a change to the map. A map that
-//! is read has the default view, and its first part is current.
+//! holds everything an [`Omap`] does.
 //!
 //! A change to one object changes one line, so version control can show and merge
 //! changes to a map.
@@ -24,8 +22,10 @@
 //! ```
 //!
 //! - `map` comes first and has the version of the format. `geo_referencing` is
-//!   required. `template_defaults` can be left out.
+//!   required. `grid` and `template_defaults` can be left out.
 //! - `contour_interval` is in metres, and left out if it is not known.
+//! - `templates_hidden` is for all of them, whatever their own visibility, and left out
+//!   if false.
 //! - Spot colors, colors, symbols, parts and objects refer to each other by `id`, which stays
 //!   the same when the map is read and written again. That of an object is two
 //!   numbers. Objects are in the order of them.
@@ -65,12 +65,12 @@ use crate::{
     collection::Collection,
     colors::ColorSet,
     format,
+    grid::Grid,
     objects::MapObjects,
     parts::{MapPart, MapParts},
     references::{Live, References as _},
     symbols::SymbolSet,
     templates::{TemplateEntry, Templates},
-    view::View,
     warning::{Issue, Warnings},
 };
 use format::{Reading, Warning};
@@ -108,6 +108,7 @@ impl format::Format for Rsmap {
 enum Record {
     Map(Header),
     GeoReferencing(Value),
+    Grid(Value),
     TemplateDefaults(Value),
     SpotColor(Item),
     Color(Item),
@@ -127,6 +128,8 @@ struct Header {
     symbol_set: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     contour_interval: Option<PositiveF64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    templates_hidden: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     notes: String,
 }
@@ -151,8 +154,8 @@ struct Template {
     is: Value,
 }
 
-/// Writes `map`, all of it but its view, which part is current, and references to
-/// removed colors and symbols, which are left out as
+/// Writes `map`, all of it but references to removed colors and symbols, which are left
+/// out as
 /// [`Omap::prune_dangling_references`] does.
 ///
 /// # Errors
@@ -177,10 +180,14 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
         version: VERSION,
         symbol_set: map.symbol_set.name.clone(),
         contour_interval: map.contour_interval,
+        templates_hidden: map.templates.all_hidden,
         notes: map.notes.clone(),
     }))?;
     put(Record::GeoReferencing(
         checked_value(&map.geo_referencing).map_err(Error::Value)?,
+    ))?;
+    put(Record::Grid(
+        checked_value(&map.grid).map_err(Error::Value)?,
     ))?;
     put(Record::TemplateDefaults(
         checked_value(&map.templates.defaults).map_err(Error::Value)?,
@@ -242,7 +249,11 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     let header = read_header(first)?;
 
     let mut geo_referencing = None;
-    let mut templates = Templates::default();
+    let mut grid = Grid::default();
+    let mut templates = Templates {
+        all_hidden: header.templates_hidden,
+        ..Templates::default()
+    };
     let mut color_set = ColorSet::new();
     let mut symbol_set = SymbolSet::new(header.symbol_set);
     let refs = Refs::of(&color_set, &symbol_set);
@@ -262,6 +273,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
             Record::GeoReferencing(value) => {
                 geo_referencing = Some(serde_json::from_value(value).map_err(unreadable)?);
             }
+            Record::Grid(value) => grid = serde_json::from_value(value).map_err(unreadable)?,
             Record::TemplateDefaults(value) => {
                 templates.defaults = serde_json::from_value(value).map_err(unreadable)?;
             }
@@ -312,7 +324,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
         parts: MapParts::restored(parts),
         objects: MapObjects::new(),
         templates,
-        view: View::default(),
+        grid,
     };
     let mut warnings = Warnings::default();
     objects::add(&mut map, found, &mut warnings);

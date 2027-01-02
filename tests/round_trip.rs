@@ -10,7 +10,8 @@
 //! - a combined symbol in another, which is replaced by its parts;
 //! - the RGB and order of colors, see [`Node::sort_out_colors`];
 //! - what says nothing or is written in several ways, see [`Node::normalize`];
-//! - `<undo>`, `<redo>` and `<print>`, which the crate ignores.
+//! - `<undo>`, `<redo>`, `<print>`, the current part and the view, which the crate
+//!   ignores. Of the view it keeps the grid and what templates are visible.
 //!
 //! Set `OMAP_TEST_MAPS` to a folder to also check every `.omap` file in it.
 
@@ -248,6 +249,24 @@ impl Node {
         });
     }
 
+    /// Leaves what the crate keeps of a `<map_view>`: whether the grid is visible, and
+    /// the visibility of templates. They are by number, in any order. One left out is
+    /// not visible, and opaque.
+    fn normalize_view(&mut self) {
+        self.attributes.retain(|name, _| name == "grid");
+        self.children.retain(|child| child.name == "templates");
+        for templates in &mut self.children {
+            templates.children.retain(|template| {
+                template.attribute("visible") == "true"
+                    || template.attribute("opacity").parse() != Ok(1.)
+            });
+            templates
+                .children
+                .sort_by_key(|template| template.attribute("template").parse::<u32>().ok());
+            let _count = templates.attributes.remove("count");
+        }
+    }
+
     /// Replaces a combined symbol in another by its parts, as reading does.
     fn flatten_combined_symbols(&mut self) {
         let combined: BTreeMap<String, Vec<Self>> = self
@@ -286,22 +305,10 @@ impl Node {
             self.text.clear();
         }
         match self.name.as_str() {
-            // Refers to templates by number, in any order. One left out is not
-            // visible, and opaque.
-            "map_view" => {
-                for templates in &mut self.children {
-                    if templates.name != "templates" {
-                        continue;
-                    }
-                    templates.children.retain(|template| {
-                        template.attribute("visible") == "true"
-                            || template.attribute("opacity").parse() != Ok(1.)
-                    });
-                    templates
-                        .children
-                        .sort_by_key(|template| template.attribute("template").parse::<u32>().ok());
-                    let _count = templates.attributes.remove("count");
-                }
+            "map_view" => self.normalize_view(),
+            "view" => self.attributes.clear(),
+            "parts" => {
+                let _current = self.attributes.remove("current");
             }
             // A UTM zone is in the north unless it says otherwise.
             "projected_crs" if self.attribute("id") == "UTM" => {
@@ -559,12 +566,12 @@ fn writing_what_was_written_gives_the_same_bytes() {
 fn values_that_cannot_be_read_do_not_take_others_with_them() {
     let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
     let before = omap::xml::read(file.as_bytes()).expect("reads").map;
-    let damaged = file.replacen(" position_x=\"", " position_x=\"x", 1);
+    let damaged = file.replacen(" h_spacing=\"", " h_spacing=\"x", 1);
     let damaged = damaged.replacen(" c=\"", " c=\"x", 1);
     assert_ne!(damaged, file);
     let read = omap::xml::read(damaged.as_bytes()).expect("reads").map;
-    let (x, y) = read.view.view_centre.x_y();
-    assert_eq!((x, y), (0., before.view.view_centre.y));
+    assert!((read.grid.h_spacing - 500.).abs() < f64::EPSILON);
+    assert!((read.grid.v_spacing - before.grid.v_spacing).abs() < f64::EPSILON);
     assert_eq!(read.color_set.len(), before.color_set.len());
 }
 
@@ -727,14 +734,13 @@ fn local_maps() {
     assert!(report.is_empty(), "written differently:\n{report}");
 }
 
-/// The view centre and a text shadow's offset are y up in the map, as the
-/// objects are, and y down in the file.
+/// A text shadow's offset is y up in the map, as the objects are, and y down in the
+/// file.
 #[test]
-fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
+fn text_shadows_are_y_up_like_the_objects() {
     use omap::Code;
     use omap::symbols::{Framing, FramingMode, TextSymbol};
     let mut map = omap::Omap::new(std::num::NonZeroU32::new(15_000).expect("nonzero"));
-    map.view.view_centre = geo_types::Coord { x: 1., y: 2. };
     let mut label = TextSymbol::new(Code::new(900, 0, 0), "Label");
     label.framing = Some(Framing {
         mode: FramingMode::Shadow {
@@ -747,11 +753,9 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     let mut out = Vec::new();
     omap::xml::write(&map, &mut out).expect("writes");
     let xml = String::from_utf8(out.clone()).expect("is UTF-8");
-    assert!(xml.contains(r#"position_y="-2000""#), "{xml}");
     assert!(xml.contains(r#"shadow_y_offset="-250""#), "{xml}");
 
     let again = omap::xml::read(out.as_slice()).expect("reads").map;
-    assert_eq!(again.view.view_centre, map.view.view_centre);
     let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
         panic!("no text symbol");
     };

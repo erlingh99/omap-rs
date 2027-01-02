@@ -187,8 +187,8 @@ impl MapObjects {
     /// # use std::num::NonZeroU32;
     /// # use omap::{Omap, objects::{ObjectId, PointObject}};
     /// # let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
-    /// # let _kept = map.add_object(PointObject::new(None, Point::new(1., 2.)));
-    /// # let id = map.add_object(PointObject::new(None, Point::new(3., 4.)));
+    /// # let _kept = map.add_object(map.parts.first().id(), PointObject::new(None, Point::new(1., 2.))).expect("the part is in the map");
+    /// # let id = map.add_object(map.parts.first().id(), PointObject::new(None, Point::new(3., 4.))).expect("the part is in the map");
     /// let selection: HashSet<ObjectId> = HashSet::from([id]);
     /// let removed = map.objects.remove_where(|object| selection.contains(&object.id()));
     /// # assert_eq!((removed.len(), map.objects.len()), (1, 1));

@@ -1,12 +1,12 @@
 use crate::Transformable as _;
 use crate::colors::ColorSet;
 use crate::geo_referencing::{GeoRef, MapTransform};
+use crate::grid::Grid;
 use crate::objects::{MapObject, MapObjects, ObjectId};
 use crate::parts::{MapPart, MapPartId, MapParts};
 use crate::references::{Live, Reference, References as _};
 use crate::symbols::SymbolSet;
 use crate::templates::Templates;
-use crate::view::View;
 use crate::{Error, PositiveF64, Result, ValidationError};
 use geo_types::Coord;
 use std::num::NonZeroU32;
@@ -45,8 +45,8 @@ pub struct Omap {
     pub objects: MapObjects,
     /// Background templates attached to the map.
     pub templates: Templates,
-    /// View settings (zoom, grid, visibility).
-    pub view: View,
+    /// The grid over the map.
+    pub grid: Grid,
 }
 
 impl Omap {
@@ -61,22 +61,8 @@ impl Omap {
             parts: MapParts::new(),
             objects: MapObjects::new(),
             templates: Default::default(),
-            view: Default::default(),
+            grid: Default::default(),
         }
-    }
-
-    /// Adds `object` to the current part, [`MapParts::current`].
-    ///
-    /// ```
-    /// # use geo_types::Point;
-    /// # use std::num::NonZeroU32;
-    /// # use omap::{Omap, objects::PointObject};
-    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
-    /// let id = map.add_object(PointObject::new(None, Point::new(1., 2.)));
-    /// assert_eq!(map.objects.part_of(id), Some(map.parts.current()));
-    /// ```
-    pub fn add_object(&mut self, object: impl Into<MapObject>) -> ObjectId {
-        self.objects.add(self.parts.current(), object)
     }
 
     /// Adds `object` to `part`.
@@ -88,7 +74,7 @@ impl Omap {
     /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
     /// let part = map.parts.add(MapPart::new("Second"));
     /// let id = map
-    ///     .add_object_to(part, PointObject::new(None, Point::new(1., 2.)))
+    ///     .add_object(part, PointObject::new(None, Point::new(1., 2.)))
     ///     .expect("the part is in the map");
     /// assert_eq!(map.objects.part_of(id), Some(part));
     /// ```
@@ -97,7 +83,7 @@ impl Omap {
     ///
     /// Returns [`Error::NotFound`] if `part` is not in this map, such as a handle
     /// to a removed part.
-    pub fn add_object_to(
+    pub fn add_object(
         &mut self,
         part: MapPartId,
         object: impl Into<MapObject>,
@@ -154,8 +140,7 @@ impl Omap {
     }
 
     /// Moves the objects of `from` into `into`, then removes `from`. Object
-    /// handles stay valid. If `from` was current, `into` becomes current. Merging a
-    /// part into itself changes nothing.
+    /// handles stay valid. Merging a part into itself changes nothing.
     ///
     /// # Errors
     ///
@@ -168,17 +153,12 @@ impl Omap {
         if into == from {
             return Ok(());
         }
-        let was_current = self.parts.current() == from;
         self.objects.move_all(from, into);
         let _removed: MapPart = self.parts.remove(from)?;
-        if was_current {
-            self.parts.set_current(into)?;
-        }
         Ok(())
     }
 
-    /// Merges every part into the first, which becomes current, renamed to
-    /// `new_name` if given. Object handles stay valid.
+    /// Merges every part into the first, renamed to `new_name` if given. Object handles stay valid.
     pub fn merge_all_parts(&mut self, new_name: Option<String>) {
         let first = self.parts.first().id();
         for other in self.parts.iter().skip(1) {
@@ -435,8 +415,16 @@ mod tests {
     #[test]
     fn try_transform_is_transactional() {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
-        map.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
-        map.add_object(PointObject::new(None, Point::new(10.0, 20.0)));
+        map.add_object(
+            map.parts.first().id(),
+            PointObject::new(None, Point::new(1.0, 2.0)),
+        )
+        .expect("the part is in the map");
+        map.add_object(
+            map.parts.first().id(),
+            PointObject::new(None, Point::new(10.0, 20.0)),
+        )
+        .expect("the part is in the map");
         let before = point_positions(&map);
 
         let result = map.try_transform(|coord| {
@@ -468,13 +456,21 @@ mod tests {
         let point = map.symbol_set.add(dot());
         let foreign = empty().symbol_set.add(dot());
         for symbol in [None, Some(point)] {
-            map.add_object(PointObject::new(symbol, Point::new(1., 2.)));
+            map.add_object(
+                map.parts.first().id(),
+                PointObject::new(symbol, Point::new(1., 2.)),
+            )
+            .expect("the part is in the map");
         }
         assert_eq!(map.validate(), Ok(()));
         let _removed = map.symbol_set.remove(point);
         assert_eq!(map.validate(), Ok(()), "it is written as none");
 
-        map.add_object(PointObject::new(Some(foreign), Point::new(1., 2.)));
+        map.add_object(
+            map.parts.first().id(),
+            PointObject::new(Some(foreign), Point::new(1., 2.)),
+        )
+        .expect("the part is in the map");
         assert_eq!(
             map.validate(),
             Err(ValidationError::ForeignObjectSymbol { object_index: 2 })

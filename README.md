@@ -22,7 +22,7 @@ Or you can start from an already existing file with `Omap::open`, and write with
 
 The OCAD format (`.ocd`, versions 12 and 2018) is `omap::ocd`, behind the `ocd` feature, which is off by default. OCAD and the map model each describe things the other cannot, so `ocd::read` and `ocd::write` never fail on such a feature: they skip or approximate it and return a list of warnings beside the result. `xml::write` returns warnings too, for what Mapper lacks, as does `Omap::save` for either format. `Omap::open_with_warnings` gives those of reading.
 
-The `rsmap` feature, off by default, adds `omap::rsmap` (`.rsmap`), which belongs to no program and holds everything an `Omap` does but its view and which part is current. Each color, spot color, symbol, part, template and object is a line of JSON with an id that stays the same, so a change to one object changes one line, and version control can show it and merge it with others. `rsmap::read` warns of what does not fit together after a merge, such as an object that is there twice. Read a file with a later version of the crate, not an earlier one.
+The `rsmap` feature, off by default, adds `omap::rsmap` (`.rsmap`), which belongs to no program and holds everything an `Omap` does. Each color, spot color, symbol, part, template and object is a line of JSON with an id that stays the same, so a change to one object changes one line, and version control can show it and merge it with others. `rsmap::read` warns of what does not fit together after a merge, such as an object that is there twice. Read a file with a later version of the crate, not an earlier one.
 
 ## Geo-referencing
 With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \
@@ -41,7 +41,7 @@ That projection is compiled by `create_transform`, so hold on to the transform i
 
 ## Reading and writing
 
-Reading a map and writing it again keeps everything Mapper put in the file, except the undo history and the print settings. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A line of several paths, which Mapper makes of an area with holes, becomes a line for each. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
+Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings, which part is current, and the view, such as zoom and position. The grid and the visibility of templates are kept. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A line of several paths, which Mapper makes of an area with holes, becomes a line for each. A section that cannot be read is an error, but most single values in the templates or the grid get their default instead.
 
 To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` and `.ocd` files and run `cargo test --all-features --test round_trip --test ocd_records`.
 
@@ -147,8 +147,8 @@ fn main() -> omap::Result<()> {
     ls.tags.insert("Some Key".to_string(), "My value".to_string());
 
     // A map can have multiple parts.
-    // This adds to the current one, and `add_object_to` to any.
-    map.add_object(ls);
+    // This adds to the first one
+    map.add_object(map.parts.first().id(), ls)?;
 
     // O-mapper makes no difference between combined line symbols and combined area symbols, but we do
     // This will debug-print a `CombinedLineSymbol`

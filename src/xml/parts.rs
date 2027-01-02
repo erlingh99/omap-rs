@@ -1,7 +1,6 @@
 //! The `<parts>` section: the map parts and the objects in them.
 
 use quick_xml::Writer;
-use quick_xml::events::BytesStart;
 
 use crate::Collection;
 use crate::objects::{MapObject, MapObjects};
@@ -33,7 +32,7 @@ impl MapParts {
         }
         Tag::new("parts")
             .attr("count", self.len())
-            .attr("current", self.position(self.current).unwrap_or_default())
+            .attr("current", 0)
             .content(writer, |writer| {
                 new_line(writer)?;
                 for (part, objects) in self.values().zip(by_part) {
@@ -46,10 +45,9 @@ impl MapParts {
     }
 
     /// Reads the parts and their objects, except those without geometry, which
-    /// are warned about. A missing or unreadable current part reads as the first.
+    /// are warned about.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut XmlReader<R>,
-        element: &BytesStart<'_>,
         symbols: &SymbolSet,
         warnings: &mut Warnings,
     ) -> Result<(Self, MapObjects)> {
@@ -79,13 +77,7 @@ impl MapParts {
             })
         })?;
         // Mapper always writes a part. A file without one has one empty part.
-        let current = parts
-            .at(attr_or(element, "current", 0))
-            .or_else(|| parts.at(0));
-        let Some(current) = current.map(|part| part.id()) else {
-            return Ok((Self::new(), objects));
-        };
-        Ok((Self { parts, current }, objects))
+        Ok((Self::restored(parts), objects))
     }
 }
 

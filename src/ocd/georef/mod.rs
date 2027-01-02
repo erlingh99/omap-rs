@@ -19,8 +19,8 @@ use std::num::NonZeroU32;
 use geo_types::Coord;
 
 use crate::geo_referencing::{CrsType, GaussKrueger, GeoRef, UtmCode};
+use crate::grid::{Grid, GridUnit};
 use crate::ocd::strings::{ParameterString, kind, number};
-use crate::view::{Grid, GridUnit};
 use crate::warning::{Issue, Warnings};
 use grids::GRID_ZONES;
 

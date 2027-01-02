@@ -32,8 +32,8 @@ use quick_xml::{
 };
 
 use crate::{
-    Omap, colors::ColorSet, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
-    templates::Templates, view::View, warning::Warnings,
+    Omap, colors::ColorSet, format, geo_referencing::GeoRef, grid::Grid, parts::MapParts,
+    symbols::SymbolSet, templates::Templates, warning::Warnings,
 };
 use format::{Reading, Warning};
 use reader::XmlReader;
@@ -61,9 +61,10 @@ impl format::Format for Xml {
 /// the map could not hold of it, such as an object without geometry.
 ///
 /// Some things are left out without a warning: the `undo`, `redo` and `print`
-/// sections of the file, a path of a single point next to others, and the mark for
+/// sections of the file, its zoom, position and other settings of the view, which part is
+/// current, a path of a single point next to others, and the mark for
 /// gaps in a path, which Mapper only uses while it draws. Most values of colors,
-/// templates and the view that cannot be read get their default, and an object without
+/// templates and the grid that cannot be read get their default, and an object without
 /// a readable symbol has none.
 /// Everything else is kept when written.
 ///
@@ -85,7 +86,7 @@ pub fn read(reader: impl Read) -> Result<Reading> {
 
     let mut notes = String::new();
     let mut templates = Templates::default();
-    let mut view = View::default();
+    let mut grid = Grid::default();
     let mut warnings = Warnings::default();
 
     reader.children("map", |reader, name, element| {
@@ -99,10 +100,10 @@ pub fn read(reader: impl Read) -> Result<Reading> {
             }
             "parts" => {
                 let symbols = symbols.as_ref().ok_or(Error::MissingElement("symbols"))?;
-                parts = Some(MapParts::parse(reader, element, symbols, &mut warnings)?);
+                parts = Some(MapParts::parse(reader, symbols, &mut warnings)?);
             }
             "templates" => templates = Templates::parse(reader, element)?,
-            "view" => view = View::parse(reader, element, &mut templates)?,
+            "view" => grid = view::parse(reader, &mut templates)?,
             _ => (),
         }
         Ok(())
@@ -122,7 +123,7 @@ pub fn read(reader: impl Read) -> Result<Reading> {
         parts,
         objects,
         templates,
-        view,
+        grid,
     };
     Ok(Reading {
         map,
@@ -173,7 +174,7 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
             new_line(writer)?;
             let visibilities = map.templates.write(writer)?;
             new_line(writer)?;
-            map.view.write(writer, visibilities)?;
+            view::write(writer, &map.grid, map.templates.all_hidden, &visibilities)?;
             new_line(writer)
         })?;
         new_line(writer)
@@ -202,7 +203,11 @@ mod file_tests {
         fs::write(&path, b"previous map")?;
 
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        map.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
+        map.add_object(
+            map.parts.first().id(),
+            PointObject::new(None, Point::new(3_000_000.0, 0.0)),
+        )
+        .expect("the part is in the map");
 
         let result = map.save(&path);
         assert!(

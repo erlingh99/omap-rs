@@ -13,6 +13,8 @@ pub mod colors;
 pub mod format;
 /// Coordinate-reference-system and projection helpers.
 pub mod geo_referencing;
+/// The grid over the map.
+pub mod grid;
 mod import;
 /// Map objects: points, lines, areas, and text.
 pub mod objects;
@@ -31,8 +33,6 @@ pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
 pub mod templates;
 mod utils;
-/// View settings: zoom, grid, template visibility.
-pub mod view;
 mod warning;
 #[cfg(feature = "xml")]
 pub mod xml;
