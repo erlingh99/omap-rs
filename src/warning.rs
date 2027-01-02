@@ -27,7 +27,6 @@ issues! {
     LocalOffset: "the extra local coordinate offset was ignored",
     UnknownCrs: "unknown coordinate reference system, read as local",
     UnlocatedReferencePoint: "the latitude and longitude of the reference point could not be calculated and are set to 0",
-    GridInPixels: "OCAD does not support a grid in screen pixels, so its spacing was set to 500 m",
     GridShape: "OCAD only supports square grids without offset or rotation",
     ScaleFactors: "OCAD does not support scale factors in the georeferencing, so real-world coordinates are less accurate far from the paper origin",
     OriginRounded: "the real-world coordinates of the paper origin were rounded to whole metres",

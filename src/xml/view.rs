@@ -34,10 +34,9 @@ impl FromStr for GridDisplay {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "0" => Ok(Self::Hidden),
-            "1" => Ok(Self::AllLines),
-            "2" => Ok(Self::HorizontalLines),
-            "3" => Ok(Self::VerticalLines),
+            "0" => Ok(Self::AllLines),
+            "1" => Ok(Self::HorizontalLines),
+            "2" => Ok(Self::VerticalLines),
             _ => Err(Error::Malformed(format!("unknown grid display {s:?}"))),
         }
     }
@@ -46,10 +45,9 @@ impl FromStr for GridDisplay {
 impl From<u8> for GridDisplay {
     fn from(value: u8) -> Self {
         match value {
-            1 => Self::AllLines,
-            2 => Self::HorizontalLines,
-            3 => Self::VerticalLines,
-            _ => Self::Hidden,
+            1 => Self::HorizontalLines,
+            2 => Self::VerticalLines,
+            _ => Self::AllLines,
         }
     }
 }
@@ -57,10 +55,9 @@ impl From<u8> for GridDisplay {
 impl AsRef<str> for GridDisplay {
     fn as_ref(&self) -> &str {
         match self {
-            Self::Hidden => "0",
-            Self::AllLines => "1",
-            Self::HorizontalLines => "2",
-            Self::VerticalLines => "3",
+            Self::AllLines => "0",
+            Self::HorizontalLines => "1",
+            Self::VerticalLines => "2",
         }
     }
 }
@@ -103,9 +100,8 @@ impl FromStr for GridUnit {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "0" => Ok(Self::MetersOnGround),
-            "1" => Ok(Self::MillimetresOnMap),
-            "2" => Ok(Self::PixelsOnScreen),
+            "0" => Ok(Self::MillimetresOnMap),
+            "1" => Ok(Self::MetersOnGround),
             _ => Err(Error::Malformed(format!("unknown grid unit {s:?}"))),
         }
     }
@@ -114,8 +110,7 @@ impl FromStr for GridUnit {
 impl From<u8> for GridUnit {
     fn from(value: u8) -> Self {
         match value {
-            1 => Self::MillimetresOnMap,
-            2 => Self::PixelsOnScreen,
+            0 => Self::MillimetresOnMap,
             _ => Self::MetersOnGround,
         }
     }
@@ -124,9 +119,8 @@ impl From<u8> for GridUnit {
 impl AsRef<str> for GridUnit {
     fn as_ref(&self) -> &str {
         match self {
-            Self::MetersOnGround => "0",
-            Self::MillimetresOnMap => "1",
-            Self::PixelsOnScreen => "2",
+            Self::MillimetresOnMap => "0",
+            Self::MetersOnGround => "1",
         }
     }
 }
@@ -257,5 +251,19 @@ impl View {
                     })
                 })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::view::{GridDisplay, GridUnit};
+    use crate::{Omap, Standard};
+
+    #[test]
+    fn the_grid_of_a_standard_map_has_lines_both_ways_every_500_metres() {
+        let grid = Omap::from_standard(Standard::Isom15000).view.grid;
+        assert_eq!(grid.display, GridDisplay::AllLines);
+        assert_eq!(grid.unit, GridUnit::MetersOnGround);
+        assert_eq!((grid.h_spacing, grid.v_spacing), (500., 500.));
     }
 }

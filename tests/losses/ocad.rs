@@ -16,7 +16,6 @@ use omap::templates::{
     Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
     TemplateTransformations,
 };
-use omap::view::GridUnit;
 use omap::{Code, Omap, UnitF64, ocd};
 
 use crate::handles::by_place;
@@ -1342,7 +1341,7 @@ fn text_is_kept_up_to_the_length_ocad_holds() {
     }
 }
 
-/// What Mapper keeps of symbols and the grid, and OCAD does not.
+/// What Mapper keeps of symbols, and OCAD does not.
 #[test]
 fn what_ocad_has_no_place_for_is_reported_once() {
     let (mut map, black) = map();
@@ -1386,7 +1385,6 @@ fn what_ocad_has_no_place_for_is_reported_once() {
     let mut object = AreaObject::new(Some(area.into()), Polygon::new(ring, Vec::new()));
     object.pattern_rotation.rotation = 1.;
     add(&mut map, object);
-    map.view.grid.unit = GridUnit::PixelsOnScreen;
 
     let (_, warnings) = through("ocd", &map);
     let expected = [
@@ -1395,7 +1393,6 @@ fn what_ocad_has_no_place_for_is_reported_once() {
         "minimum length or area",
         "joins of a line element",
         "rotates all patterns",
-        "screen pixels",
     ];
     for expected in expected {
         let found = warnings.iter().filter(|w| w.contains(expected)).count();

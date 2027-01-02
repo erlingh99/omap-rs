@@ -154,12 +154,7 @@ pub(super) fn write_georef(
     let (on_map, on_ground) = match grid.unit {
         GridUnit::MetersOnGround => (spacing * 1000. / scale, spacing),
         GridUnit::MillimetresOnMap => (spacing, spacing * scale / 1000.),
-        // Mapper's defaults.
-        GridUnit::PixelsOnScreen => (50., 500.),
     };
-    if grid.unit == GridUnit::PixelsOnScreen {
-        warnings.map(Issue::GridInPixels);
-    }
     if grid.h_spacing != grid.v_spacing
         || grid.h_offset != 0.
         || grid.v_offset != 0.

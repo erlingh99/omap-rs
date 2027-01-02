@@ -23,19 +23,17 @@ impl Default for TemplateVisibility {
     }
 }
 
-/// How the grid is displayed.
+/// Which lines the grid has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GridDisplay {
-    /// Grid is hidden.
-    #[default]
-    Hidden = 0,
     /// All grid lines are shown.
-    AllLines = 1,
+    #[default]
+    AllLines = 0,
     /// Only horizontal lines are shown.
-    HorizontalLines = 2,
+    HorizontalLines = 1,
     /// Only vertical lines are shown.
-    VerticalLines = 3,
+    VerticalLines = 2,
 }
 
 /// Grid alignment reference direction.
@@ -55,13 +53,11 @@ pub enum GridAlignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GridUnit {
+    /// Millimetres on the map.
+    MillimetresOnMap = 0,
     /// Meters on the ground.
     #[default]
-    MetersOnGround = 0,
-    /// Millimetres on the map.
-    MillimetresOnMap = 1,
-    /// Pixels on screen.
-    PixelsOnScreen = 2,
+    MetersOnGround = 1,
 }
 
 /// The map grid display settings.
