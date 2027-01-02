@@ -1,6 +1,10 @@
 use super::{AreaObject, LineObject, PointObject, Tags, TextObject};
-use crate::{Result, Transformable, symbols::SymbolId};
+use crate::{
+    Result, Transformable,
+    symbols::{SymbolId, SymbolSet},
+};
 use geo_types::Coord;
+use std::convert::Infallible;
 
 /// A map object that can be a point, line, area or text.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +49,51 @@ impl MapObject {
             Self::Area(object) => &mut object.tags,
             Self::Text(object) => &mut object.tags,
         }
+    }
+}
+
+impl MapObject {
+    /// The angle it has apart from its coordinates.
+    fn rotation_mut(&mut self) -> Option<&mut f64> {
+        match self {
+            Self::Point(object) => Some(&mut object.rotation),
+            Self::Line(_) => None,
+            Self::Area(object) => Some(&mut object.pattern_rotation.rotation),
+            Self::Text(object) => Some(&mut object.rotation),
+        }
+    }
+
+    /// Transforms the object, but not its angle if its symbol in `symbols` is not
+    /// rotatable. [`Transformable::transform`] always turns it, as it does not know the
+    /// symbol.
+    pub fn transform_with_symbol(
+        &mut self,
+        symbols: &SymbolSet,
+        transform: impl Fn(Coord) -> Coord,
+    ) {
+        let transform = |coord| Ok::<_, Infallible>(transform(coord));
+        match self.try_transform_with_symbol(symbols, transform) {
+            Ok(()) => (),
+        }
+    }
+
+    /// Transforms the object as [`Self::transform_with_symbol`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error of `transform`. The object may then be partly transformed.
+    pub fn try_transform_with_symbol<E>(
+        &mut self,
+        symbols: &SymbolSet,
+        transform: impl Fn(Coord) -> Result<Coord, E>,
+    ) -> Result<(), E> {
+        let is_rotatable = self.symbol().is_none_or(|id| symbols.is_rotatable(id));
+        let before = self.rotation_mut().map(|rotation| *rotation);
+        self.try_transform(transform)?;
+        if !is_rotatable && let (Some(rotation), Some(before)) = (self.rotation_mut(), before) {
+            *rotation = before;
+        }
+        Ok(())
     }
 }
 

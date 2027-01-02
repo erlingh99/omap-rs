@@ -70,6 +70,54 @@ fn reproject_keeps_objects_on_the_ground() {
     assert!(!close(on_paper(&map), Coord { x: 10., y: 20. }));
 }
 
+/// The whole map, as after an update of magnetic north, or objects alone.
+#[test]
+fn only_what_is_rotatable_turns() {
+    use omap::Code;
+    use omap::objects::{TextGeometry, TextObject};
+    use omap::symbols::{PointSymbol, TextSymbol};
+
+    let mut map = map();
+    let part = map.parts.first().id();
+    for is_rotatable in [true, false] {
+        let point = PointSymbol::new(Code::default(), "").with_rotatable(is_rotatable);
+        let point = map.symbol_set.add(point);
+        let text = TextSymbol::new(Code::default(), "").with_rotatable(is_rotatable);
+        let text = map.symbol_set.add(text);
+        map.add_object(part, PointObject::new(Some(point), Point::new(1., 2.)))
+            .expect("the part is in the map");
+        let anchor = TextGeometry::SingleAnchor(Coord { x: 3., y: 4. });
+        let mut text = TextObject::new(Some(text), anchor, "name");
+        text.rotation = 0.5;
+        map.add_object(part, text).expect("the part is in the map");
+    }
+    let mut new = map.geo_referencing.clone();
+    new.declination_deg += 1.;
+
+    let mut whole = map.clone();
+    whole.reproject(new).expect("same CRS");
+    let degree = 1_f64.to_radians();
+    let (sin, cos) = degree.sin_cos();
+    for object in map.objects.values_mut() {
+        object.transform_with_symbol(&map.symbol_set, |Coord { x, y }| Coord {
+            x: cos * x - sin * y,
+            y: sin * x + cos * y,
+        });
+    }
+
+    for map in [whole, map] {
+        let turned = map.objects.values().map(|object| match object {
+            MapObject::Point(point) => point.rotation.abs(),
+            MapObject::Text(text) => (text.rotation - 0.5).abs(),
+            _ => unreachable!("the map holds points and texts"),
+        });
+        for (turned, expected) in turned.zip([degree, degree, degree, 0., 0.]) {
+            let is_close = (turned - expected).abs() < 1e-6;
+            assert!(is_close, "{turned} is not {expected}");
+        }
+    }
+}
+
 #[test]
 fn assigning_a_georeferencing_keeps_objects_on_paper() {
     let mut map = map();

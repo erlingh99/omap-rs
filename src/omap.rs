@@ -174,6 +174,9 @@ impl Omap {
 
     /// Transforms every object and non-georeferenced template.
     ///
+    /// Objects whose symbol is not rotatable keep their angle to the paper, such as
+    /// names that are to stay horizontal.
+    ///
     /// Symbols cannot be mirrored. If `transform` mirrors, the direction a point
     /// symbol faces and that of a fill pattern's rotation are, and text stays
     /// readable.
@@ -182,13 +185,13 @@ impl Omap {
         F: Fn(Coord) -> Coord,
     {
         for object in self.objects.values_mut() {
-            object.transform(&transform);
+            object.transform_with_symbol(&self.symbol_set, &transform);
         }
         self.templates.transform(transform);
     }
 
-    /// Transforms every object and non-georeferenced template, or nothing if
-    /// any transform fails.
+    /// Transforms every object and non-georeferenced template as [`Self::transform`]
+    /// does, or nothing if any transform fails.
     ///
     /// # Errors
     ///
@@ -199,7 +202,7 @@ impl Omap {
     {
         let mut objects = self.objects.clone();
         for object in objects.values_mut() {
-            object.try_transform(&transform)?;
+            object.try_transform_with_symbol(&self.symbol_set, &transform)?;
         }
         let mut templates = self.templates.clone();
         templates.try_transform(transform)?;

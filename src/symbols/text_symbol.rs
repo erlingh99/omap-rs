@@ -147,7 +147,7 @@ pub struct TextSymbol {
     /// [`crate::objects::TextGeometry::Path`]. OCAD has a kind of symbol for it.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub follows_path: bool,
-    /// is the text allowed to be rotated
+    /// Whether texts turn when they are transformed. If not, they keep their angle to the paper.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_rotatable: bool,
     /// How heavy the font is: [`Self::NORMAL`], [`Self::BOLD`] or another

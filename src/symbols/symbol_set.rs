@@ -1,4 +1,4 @@
-use super::Symbol;
+use super::{AreaOrLineSymbol, AreaSymbol, Symbol};
 use crate::references::{Live, References, own_symbols};
 use crate::{Changes, Code, Collection, Entry, Handle, Iter, Kind, Result, symbols::SymbolId};
 
@@ -220,6 +220,26 @@ impl SymbolSet {
     ) -> impl Iterator<Item = (SymbolId, &Symbol)> {
         let ids = own_symbols(value, self).into_iter();
         ids.filter_map(|id| Some((id, self.get(id)?)))
+    }
+
+    /// Whether an object with this symbol turns when it is transformed. If not, it is upright on the
+    /// paper, or at its own angle to it.
+    pub(crate) fn is_rotatable(&self, id: SymbolId) -> bool {
+        let has_rotatable = |area: &AreaSymbol| area.patterns.iter().any(|fill| fill.rotatable);
+        match self.get(id) {
+            Some(Symbol::Point(point)) => point.is_rotatable,
+            Some(Symbol::Text(text)) => text.is_rotatable,
+            Some(Symbol::Area(area)) => has_rotatable(area),
+            Some(Symbol::CombinedArea(combined)) => {
+                let mut public = combined.public_components();
+                let mut private = combined.private_components();
+                public.any(
+                    |id| matches!(self.get(id), Some(Symbol::Area(area)) if has_rotatable(area)),
+                ) || private
+                    .any(|part| matches!(part, AreaOrLineSymbol::Area(area) if has_rotatable(area)))
+            }
+            _ => true,
+        }
     }
 
     /// Removes references to missing colors and symbols.
